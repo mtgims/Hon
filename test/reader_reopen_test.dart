@@ -41,7 +41,7 @@ Future<Slow> boot(WidgetTester t) async {
     addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
     app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
   });
-  app.settings.set('theme.animations', false);
+  app.settings.set('theme.motion', 'off');
   app.sources['site'] = src;
   return src;
 }

@@ -44,6 +44,9 @@ class AndroidBackground {
   }
 }
 
+/// What the user called this phone, or its model. Null where the system has no such name.
+Future<String?> systemDeviceName() async => Platform.isAndroid ? await const MethodChannel('hon/window').invokeMethod<String>('deviceName') : null;
+
 /// hon:// links from the platform: [open] gets the one Hon was started with, then each one
 /// that comes while it runs.
 Future<void> listenForLinks(void Function(String link) open) async {

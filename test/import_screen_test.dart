@@ -43,7 +43,7 @@ void main() {
     addTearDown(() => testPick = null);
     app.settings
       ..set('ui.layout', layout)
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..languageAsked = true;
     await t.pumpWidget(const ReaderApp());
     await t.pump();
@@ -247,7 +247,7 @@ void main() {
     await t.pumpAndSettle();
     double height() => t.getRect(find.text('Export…').first).height;
     final icon = find.byIcon(Icons.save_alt), normal = height();
-    expect(icon, findsNWidgets(2));
+    expect(icon, findsNWidgets(3));
     app.settings.set('theme.uiScale', 1.5);
     await t.pumpAndSettle();
     expect(icon, findsNothing);

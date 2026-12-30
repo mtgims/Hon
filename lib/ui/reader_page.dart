@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show SynchronousFuture;
+import 'package:flutter/gestures.dart' show Drag;
 import 'package:material_ui/material_ui.dart';
 
+import '../core/chapter_filter.dart' show missingLabel;
 import '../core/l10n.dart';
 import '../core/reading.dart';
 import '../sources/source.dart';
@@ -29,7 +33,8 @@ class ChapterGap extends StatelessWidget {
     final edge = d == 0 ? null : reading.edge(d);
     final other = edge?.link?.label;
     Widget muted(String t) => Text(t, textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: dim));
-    if (d == 0) return _Name(after!.label, tr('Finished: {chapter}', {'chapter': before!.label}), fg);
+    if (d == 0) return _Name(after!.label, tr('Finished: {chapter}', {'chapter': before!.label}), after.missing, fg);
+    final missing = d > 0 ? edge?.link?.missing ?? const <(int, int)>[] : const <(int, int)>[];
     final title = switch (d) {
       < 0 => after!.label,
       _ => other != null && reading.runsOn ? tr('Next: {chapter}', {'chapter': other}) : null,
@@ -41,6 +46,7 @@ class ChapterGap extends StatelessWidget {
         if (before != null || d < 0 && other != null && reading.runsOn) const SizedBox(height: 6),
         TitleText(title, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
       ],
+      if (missing.isNotEmpty) ...[const SizedBox(height: 4), muted(missingLabel(missing))],
     ];
     final state = edge?.state;
     final Widget below;
@@ -49,7 +55,17 @@ class ChapterGap extends StatelessWidget {
     } else if (state == EdgeState.none) {
       below = Padding(
         padding: const EdgeInsets.only(top: 10),
-        child: Text(d > 0 ? tr('No next chapter') : tr('No previous chapter'), textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(d < 0 ? tr('No previous chapter') : _ended(edge!.ending), textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: fg)),
+          if (edge?.ending case Ending(upToDate: true, :final posted?)) ...[
+            const SizedBox(height: 4),
+            muted(tr('Last chapter: {when}', {'when': timeAgo(posted)})),
+          ],
+          if (edge?.ending?.silent != null) ...[
+            const SizedBox(height: 10),
+            FilledButton.tonal(onPressed: () => reading.retry(d), child: Text(tr('Retry'))),
+          ],
+        ]),
       );
     } else if (state == EdgeState.failed) {
       below = Padding(
@@ -85,12 +101,22 @@ class ChapterGap extends StatelessWidget {
   }
 }
 
+/// Why there's no chapter to read on into.
+String _ended(Ending? e) => switch (e) {
+      Ending(:final silent?) => tr("Couldn't check {site} for a new chapter", {'site': silent}),
+      Ending(:final hidden) when hidden > 0 =>
+        plural(hidden, '1 later chapter is hidden by the chapter filter', '{n} later chapters are hidden by the chapter filter'),
+      Ending(upToDate: true) => tr("You're up to date"),
+      _ => tr('No next chapter'),
+    };
+
 List<Shadow> _around(Color text) => [Shadow(color: (text == Colors.white ? Colors.black : Colors.white).withValues(alpha: .6), blurRadius: 16)];
 
 class _Name extends StatelessWidget {
   final String name, under;
+  final List<(int, int)> missing;
   final Color color;
-  const _Name(this.name, this.under, this.color);
+  const _Name(this.name, this.under, this.missing, this.color);
 
   @override
   Widget build(BuildContext context) {
@@ -111,6 +137,10 @@ class _Name extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 textAlign: TextAlign.center,
                 style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+            if (missing.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(missingLabel(missing), textAlign: TextAlign.center, style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+            ],
           ]),
         ),
       ),
@@ -123,8 +153,9 @@ class _Name extends StatelessWidget {
 class ChapterCue extends StatelessWidget {
   final ReadChapter chapter;
   final double beside;
+  final List<(int, int)> missing; // between the chapter turned from and this one
   final Color background;
-  const ChapterCue(this.chapter, {super.key, required this.beside, required this.background});
+  const ChapterCue(this.chapter, {super.key, required this.beside, this.missing = const [], required this.background});
 
   @override
   Widget build(BuildContext context) {
@@ -146,6 +177,7 @@ class ChapterCue extends StatelessWidget {
                 Text(chapter.label, maxLines: 4, overflow: TextOverflow.ellipsis, style: big?.copyWith(color: color, shadows: shadows)),
                 const SizedBox(height: 4),
                 Text(pages, style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
+                if (missing.isNotEmpty) Text(missingLabel(missing), style: text.bodyLarge?.copyWith(color: color.withValues(alpha: .85), shadows: shadows)),
               ]),
             ),
           ),
@@ -163,8 +195,11 @@ class ChapterCue extends StatelessWidget {
             decoration: BoxDecoration(color: Colors.black.withValues(alpha: .72), borderRadius: BorderRadius.circular(Radii.md)),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              child: TitleText(chapter.label,
-                  maxLines: 2, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                TitleText(chapter.label,
+                    maxLines: 2, textAlign: TextAlign.center, style: text.titleMedium?.copyWith(color: Colors.white, fontWeight: FontWeight.w600)),
+                if (missing.isNotEmpty) Text(missingLabel(missing), textAlign: TextAlign.center, style: text.bodyMedium?.copyWith(color: Colors.white)),
+              ]),
             ),
           ),
         ),
@@ -216,6 +251,9 @@ class ReaderPageImage extends StatefulWidget {
   final void Function(ImageInfo info) onSize;
   final VoidCallback onRetry;
 
+  /// Finds what to say for a file that couldn't be read.
+  final Future<Object> Function(FileSystemException e)? whyUnread;
+
   /// Sources with the same gallery, offered when this one doesn't have it.
   final List<Source> elsewhere;
   final void Function(Source) onElsewhere;
@@ -230,6 +268,7 @@ class ReaderPageImage extends StatefulWidget {
       this.source,
       required this.onSize,
       required this.onRetry,
+      this.whyUnread,
       this.elsewhere = const [],
       required this.onElsewhere});
   @override
@@ -244,7 +283,15 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
       if (mounted) widget.onSize(i);
       i.dispose();
     });
-  }, onError: (_, _) {});
+  }, onError: (e, _) => unawaited(_failed(e)));
+
+  /// Why its file couldn't be read, once that's known.
+  Object? _why;
+  Future<void> _failed(Object e) async {
+    if (e is! FileSystemException) return;
+    final why = await widget.whyUnread?.call(e);
+    if (mounted) setState(() => _why = why);
+  }
 
   @override
   void didChangeDependencies() {
@@ -294,7 +341,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
+              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': _why ?? e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
               const SizedBox(height: 8),
               Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
                 if (e is SourceException && e.code == 'notFound')
@@ -358,10 +405,20 @@ class Glide {
 /// The scale [v] of the way from [a] to [b], growing by the same factor all along.
 double zoomBetween(double a, double b, double v) => v == 1 ? b : a * math.pow(b / a, v);
 
-/// Which page's zoom view the zoom keys move: the one on screen.
+/// The page on screen, for the zoom keys, Next and the wheel, and its zoom, which the next page can keep.
 class ZoomTarget {
   PageZoomState? page;
+  double scale = 1;
+
+  void forget() {
+    page = null;
+    scale = 1;
+  }
 }
+
+/// Starts turning the page with the finger, which moves [by] along the way pages turn. Null where
+/// there's no page that way.
+typedef PullPage = Drag? Function(double by, DragStartDetails start, VoidCallback onCancel);
 
 class PageZoom extends StatefulWidget {
   final ZoomTarget? active;
@@ -369,19 +426,34 @@ class PageZoom extends StatefulWidget {
   final double level;
   final bool wheel;
 
-  /// Zoomed in or not, and whether it's still moving.
+  /// The page on screen is zoomed in or not, and whether it's still moving.
   final void Function(bool zoomed, bool moving) onZoom;
 
   /// A tap, and what a double-tap there does.
   final void Function(TapUpDetails, VoidCallback zoom) onTap;
   final Size? content; // a page bigger than the screen, moved by the zoom view; null: the screen
-  const PageZoom({super.key, this.active, this.content, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  final Rect? picture; // where the page's picture is in it; null: all of it
+  final Size view;
+  final bool rtl, vertical;
+
+  /// Opens at the page's end: it was turned back to.
+  final bool fromEnd;
+
+  /// The zoom it opens at.
+  final double opensAt;
+
+  /// Turns the page by a swipe that starts at its edge; null where the page view's own swipe does.
+  final PullPage? pull;
+  const PageZoom({super.key, this.active, this.content, this.picture, required this.view, this.rtl = false, this.vertical = false, this.fromEnd = false, this.opensAt = 1, this.pull, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<PageZoom> createState() => PageZoomState();
 }
 
 /// Where a page is drawn: its scale and its corner.
 typedef _Place = ({double scale, Offset at});
+
+/// Where a page's corner goes along one side: with the picture's start on screen, and with its end.
+typedef _Along = ({double start, double end});
 
 class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin {
   final t = TransformationController();
@@ -394,15 +466,135 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
     super.initState();
     _glide = Glide(this, onEnd: () {
       _to = null;
-      if (mounted) widget.onZoom(z, false);
+      if (mounted && widget.active != null) widget.onZoom(z, false);
     });
+    _open(widget.opensAt);
     t.addListener(() {
-      final n = t.value.getMaxScaleOnAxis() > 1.01;
+      final scale = t.value.getMaxScaleOnAxis(), n = scale > 1.01;
+      widget.active?.scale = scale;
       if (n != z) {
         setState(() => z = n);
-        widget.onZoom(n, _glide.moving);
+        if (widget.active != null) widget.onZoom(n, _glide.moving);
       }
     });
+    if (widget.active != null) _shown();
+  }
+
+  @override
+  void didUpdateWidget(PageZoom oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final untouched = _to == null && _now == _opened;
+    // Measured, or the window changed, before anyone moved it: from its start again.
+    if (untouched && (oldWidget.content != widget.content || oldWidget.picture != widget.picture || oldWidget.view != widget.view || oldWidget.rtl != widget.rtl)) _open(_opened.scale);
+    if (widget.active != null && oldWidget.active == null) _shown();
+  }
+
+  /// Now the page on screen: whether the reader is zoomed in is up to this one.
+  void _shown() {
+    widget.active!.scale = _now.scale;
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted && widget.active != null ? widget.onZoom(z, _glide.moving) : null);
+  }
+
+  _Place _opened = (scale: 1, at: Offset.zero);
+
+  void _open(double scale) {
+    final at = _corner(scale, end: widget.fromEnd);
+    z = scale > 1.01;
+    t.value = _matrix(scale, at);
+    _opened = _now;
+  }
+
+  Size get _content => widget.content ?? widget.view;
+
+  static _Along _along(double content, double from, double to, double view, double scale) {
+    if ((to - from) * scale > view + 1) return (start: -from * scale, end: view - to * scale);
+    final double middle = (view / 2 - (from + to) / 2 * scale).clamp(math.min(0.0, view - content * scale), 0.0);
+    return (start: middle, end: middle);
+  }
+
+  Rect get _picture => widget.picture ?? Offset.zero & _content;
+  _Along _across(double scale) => _along(_content.width, _picture.left, _picture.right, widget.view.width, scale);
+  _Along _down(double scale) => _along(_content.height, _picture.top, _picture.bottom, widget.view.height, scale);
+
+  /// Where the page is with the start of what's read on screen, or its [end].
+  Offset _corner(double scale, {required bool end}) {
+    final x = _across(scale), y = _down(scale);
+    return Offset(widget.rtl == end ? x.start : x.end, end ? y.end : y.start);
+  }
+
+  /// More of the page than fits the screen.
+  bool get big {
+    final scale = (_to ?? _now).scale, x = _across(scale), y = _down(scale);
+    return x.start - x.end > 1 || y.start - y.end > 1;
+  }
+
+  /// Moves on to what of the page wasn't on screen yet: down, then across from the top again.
+  /// False with nothing left that way.
+  bool advance(int d) {
+    if (!big) return false;
+    final (:scale, :at) = _to ?? _now;
+    final x = _across(scale), y = _down(scale), view = widget.view;
+    final right = (d > 0) != widget.rtl;
+    if ((d > 0 ? at.dy - y.end : y.start - at.dy) > 1) {
+      _go((scale: scale, at: Offset(at.dx, (at.dy - d * view.height * .85).clamp(y.end, y.start))));
+    } else if ((right ? at.dx - x.end : x.start - at.dx) > 1) {
+      _go((scale: scale, at: Offset((at.dx + view.width * .85 * (right ? -1 : 1)).clamp(x.end, x.start), d > 0 ? y.start : y.end)));
+    } else {
+      return false;
+    }
+    return true;
+  }
+
+  /// Moves by the wheel's [d], down the page or across one that only runs over sideways. False at its end.
+  bool wheelBy(double d) {
+    final (:scale, :at) = _to ?? _now;
+    final x = _across(scale), y = _down(scale);
+    final to = y.start - y.end > 1
+        ? Offset(at.dx, (at.dy - d).clamp(y.end, y.start))
+        : Offset((at.dx + (widget.rtl ? d : -d)).clamp(x.end, x.start), at.dy);
+    if ((to - at).distance < 1) return false;
+    _go((scale: scale, at: to));
+    return true;
+  }
+
+  // --- Turning the page by a swipe that starts at its edge
+
+  Offset? _from; // where the finger started, until it's known where it goes
+  _Place? _startedAt;
+  Drag? _pull;
+
+  void _dragStart(ScaleStartDetails d) {
+    _from = widget.pull != null && d.pointerCount == 1 ? d.localFocalPoint : null;
+    _startedAt = _now;
+  }
+
+  void _dragMove(ScaleUpdateDetails d) {
+    if (_pull case final pull?) {
+      final by = widget.vertical ? Offset(0, d.focalPointDelta.dy) : Offset(d.focalPointDelta.dx, 0);
+      return pull.update(DragUpdateDetails(globalPosition: d.focalPoint, delta: by, primaryDelta: by.dx + by.dy));
+    }
+    final from = _from;
+    if (from == null) return;
+    final moved = d.localFocalPoint - from;
+    if (moved.distance < 4) return;
+    _from = null;
+    final (by, aside) = widget.vertical ? (moved.dy, moved.dx) : (moved.dx, moved.dy);
+    if (d.pointerCount != 1 || by.abs() <= aside.abs() || !_edge(by)) return;
+    final pull = widget.pull?.call(by, DragStartDetails(globalPosition: d.focalPoint), () => mounted ? setState(() => _pull = null) : null);
+    if (pull != null) setState(() => _pull = pull);
+  }
+
+  /// The swipe started with nothing more of the picture the way it goes.
+  bool _edge(double by) {
+    final (:scale, :at) = _startedAt!;
+    final along = widget.vertical ? _down(scale) : _across(scale), p = widget.vertical ? at.dy : at.dx;
+    return along.start - along.end <= 1 || (by < 0 ? p <= along.end + 1 : p >= along.start - 1);
+  }
+
+  void _dragEnd(ScaleEndDetails d) {
+    _from = null;
+    final v = d.velocity.pixelsPerSecond, along = widget.vertical ? Offset(0, v.dy) : Offset(v.dx, 0);
+    _pull?.end(DragEndDetails(velocity: Velocity(pixelsPerSecond: along), primaryVelocity: along.dx + along.dy));
   }
 
   @override
@@ -414,28 +606,36 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
   }
 
   void settle() => _glide.settle();
+  bool get moving => _glide.moving;
 
   _Place get _now {
     final m = t.value.getTranslation();
     return (scale: t.value.getMaxScaleOnAxis(), at: Offset(m.x, m.y));
   }
 
+  static Matrix4 _matrix(double scale, Offset at) => Matrix4.identity()
+    ..translateByDouble(at.dx, at.dy, 0, 1)
+    ..scaleByDouble(scale, scale, scale, 1);
+
   /// Zooms to [scale] with what is at [focal] kept there, inside the page's edges.
   void _zoomTo(double scale, Offset focal) {
     final view = context.size ?? Size.zero, c = widget.content ?? view;
-    final from = _now, end = _to ?? from;
+    final end = _to ?? _now;
     final p = focal - (focal - end.at) * (scale / end.scale);
-    final to = _to = (
+    _go((
       scale: scale,
       at: Offset(p.dx.clamp(math.min(0.0, view.width - c.width * scale), 0.0), p.dy.clamp(math.min(0.0, view.height - c.height * scale), 0.0)),
-    );
+    ));
+  }
+
+  void _go(_Place to) {
+    final from = _now;
+    _to = to;
     _glide.run((v) {
       final s = zoomBetween(from.scale, to.scale, v);
       // Moving in step with the scale keeps the focal point still all the way.
       final at = Offset.lerp(from.at, to.at, from.scale == to.scale ? v : (s - from.scale) / (to.scale - from.scale))!;
-      t.value = Matrix4.identity()
-        ..translateByDouble(at.dx, at.dy, 0, 1)
-        ..scaleByDouble(s, s, s, 1);
+      t.value = _matrix(s, at);
     });
   }
 
@@ -461,7 +661,10 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
           maxScale: 8,
           // A huge factor turns the wheel off while pinch still works.
           scaleFactor: widget.wheel ? 300 : 1e12,
-          panEnabled: z || widget.content != null,
+          panEnabled: _pull == null && (z || widget.content != null),
+          onInteractionStart: _dragStart,
+          onInteractionUpdate: _dragMove,
+          onInteractionEnd: _dragEnd,
           child: widget.child,
         ),
       );

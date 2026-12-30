@@ -6,12 +6,12 @@ import 'package:material_ui/material_ui.dart';
 
 /// Capitalised wherever they appear.
 const properNouns = {
-  'Hon', 'iOS', 'iPhone', 'iPad', 'MangaBaka', 'Android', 'Linux', 'Windows', 'macOS', 'Apple', 'Google', 'GitHub', 'Flutter',
+  'Hon', 'iOS', 'iPhone', 'iPad', 'MangaBaka', 'Nostr', 'Android', 'Linux', 'Windows', 'macOS', 'Apple', 'Google', 'GitHub', 'Flutter',
   'CBZ', 'ZIP', 'JSON', 'URL', 'HTTP', 'HTTPS', 'DNS', 'SOCKS', 'API', 'AVIF', 'PDF', 'PNG', 'JPEG', 'WebP', 'ID', 'UI', 'OK',
   'Cloudflare', 'Chrome', 'Chrome’s', 'Apple’s', 'Cronet', 'URLSession', 'WebView', 'WebKitGTK', 'WebView2', 'QuickJS', 'JavaScript', 'MIT', 'BSD', 'GPL', 'English', 'Japanese',
-  'E-Hentai', 'ExHentai', 'nHentai', 'MangaDex', 'Comix', 'MangaDot', 'Kagane', 'MangaFire', 'Atsumaru', 'WEBTOONS',
+  'E-Hentai', 'ExHentai', 'nHentai', 'MangaDex', 'Comix', 'MangaDot', 'Kagane', 'MangaFire', 'Atsumaru', 'WEBTOONS', 'Madara',
   'Example', 'Reading', 'Plan', 'Someone', 'Shift', 'Ctrl', 'Alt', 'Esc', 'Enter', 'Space', 'Tab', 'Home', 'End',
-  'PgUp', 'PgDn', 'Page', 'Up', 'Down', 'Left', 'Right', 'Backspace', 'Delete', 'F11', 'Mihon', 'Tachiyomi', 'Settings',
+  'PgUp', 'PgDn', 'Page', 'Up', 'Down', 'Left', 'Right', 'Backspace', 'Delete', 'F11', 'Mihon', 'Tachiyomi', 'Settings', 'Wi-Fi',
   'Library', 'Browse', 'Extensions', 'Downloads', 'Updates', 'History', 'Filters', 'Feeds', 'Favorites', 'Search', 'Collection',
   'Appearance', 'Reader', 'Navigation', 'Privacy', 'Network', 'About', 'Interface', 'Content', 'System', 'Shortcuts', 'Saved', 'Queue',
 };

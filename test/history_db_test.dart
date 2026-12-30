@@ -78,6 +78,19 @@ void main() {
     expect(h.latest, isEmpty, reason: 'hidden and marked stay off the list');
   });
 
+  test('clearing while a series is being read brings nothing of it back', () async {
+    final h = await history();
+    h.record(ch(0), 4);
+    await h.flush();
+    await h.reload();
+    final coming = h.loadSeries(s.seriesKey);
+    await Future<void>.delayed(Duration.zero);
+    h.clear();
+    await coming;
+    expect(h.latest, isEmpty);
+    expect(h.anyIn(s.seriesKey), isFalse);
+  });
+
   test('how far down a page reading was left survives a restart, and goes with the page', () async {
     var h = await history();
     h
@@ -121,7 +134,7 @@ void main() {
 
   test('a hon.db made before titles kept how far they are read opens with its titles, counted again', () async {
     final raw = sqlite3.open(path('hon.db'));
-    for (final sql in honSchema.create.where((s) => !s.startsWith('ALTER TABLE summary'))) {
+    for (final sql in honSchema.create.where((s) => !s.startsWith('ALTER TABLE summary') && !s.contains('linked_'))) {
       raw.execute(sql);
     }
     raw
@@ -134,7 +147,8 @@ void main() {
     await closeAll();
     final after = sqlite3.open(path('hon.db'));
     addTearDown(after.close);
-    expect(after.select('PRAGMA user_version').single.values.single, 4);
+    expect(after.select('PRAGMA user_version').single.values.single, 5);
+    expect(after.select('SELECT * FROM linked_titles'), isEmpty);
     final row = after.select('SELECT unread, done, total FROM summary').single;
     expect(row.values, [3, 0, 0]);
   });

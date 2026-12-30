@@ -12,6 +12,8 @@ import '../core/versions.dart';
 import '../core/work.dart';
 import 'best_versions.dart';
 import 'catalogue_screen.dart';
+import 'chapters.dart' show readLabel;
+import 'detail_screen.dart' show ReadLabel;
 import 'gallery_card.dart';
 import 'kit/kit.dart';
 import 'picked_title.dart' show BrowseBeside;
@@ -56,12 +58,26 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
     super.dispose();
   }
 
-  /// The best copy, once the copies are compared.
-  (Gallery, VersionStats)? get _best => session.compared?.ranked.firstOrNull;
+  /// The copy the buttons are for: the library's, else the one read last, else the best. The best
+  /// can change with every source that answers.
+  Gallery? get _copy {
+    final found = [for (final (g, _) in session.compared?.ranked ?? const <(Gallery, VersionStats)>[]) g];
+    if (app.shelf.fromCatalogue(t.key) case final mine?) {
+      return found.where((g) => g.seriesKey == mine.seriesKey).firstOrNull ?? mine;
+    }
+    if (found.where(app.shelf.contains).firstOrNull case final mine?) return mine;
+    Gallery? last;
+    DateTime? at;
+    for (final g in found) {
+      final read = app.history.lastReadIn(g.seriesKey);
+      if (read != null && (at == null || read.isAfter(at))) (last, at) = (g, read);
+    }
+    return last ?? found.firstOrNull;
+  }
 
   Future<void> _add(Gallery g) async {
     g.catalogue = t.key;
-    await addToLibrary(context, [g]);
+    await addToLibrary(context, [g], tell: false);
   }
 
   // Only the buttons and the copies follow the search: the rest is built once, so the 100s of
@@ -101,7 +117,7 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
         pills: [if (t.type.isNotEmpty) typeName(t.type), if (t.status.isNotEmpty) statusName(t.status)],
         people: t.authors.isEmpty && t.artists.isEmpty ? null : _People(people: [...t.authors, for (final a in t.artists) if (!t.authors.contains(a)) a], browse: _browsePerson),
         figures: figures,
-        buttons: _onSearch(_buttons),
+        buttons: Watch(on: [app.history, app.library], builder: (context, _) => _onSearch(_buttons)),
         tabs: [
           TitleTab(tr('About'), _about),
           TitleTab(tr('Versions'), (context) => [SliverToBoxAdapter(child: _onSearch(_copies))],
@@ -116,21 +132,28 @@ class _CatalogueTitleScreenState extends State<CatalogueTitleScreen> {
   final _page = GlobalKey<TitlePageState>();
 
   Widget _buttons(BuildContext context) {
-    final best = _best;
-    final finding = best == null && (session.searching || !session.started || session.compared?.waiting.isNotEmpty == true);
+    final copy = _copy, item = copy == null ? null : app.library.byKey[copy.key];
+    final finding = copy == null && (session.searching || !session.started || session.compared?.waiting.isNotEmpty == true);
     return TitleButtons(
       main: FilledButton.icon(
         icon: finding ? const Spinner(size: 18) : const Icon(Icons.menu_book, size: 20),
-        label: Text(finding ? tr('Finding copies…') : tr('Read'), overflow: TextOverflow.ellipsis),
-        onPressed: best == null ? null : () => openReader(context, best.$1),
+        label: ReadLabel(finding ? tr('Finding copies…') : _readLabel(copy)),
+        onPressed: copy == null || !canRead(copy, item) ? null : () => openReader(context, copy, item: item),
       ),
       side: [
-        if (best != null && app.shelf.contains(best.$1))
-          TitleButton(const Icon(Icons.bookmark), tr('In library'), (at) => showActions(at, libraryActions(at, best.$1)), on: true)
+        if (copy != null && app.shelf.contains(copy))
+          TitleButton(const Icon(Icons.bookmark), tr('In library'), (at) => showActions(at, libraryActions(at, copy)), on: true)
         else
-          TitleButton(const Icon(Icons.bookmark_add_outlined), tr('Add to library'), best == null ? null : (_) => _add(best.$1)),
+          TitleButton(const Icon(Icons.bookmark_add_outlined), tr('Add to library'), copy == null ? null : (_) => _add(copy)),
       ],
     );
+  }
+
+  /// Says where it goes on once some of [copy] was read; just that it does while its chapters
+  /// aren't known here.
+  static String _readLabel(Gallery? copy) {
+    if (copy == null || app.history.lastReadIn(copy.seriesKey) == null) return tr('Read');
+    return app.chapters.progress(copy).at == null ? tr('Continue') : readLabel(copy);
   }
 
   List<Widget> _about(BuildContext context) {

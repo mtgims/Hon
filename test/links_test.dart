@@ -26,7 +26,7 @@ Future<void> start(WidgetTester t, {String? initial}) async {
   app.settings
     ..set('ui.layout', 'touch')
     ..set('ui.style', 'material')
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   await t.pumpWidget(const ReaderApp());
   await t.pump();
 }

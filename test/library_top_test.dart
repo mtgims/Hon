@@ -22,6 +22,7 @@ void main() {
   /// [n] series being read (Book n the last one), and enough others to scroll.
   Future<void> open(WidgetTester t, int n, {String layout = 'touch', Size size = const Size(412, 915), String style = 'material', int others = 30}) async {
     await l.start(t, layout: layout, size: size, style: style);
+    app.settings.set('theme.mode', 'dark');
     for (var i = 1; i <= n; i++) {
       final s = l.series('b$i', 'Book $i', chapters: 5);
       app.shelf.add(s);
@@ -185,7 +186,7 @@ void main() {
   for (final style in ['material', 'ios']) {
     testWidgets('let go halfway, the covers go to the nearer end; held, they stay with the finger ($style)', (t) async {
       await open(t, 1, style: style);
-      app.settings.set('theme.animations', true);
+      app.settings.set('theme.motion', 'on');
       await t.pumpAndSettle();
       final whole = t.getRect(bigCover).height;
       await dragUp(t, 140);
@@ -210,7 +211,7 @@ void main() {
 
   testWidgets('a tap that stops the covers on their way does not leave them halfway', (t) async {
     await open(t, 1);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await dragUp(t, 360);
     await t.pump();
@@ -225,7 +226,7 @@ void main() {
 
   testWidgets('without animations they are at the nearer end at once', (t) async {
     await open(t, 1);
-    app.settings.set('theme.animations', false);
+    app.settings.set('theme.motion', 'off');
     await t.pumpAndSettle();
     await dragUp(t, 360);
     await t.pump();
@@ -345,7 +346,7 @@ void main() {
     });
   }
 
-  testWidgets('a card says how much is left, with a ribbon as long as what is read', (t) async {
+  testWidgets('a card says how much is left', (t) async {
     await open(t, 1);
     app.shelf.categoryChanged(app.shelf.all..sort = 'title');
     await t.pumpAndSettle();
@@ -354,15 +355,7 @@ void main() {
     app.history.markRead([for (final c in s.chapters.take(2)) s.chapterOf(c)]);
     await t.pumpAndSettle();
     final card = find.ancestor(of: find.text('3 left'), matching: find.byType(GalleryCard));
-    RibbonPainter? ribbon() => t
-        .widgetList<CustomPaint>(find.descendant(of: card, matching: find.byType(CustomPaint)))
-        .map((c) => c.foregroundPainter)
-        .whereType<RibbonPainter>()
-        .firstOrNull;
-    expect(ribbon()?.part, .4);
-    app.settings.set('grid.ribbon', false);
-    await t.pumpAndSettle();
-    expect(ribbon(), isNull);
+    expect(card, findsOneWidget);
   });
 
   testWidgets('scrolling shrinks the middle cover into the line, without building or laying out the page', (t) async {
@@ -581,7 +574,7 @@ void main() {
 
   testWidgets('opening the search slides the covers away and closing it brings them back', (t) async {
     await open(t, 3);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await t.fling(covers, const Offset(-200, 0), 1000);
     await t.pumpAndSettle();
@@ -618,7 +611,7 @@ void main() {
 
   testWidgets('the search opened further down keeps the covers on screen where they are', (t) async {
     await open(t, 3);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     final list = Scrollable.of(t.element(find.byType(PaneHeader))).position;
     list.jumpTo(list.maxScrollExtent - 100);
@@ -684,7 +677,7 @@ void main() {
     for (final n in ['A', 'B']) {
       app.shelf.addCategory(n);
     }
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     await t.pumpAndSettle();
     await t.tap(find.text('B'));
     await t.pump();

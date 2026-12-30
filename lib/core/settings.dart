@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 
 import 'blacklist.dart';
@@ -10,6 +11,7 @@ import 'store.dart';
 import 'update_manifest.dart' show defaultUpdateUrl;
 import 'user_agents.dart';
 import 'change.dart';
+import 'list_edit.dart';
 import 'l10n.dart' show languages, tr;
 
 enum SType { toggle, slider, choice, text, color }
@@ -52,7 +54,7 @@ const tapChoices = {
 
 const options = <Opt>[
   Opt('ui.language', 'Appearance', 'Language', SType.choice, 'system', main: true, choices: {'system': 'Follow system', ...languages}),
-  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'dark', main: true,
+  Opt('theme.mode', 'Appearance', 'Theme', SType.choice, 'system', main: true,
       choices: {'system': 'Follow system', 'light': 'Light', 'dark': 'Dark'}),
   Opt('theme.seed', 'Appearance', 'Accent color', SType.color, 0xFFE0436B, main: true),
   Opt('theme.variant', 'Appearance', 'Color style', SType.choice, 'tonalSpot', choices: {
@@ -82,7 +84,7 @@ const options = <Opt>[
   Opt('side.saved', 'Appearance', 'Show saved searches in the sidebar', SType.toggle, true),
   Opt('side.categories', 'Appearance', 'Show library categories in the sidebar', SType.toggle, true, ui: 'desktop'),
   Opt('side.badges', 'Appearance', 'Show counts in the sidebar', SType.toggle, true),
-  Opt('theme.animations', 'Appearance', 'Animations', SType.toggle, true),
+  Opt('theme.motion', 'Appearance', 'Animations', SType.choice, 'system', choices: {'system': 'Follow system', 'on': 'On|animations', 'off': 'Off|animations'}),
   Opt('theme.scrollbars', 'Appearance', 'Scrollbars', SType.choice, 'off',
       choices: {'off': 'Hidden', 'scrolling': 'While scrolling', 'always': 'Always'}, ui: 'desktop'),
   Opt('theme.predictiveBack', 'Appearance', 'Shrink the page when swiping back', SType.toggle, false, ui: 'touch'),
@@ -119,7 +121,6 @@ const options = <Opt>[
   Opt('grid.badgeLang', 'Cover grid', 'Show language', SType.toggle, true),
   Opt('grid.badgeSource', 'Cover grid', 'Show source', SType.toggle, false),
   Opt('grid.badgeRating', 'Cover grid', 'Show rating / favorites', SType.toggle, false),
-  Opt('grid.ribbon', 'Cover grid', 'Ribbon showing how far you’ve read', SType.toggle, true, main: true),
   Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true, main: true),
   Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
   Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true, main: true),
@@ -127,6 +128,8 @@ const options = <Opt>[
   Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false, main: true),
   Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', main: true, ui: 'touch',
       choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
+  Opt('detail.largePicture', 'Title page', 'Large cover pictures', SType.choice, 'sharpest',
+      choices: {'sharpest': 'Source or MangaBaka', 'source': 'Only the source'}),
   Opt('detail.coverColors', 'Title page', 'Colors from the cover', SType.toggle, true, main: true),
   Opt('detail.bar', 'Title page', 'Keep the buttons at the bottom', SType.toggle, true, ui: 'touch'),
   Opt('fav.askFolder', 'Title page', 'Ask which favorites folder', SType.toggle, true),
@@ -168,10 +171,14 @@ const options = <Opt>[
   Opt('reader.tapCenter', 'Reader', 'Tap center', SType.choice, 'menu', choices: tapChoices),
   Opt('reader.tapRight', 'Reader', 'Tap right side', SType.choice, 'next', choices: tapChoices),
   Opt('reader.tapZone', 'Reader', 'Side tap zone size, %', SType.slider, 30.0, min: 5, max: 50, divisions: 9),
+  Opt('reader.tapFlow', 'Reader', 'Side taps follow the reading direction', SType.toggle, true),
+  Opt('reader.wholePage', 'Reader', 'See the whole page before turning it', SType.toggle, true),
+  Opt('reader.keepZoom', 'Reader', 'Keep the zoom on the next page', SType.toggle, true),
   Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
+  Opt('reader.askNext', 'Reader', 'Look for new chapters at the end', SType.toggle, true),
   Opt('reader.glow', 'Reader', 'Colors from the pages between chapters', SType.toggle, true),
   Opt('reader.chapters', 'Reader', 'Chapters beside the page', SType.toggle, false, ui: 'desktop'),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
@@ -267,6 +274,8 @@ const options = <Opt>[
   Opt('dl.background', 'Downloads', 'Keep downloading in the background', SType.toggle, true, main: true),
   Opt('dl.autoResume', 'Downloads', 'Resume unfinished downloads on start', SType.toggle, true),
   Opt('dl.syncFavs', 'Downloads', 'Download new favorites on start', SType.toggle, false),
+  Opt('dl.syncDeleted', 'Downloads', 'Download deleted favorites again', SType.toggle, false),
+  Opt('dl.askQuit', 'Downloads', 'Ask before quitting during downloads', SType.toggle, true, ui: 'desktop'),
   Opt('net.autoPages', 'Network', 'Pages loaded without scrolling', SType.slider, 5.0, min: 1, max: 20, divisions: 19),
   Opt('net.proxy', 'Network', 'HTTP proxy', SType.text, '', main: true, help: 'host:port'),
   Opt('net.cronet', 'Network', 'Connect through Chrome’s or Apple’s network code (Android, iOS, macOS)', SType.toggle, true),
@@ -284,9 +293,16 @@ const options = <Opt>[
   Opt('ext.browserCheck', 'Network', 'Pass browser checks', SType.toggle, true, main: true),
   Opt('ext.checkShow', 'Network', 'When a check needs you', SType.choice, 'inline', main: true,
       choices: {'inline': 'Say so, with a button to open it', 'open': 'Open it right away'}),
+  Opt('sync.name', 'Sync', "This device's name", SType.text, '', main: true),
+  Opt('sync.through', 'Sync', 'Sync through', SType.choice, 'both', main: true, choices: {'both': 'Wi-Fi and relays', 'wifi': 'Only Wi-Fi', 'relays': 'Only relays'}),
+  Opt('sync.filters', 'What to sync', 'Filters', SType.toggle, true, main: true),
+  Opt('sync.searches', 'What to sync', 'Searches and tabs', SType.toggle, true, main: true),
+  Opt('sync.extensions', 'What to sync', 'Extensions', SType.toggle, true, main: true),
+  Opt('sync.relays', 'Sync', 'Nostr relays', SType.text, 'nos.lol relay.primal.net nostr.mom relay.snort.social offchain.pub relay.nostr.net'),
   Opt('net.timeout', 'Network', 'Timeout, seconds', SType.slider, 30.0, min: 5, max: 120, divisions: 23),
   Opt('net.cacheMb', 'Network', 'Image cache, MB', SType.slider, 500.0, main: true, min: 0, max: 4000, divisions: 40,
       help: '0: off'),
+  Opt('backup.every', 'Backup and reset', 'Automatic backups', SType.choice, 'off', choices: {'off': 'Off', '24': 'Every day', '168': 'Every week'}),
   Opt('priv.history', 'Privacy', 'Keep reading history', SType.toggle, true),
   Opt('update.mode', 'Hon updates', 'New versions', SType.choice, 'ask', choices: {
     'ask': 'Ask before downloading and installing',
@@ -355,11 +371,30 @@ class Settings extends ChangeNotifier with Store {
 
   Future<void> load() async {
     final j = await _file?.readAs(_object);
-    if (j != null) _v = j;
+    if (j != null) _v = _read(j);
     // Older versions stored values even when they were the default.
     _v.removeWhere((k, v) => _byKey[k] != null && v == _byKey[k]!.def);
     _cacheRules = null;
   }
+
+  /// Which defaults a file was written with. Before 2 the theme's was Dark, and one left there
+  /// isn't in the file.
+  static const _version = 'settings.version';
+
+  static Map<String, dynamic> _read(Map<String, dynamic> m) => {
+        if (m[_version] == null) 'theme.mode': 'dark',
+        for (final e in _renamed(m).entries)
+          if (e.key != _version) e.key: e.value,
+      };
+
+  /// Animations were a switch, on by default, before they could follow the system.
+  static Map<String, dynamic> _renamed(Map<String, dynamic> m) => {
+        if (m['theme.animations'] == false) 'theme.motion': 'off',
+        for (final e in m.entries)
+          if (e.key != 'theme.animations') e.key: e.value,
+      };
+
+  Map<String, dynamic> get _written => {..._v, _version: 2};
 
   Future<void> flush() async => _file?.flush();
 
@@ -433,6 +468,14 @@ class Settings extends ChangeNotifier with Store {
     _replace(next);
   }
 
+  /// [set], of several at once.
+  void setAll(Map<String, Object?> values) => _replace({
+        for (final e in _v.entries)
+          if (!values.containsKey(e.key)) e.key: e.value,
+        for (final e in values.entries)
+          if (e.value != null && e.value != _byKey[e.key]?.def) e.key: e.value,
+      });
+
   void resetGroup(String g) {
     final next = Map.of(_v);
     for (final o in options.where((o) => o.group == g)) {
@@ -452,8 +495,8 @@ class Settings extends ChangeNotifier with Store {
     };
     if (moved.isEmpty) return;
     _v = next;
-    _cacheRules = null;
-    _file?.schedule(() => _v);
+    if (moved.contains('rules')) _cacheRules = null;
+    _file?.schedule(() => _written);
     changed({for (final k in moved) ...partsOf(k)});
   }
 
@@ -462,14 +505,60 @@ class Settings extends ChangeNotifier with Store {
 
   /// Never includes a proxy login (user:pass@host).
   Map<String, dynamic> export() => {
-        for (final e in _v.entries)
+        for (final e in _written.entries)
           if (e.key != 'lib.rest' && e.key != 'lib.folderAsked')
-          e.key: e.key == 'net.proxy' ? '${e.value}'.replaceFirst(RegExp(r'^.*@'), '') : e.value
+          e.key: e.key == 'net.proxy' ? _noLogin(e.value) : e.value
       };
-  void import(Map<String, dynamic> m) => _replace(_placed(Map.of(m)..remove('lib.rest')..remove('lib.folderAsked')));
+
+  static String _noLogin(Object? proxy) => '$proxy'.replaceFirst(RegExp(r'^.*@'), '');
+
+  void import(Map<String, dynamic> m) => _replace(_placed(_read(m)..remove('lib.rest')..remove('lib.folderAsked')));
 
   /// Whether [j] is what [export] writes, and not another file of Hon's.
-  static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && j.keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
+  static bool isExport(Object? j) => j is Map<String, dynamic> && !j.containsKey('entries') && _renamed(j).keys.any((k) => _byKey.containsKey(k) || const {'rules', 'nav', 'tabs'}.contains(k));
+
+  // Of this device, or of what was already asked on it: a backup's don't replace them.
+  static const _ofDevice = {
+    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'sync.filters', 'sync.searches', 'sync.extensions', 'update.skip', 'update.checked', 'about.seen',
+  };
+  static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved'};
+
+  /// Those of a backup, [m], in the place of these; or with [add], only what isn't set here, and
+  /// lists and per-title settings joined. [folder]: the library folder of [m] can be used here.
+  void fromBackup(Map<String, dynamic> m, {required bool add, bool folder = false}) {
+    // What another device left at its default isn't something to add here.
+    m = add ? (_renamed(m)..remove(_version)) : _read(m);
+    Object? join(String k, Object? ours, Object? theirs) {
+      if (ours is Map && theirs is Map) return {...theirs, ...ours};
+      if (ours is! List || theirs is! List || !const {'rules', 'tabs', 'savedSearches', 'catalogue.tabs'}.contains(k)) return ours ?? theirs;
+      final had = {for (final x in ours) jsonEncode(x)};
+      return [...ours, for (final x in theirs) if (had.add(jsonEncode(x))) x];
+    }
+
+    bool ofDevice(String k) => _ofDevice.contains(k) && !(k == 'dl.dir' && folder && !keepsFolder && _v[k] == null);
+    _replace({
+      for (final e in _v.entries)
+        if (add || ofDevice(e.key) || _asked.contains(e.key)) e.key: e.value,
+      for (final e in m.entries)
+        if (!ofDevice(e.key)) e.key: add ? join(e.key, _v[e.key], e.value) : e.key == 'net.proxy' && e.value == _noLogin(_v[e.key]) ? _v[e.key] : e.value,
+    });
+  }
+
+  /// Where backups are saved by themselves; empty until the user picks a folder.
+  String get backupDir => _r('backup.dir') as String? ?? '';
+  set backupDir(String v) => set('backup.dir', v.isEmpty ? null : v);
+
+  /// When one last was.
+  DateTime? get backupLast => DateTime.tryParse('${_r('backup.last')}');
+  set backupLast(DateTime? v) => set('backup.last', v?.toIso8601String());
+
+  /// Tells this device's backups from another's in the same folder.
+  String get backupMark {
+    if (_r('backup.mark') case final String m) return m;
+    final m = math.Random().nextInt(1 << 20).toRadixString(36).padLeft(4, '0');
+    set('backup.mark', m);
+    return m;
+  }
 
   /// Every value as it is, for [restore].
   Map<String, dynamic> snapshot() => {..._v};
@@ -484,6 +573,31 @@ class Settings extends ChangeNotifier with Store {
   }
   set rules(List<BlRule> r) => set('rules', [for (final x in r) x.toJson()]);
 
+  RuleSet? _ruleSet;
+  (List<BlRule>, Object?)? _ruleSetOf;
+
+  /// The rules of the lists that are on.
+  RuleSet get ruleSet {
+    final now = (rules, _r('disabledLists') as Object?);
+    if (_ruleSet == null || !identical(_ruleSetOf?.$1, now.$1) || !identical(_ruleSetOf?.$2, now.$2)) {
+      _ruleSet = RuleSet(now.$1, disabledLists);
+      _ruleSetOf = now;
+    }
+    return _ruleSet!;
+  }
+
+  /// What the user did to a list as it was [before], done to it as it is now: a dialog or an Undo
+  /// may have been open while another device's changes came in.
+  void _edit(String k, List<Object?> before, List<Object?> after, List<Object?> now) {
+    List<String> said(List<Object?> l) => [for (final x in l) jsonEncode(x)];
+    set(k, [for (final s in editedList(said(before), said(after), said(now))) jsonDecode(s)]);
+  }
+
+  void editRules(List<BlRule> before, List<BlRule> after) => _edit('rules', before, after, rules);
+  void editTabs(List<FeedTab> before, List<FeedTab> after) => _edit('tabs', before, after, tabs);
+  void editSaved(List<FeedTab> before, List<FeedTab> after) => _edit('savedSearches', before, after, saved);
+  void editCatalogueTabs(List<CatalogueTab> before, List<CatalogueTab> after) => _edit('catalogue.tabs', before, after, catalogueTabs);
+
   Set<String> get disabledLists => (_r('disabledLists') as List? ?? []).cast<String>().toSet();
   set disabledLists(Set<String> s) => set('disabledLists', s.toList());
 
@@ -494,7 +608,7 @@ class Settings extends ChangeNotifier with Store {
 
   Verdict verdict(dynamic g, String where) {
     if (where == 'none' || !b('bl.enabled') || !b('bl.$where')) return const Verdict();
-    var v = judge(g, rules, disabledLists);
+    var v = ruleSet.judge(g);
     if (v.action == null && v.rule != null) return v;
     if (v.action == null && g.accountBlacklisted) {
       final a = s('bl.account');
@@ -568,7 +682,7 @@ class Settings extends ChangeNotifier with Store {
     final newer = _v['navVersion'] != _navVersion;
     _v['navVersion'] = _navVersion;
     set('nav', l);
-    if (newer) _file?.schedule(() => _v);
+    if (newer) _file?.schedule(() => _written);
   }
 
   List<FeedTab> get tabs {
@@ -644,7 +758,7 @@ class Settings extends ChangeNotifier with Store {
     } else {
       _v['lib.lastTab'] = id;
     }
-    _file?.schedule(() => _v);
+    _file?.schedule(() => _written);
   }
 
   /// The desktop window's size and whether it was maximized, as Hon was last left.
@@ -659,7 +773,7 @@ class Settings extends ChangeNotifier with Store {
     } else {
       _v['ui.window'] = {'width': v.width, 'height': v.height, 'maximized': v.maximized};
     }
-    _file?.schedule(() => _v);
+    _file?.schedule(() => _written);
   }
 
   /// What Hon tells sites it is, unless the user typed one.

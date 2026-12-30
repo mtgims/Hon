@@ -7,10 +7,45 @@ mixin _ReaderBars on _ReaderBase {
 
   String get displayName => displayTitle(chapter.gallery);
 
+  int get _shownPage => (seek ?? page.toDouble()).round();
+
+  // Apple's slider only in iOS style: an iPhone set to Android style keeps Material's.
+  Widget _slider({bool apple = false}) => Directionality(
+        textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
+        child: (apple ? Slider.adaptive : Slider.new)(
+          value: _shownPage.toDouble(),
+          max: count > 1 ? (count - 1).toDouble() : 1,
+          divisions: count > 1 ? count - 1 : 1,
+          label: '${_shownPage + 1}',
+          onChanged: count < 2 ? null : (v) => setState(() => seek = v),
+          // Pages load when the thumb is released, not while dragging.
+          onChangeEnd: (v) {
+            setState(() => seek = null);
+            jumpTo(v.round());
+          },
+        ),
+      );
+
+  /// After a jump, back to the page it left.
+  List<Widget> _jumpBack(BuildContext context) => [
+        if (reading.jumpedFrom case (:final page, within: _))
+          MergeSemantics(
+            child: Tooltip(
+              message: tr('Back to page {page}', {'page': page + 1}),
+              child: TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.onSurface, padding: const EdgeInsets.symmetric(horizontal: 10)),
+                icon: const Icon(Icons.undo, size: 20),
+                label: ExcludeSemantics(child: Text('${page + 1}')),
+                onPressed: jumpBack,
+              ),
+            ),
+          ),
+      ];
+
   List<Widget> touchBars(BuildContext context) {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme;
     final bg = p.s.surface.withValues(alpha: .95);
-    final shown = (seek ?? page.toDouble()).round();
+    final shown = _shownPage;
     // f gets the button's context so its menu opens next to it.
     Widget tool(IconData i, String label, void Function(BuildContext)? f, {bool on = false}) => Expanded(
           child: Builder(builder: (c) => InkWell(
@@ -77,20 +112,6 @@ mixin _ReaderBars on _ReaderBase {
         auto != null
       ),
     ];
-    // Apple's slider only in iOS style: an iPhone set to Android style keeps Material's.
-    Widget slider({bool apple = false}) => (apple ? Slider.adaptive : Slider.new)(
-          value: shown.toDouble(),
-          max: count > 1 ? (count - 1).toDouble() : 1,
-          divisions: count > 1 ? count - 1 : 1,
-          label: '${shown + 1}',
-          onChanged: count < 2 ? null : (v) => setState(() => seek = v),
-          // Pages load when the thumb is released, not while dragging.
-          onChangeEnd: (v) {
-            setState(() => seek = null);
-            goTo(v.round());
-          },
-        );
-
     if (iosStyle(context)) {
       // As Apple's readers: islands of glass floating over the page (one blur pass for all of
       // them), the title between the back and settings circles, the tools in a capsule with
@@ -155,12 +176,8 @@ mixin _ReaderBars on _ReaderBase {
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       island(
                         Row(children: [
-                          Expanded(
-                            child: Directionality(
-                              textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
-                              child: slider(apple: true),
-                            ),
-                          ),
+                          ..._jumpBack(context),
+                          Expanded(child: _slider(apple: true)),
                           // Not muted: under the glass a light page leaves grey too faint.
                           Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium),
                         ]),
@@ -217,8 +234,9 @@ mixin _ReaderBars on _ReaderBase {
                 child: Padding(
                   padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                   child: Row(children: [
+                    ..._jumpBack(context),
                     SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
-                    Expanded(child: slider()),
+                    Expanded(child: _slider()),
                     SizedBox(width: 34, child: Text('$count', textAlign: TextAlign.center, style: TextStyle(color: p.muted))),
                   ]),
                 ),
@@ -290,20 +308,10 @@ mixin _ReaderBars on _ReaderBase {
           child: Row(children: [
             const SizedBox(width: 8),
             IconButton(tooltip: tr('Previous'), icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
-            Text('${page + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
+            Text('${_shownPage + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
             IconButton(tooltip: tr('Next'), icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
-            Expanded(
-              child: Directionality(
-                textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
-                child: Slider(
-                  value: page.toDouble(),
-                  max: count > 1 ? (count - 1).toDouble() : 1,
-                  divisions: count > 1 ? count - 1 : 1,
-                  label: '${page + 1}',
-                  onChanged: (v) => goTo(v.round()),
-                ),
-              ),
-            ),
+            ..._jumpBack(context),
+            Expanded(child: _slider()),
           ]),
         ),
       ),

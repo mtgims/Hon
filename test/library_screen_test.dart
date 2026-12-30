@@ -7,7 +7,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
-import 'package:hon/core/query.dart' show titlesLowered;
+import 'package:hon/core/query.dart' show titlesFolded;
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
@@ -37,7 +37,7 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
 }
 
 Gallery series(String id, String title, {int chapters = 3}) => Gallery(
@@ -156,14 +156,14 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Sort'));
     await t.pumpAndSettle();
-    final counted = app.libraryRows.unreadCounted, lowered = titlesLowered, languages = app.libraryRows.languagesWorkedOut;
+    final counted = app.libraryRows.unreadCounted, lowered = titlesFolded, languages = app.libraryRows.languagesWorkedOut;
     await t.tap(find.text('Most unread'));
     await t.pump();
     expect(app.libraryRows.unreadCounted, counted, reason: 'every title counted when the sort changed');
     expect(app.shelf.all.sort, 'unread');
     await t.tap(find.text('Title'));
     await t.pump();
-    expect(titlesLowered, lowered, reason: 'every title lowered when sorting by title');
+    expect(titlesFolded, lowered, reason: 'every title folded when sorting by title');
     expect(app.shelf.all.sort, 'title');
     expect(app.libraryRows.languagesWorkedOut, languages, reason: 'the sheet went through every chapter\'s language again');
   });
@@ -783,6 +783,36 @@ void main() {
     app.settings.set('grid.badgeDone', true);
     await t.pumpAndSettle();
     expect(find.text('3 ch'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('an empty Library leads to Browse, before the imports', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('library');
+    await t.pumpAndSettle();
+    final browse = find.widgetWithText(FilledButton, 'Browse');
+    expect(t.getRect(browse).top, lessThan(t.getRect(find.text('Import files…')).top));
+    await t.tap(browse);
+    await t.pumpAndSettle();
+    expect(nav.current, 'home');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('on a small phone with large text, every button of an empty Library can be reached', (t) async {
+    await start(t, layout: 'touch', size: const Size(360, 560), style: 'material');
+    t.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpWidget(const ReaderApp());
+    await t.pumpAndSettle();
+    nav.go('library');
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    final last = find.widgetWithText(OutlinedButton, 'Import a full backup…');
+    await t.drag(find.text('Nothing here yet'), const Offset(0, -900));
+    await t.pumpAndSettle();
+    expect(t.getRect(last).bottom, lessThanOrEqualTo(t.getRect(find.byType(NavigationBar)).top));
     await t.pumpWidget(const SizedBox());
   });
 }

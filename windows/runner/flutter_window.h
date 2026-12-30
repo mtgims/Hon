@@ -44,6 +44,11 @@ class FlutterWindow : public Win32Window {
 
   // hon/links (lib/core/links.dart): "open" with a link a second start sent.
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> links_channel_;
+
+  // hon/motion (lib/platform/motion.dart): "reduced" answers whether Windows'
+  // animation effects are off, and "changed" tells when that changes.
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> motion_channel_;
+  bool motion_reduced_ = false;
   bool start_maximized_ = false;
   bool fullscreen_ = false;
   LONG saved_style_ = 0;

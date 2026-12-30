@@ -26,6 +26,13 @@ void main() {
     expect(gapsLabel([for (var i = 0; i < 8; i++) (i * 3, i * 3)]), '0, 3, 6, 9, 12, 15 and 2 more');
   });
 
+  test('one number the site got wrong leaves nothing missing', () {
+    final to640 = [for (var n = 1; n <= 640; n++) n.toDouble()];
+    expect(chapterGaps([...to640, 6235]), isEmpty);
+    expect(chapterGaps([...to640.where((n) => n != 12), 6235]), [(12, 12)], reason: 'one really missing still shows');
+    expect(chapterGaps([...to640, 645]), [(641, 644)]);
+  });
+
   testWidgets('a series page says which chapters are missing, in the languages shown, unless turned off', (t) async {
     await start(t, size: const Size(412, 2400)); // the whole list on screen
     app.sources['gap'] = _Gappy();

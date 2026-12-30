@@ -38,3 +38,22 @@ enum HonLinks {
     if asked, let c = channel { c.invokeMethod("open", arguments: link) } else { waiting = link }
   }
 }
+
+/// Reduce motion to Dart on hon/motion (lib/platform/motion.dart): "reduced" answers it, "changed"
+/// tells when it changes.
+enum HonMotion {
+  private static var observer: NSObjectProtocol?
+
+  static func attach(_ messenger: FlutterBinaryMessenger) {
+    let c = FlutterMethodChannel(name: "hon/motion", binaryMessenger: messenger)
+    c.setMethodCallHandler { call, result in
+      guard call.method == "reduced" else { return result(FlutterMethodNotImplemented) }
+      result(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+    observer = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
+    ) { _ in
+      c.invokeMethod("changed", arguments: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+  }
+}

@@ -52,7 +52,8 @@ class ChapterLists {
   // every title on screen, so a single slot was always someone else's when the page opened.
   final _all = Expando<({List<Chapter> chapters, int count, Object saved, List<ChapterEntry> list})>();
 
-  /// Reading order: what the source lists (or listed when saved), then saved ones it doesn't list.
+  /// Reading order: what the source lists (or listed when saved), with saved ones it doesn't list
+  /// at their numbers.
   List<ChapterEntry> of(Gallery series) {
     final last = _all[series];
     if (last != null &&
@@ -82,14 +83,14 @@ class ChapterLists {
         return n != 0 ? n : order[a.gallery.key]!.compareTo(order[b.gallery.key]!);
       });
     }
-    // Saved chapters the source doesn't list (added by hand) go last.
-    for (final it in saved?.chapters ?? const <LibraryItem>[]) {
-      if (!seen.add(it.gallery.key)) continue;
-      final g = it.gallery;
-      out.add(ChapterEntry(
-          g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it));
-    }
-    return out;
+    // Those the source doesn't list: it dropped them, or they were added by hand.
+    final others = [
+      for (final it in saved?.chapters ?? const <LibraryItem>[])
+        if (seen.add(it.gallery.key))
+          if (it.gallery case final g)
+            ChapterEntry(g.chapter.isEmpty ? Chapter(id: it.path, title: g.title, pages: g.pages) : g.asChapter, g, it),
+    ];
+    return withOthers(out, others, (e) => e.chapter.number);
   }
 
   final _shown = Expando<({Object settings, Object? read, List<ChapterEntry> list})>();
@@ -118,6 +119,13 @@ class ChapterLists {
     final gaps = chapterGaps(pickChapters(all, f, (e) => e.chapter, isRead: (_) => false, isSaved: (_) => false).map((e) => e.chapter.number));
     _gaps[all] = (settings: settings.versionOf(Settings.chapterPart), gaps: gaps);
     return gaps;
+  }
+
+  /// Of [gaps], those reading on from [a] into [b] passes over.
+  List<(int, int)> gapsBetween(Gallery series, Chapter a, Chapter b) {
+    final from = a.number, to = b.number;
+    if (from == null || to == null || to <= from) return const [];
+    return [for (final g in gaps(series)) if (g.$1 > from && g.$2 < to) g];
   }
 
   final _missing = Expando<({int generation, int n})>();
@@ -166,19 +174,33 @@ class ChapterLists {
   }
 
   /// The chapter read last, or once that's finished the next unfinished one, else the first
-  /// unfinished one. Null when nothing can be opened.
+  /// unfinished one. A look back at a chapter read before, with later ones read since, doesn't
+  /// count, unless reading ran on into it from the one before. Null when nothing can be opened.
   ({ChapterEntry entry, Spot spot})? continueAt(List<ChapterEntry> list) {
     final readable = [for (final e in list) if (this.readable(e)) e];
     if (readable.isEmpty) return null;
-    ChapterEntry? last;
-    Progress? lastAt;
-    for (final e in readable) {
-      final h = history.of(e.gallery);
-      if (h != null && !h.marked && (lastAt == null || h.at.isAfter(lastAt.at))) (last, lastAt) = (e, h);
+    final read = [
+      for (final (i, e) in readable.indexed)
+        if (history.of(e.gallery) case final h? when !h.marked) (i, h),
+    ]..sort((a, b) => b.$2.at.compareTo(a.$2.at));
+    final furthest = read.fold(-1, (n, r) => r.$1 > n ? r.$1 : n);
+    bool lookBack(int k) {
+      final (i, h) = read[k];
+      if (!h.read || i == furthest) return false;
+      final ranOn = k + 1 < read.length && read[k + 1].$1 == i - 1 && history.atEnd(readable[i - 1].gallery);
+      return !ranOn;
     }
-    if (last != null && !history.atEnd(last.gallery)) return (entry: last, spot: lastAt!.spot);
-    final from = last == null ? 0 : readable.indexOf(last) + 1;
-    final next = readable.skip(from).where((e) => !finished(e)).firstOrNull ?? readable.where((e) => !finished(e)).firstOrNull;
-    return (entry: next ?? last ?? readable.first, spot: chapterStart);
+
+    final left = [for (final e in readable) if (!finished(e)) e];
+    var k = 0;
+    // With every chapter read, opening one again is reading it again.
+    while (left.isNotEmpty && k < read.length && lookBack(k)) {
+      k++;
+    }
+    final (at, last) = read.isEmpty ? (-1, null) : read[k];
+    if (last != null && !history.atEnd(readable[at].gallery)) return (entry: readable[at], spot: last.spot);
+    final next = readable.skip(at + 1).where((e) => !finished(e)).firstOrNull ?? left.firstOrNull;
+    if (next == null) return (entry: at < 0 ? readable.first : readable[at], spot: chapterStart);
+    return (entry: next, spot: switch (history.of(next.gallery)) { final h? when !h.marked => h.spot, _ => chapterStart });
   }
 }

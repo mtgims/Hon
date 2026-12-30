@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/l10n.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/settings_screen.dart';
@@ -20,7 +21,7 @@ Future<void> host(WidgetTester t, String style, Widget child, {String layout = '
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   await t.pumpWidget(MaterialApp(
     theme: ThemeData(platform: style == 'ios' ? TargetPlatform.iOS : TargetPlatform.android),
     home: Scaffold(body: SingleChildScrollView(child: child)),
@@ -80,6 +81,21 @@ void main() {
     await t.pump();
     expect(find.byType(SettingsTile), findsNothing);
     expect(find.widgetWithText(SideItem, 'Appearance'), findsOneWidget, reason: 'the categories are sidebar rows, as in the app\'s sidebar');
+  });
+
+  testWidgets('settings are found without their accents', (t) async {
+    await host(t, 'material', const SizedBox(), layout: 'desktop');
+    t.view.physicalSize = const Size(1400, 860);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    setLanguage('es-419');
+    addTearDown(() => setLanguage('en'));
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: SettingsScreen())));
+    await t.pump();
+    await t.enterText(find.byType(TextField).first, 'ajuste de pagina');
+    await t.pumpAndSettle();
+    expect(find.text('Ajuste de página'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
   });
 
   testWidgets('an icon at the start of a settings row sits in a circle', (t) async {

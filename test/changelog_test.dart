@@ -214,7 +214,7 @@ Some paragraph.
       });
       app.settings
         ..set('ui.layout', 'desktop')
-        ..set('theme.animations', false)
+        ..set('theme.motion', 'off')
         ..set('about.whatsNew', show);
       if (seen != null) app.settings.set('about.seen', seen);
       app.settings.tabs = [];

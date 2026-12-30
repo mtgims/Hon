@@ -58,15 +58,16 @@ Future<List<String>?> pickCategories(BuildContext context, {List<String> initial
   );
 }
 
-/// Asks for categories when the user has some and wants to be asked.
-Future<void> addToLibrary(BuildContext context, List<Gallery> gs) async {
+/// Asks for categories when the user has some and wants to be asked. Without [tell] no message says
+/// it's done: the button pressed shows it, and a message would cover the ones beside it.
+Future<void> addToLibrary(BuildContext context, List<Gallery> gs, {bool tell = true}) async {
   List<String>? cats;
   if (app.shelf.categories.isNotEmpty && app.settings.b('lib.askCategory')) {
     cats = await pickCategories(context);
     if (cats == null) return;
   }
   app.shelf.addAll(gs, categories: cats);
-  if (context.mounted) toast(context, plural(gs.length, 'Added to library', 'Added {n} to library'));
+  if (tell && context.mounted) toast(context, plural(gs.length, 'Added to library', 'Added {n} to library'));
   if (context.mounted) await _favoriteOnSite(context, gs);
 }
 
@@ -110,7 +111,7 @@ LibraryItem? savedFor(Gallery g) => app.library.byKey[g.seriesKey] ?? app.chapte
 /// Downloaded ones ask whether their files go too; kept files stay in All as downloads.
 /// [context] is the tapped control's, for the menu.
 Future<void> removeFromLibrary(BuildContext context, List<Gallery> gs) async {
-  final saved = [for (final g in gs) ?savedFor(g)];
+  final saved = [for (final g in gs) if (savedFor(g) case final it? when !it.linked) it];
   var delete = false;
   if (saved.isNotEmpty) {
     bool? choice;

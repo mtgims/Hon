@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/blacklist.dart';
+import '../core/fold.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show options;
 import '../platform/pick_files.dart';
@@ -119,26 +120,24 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
   }
 
   void _menu(BuildContext context, BlRule r, Offset? at, {VoidCallback? edit}) {
-    final s = app.settings;
+    final s = app.settings, before = s.rules;
     showActions(context, at: at, [
       MenuAct.header(r.pattern),
       if (edit != null) MenuAct(tr('Edit…'), edit, icon: Icons.edit_outlined),
-      MenuAct(tr('Duplicate'), () => s.rules = [...s.rules, r.copy()], icon: Icons.control_point_duplicate),
+      MenuAct(tr('Duplicate'), () => s.editRules(before, [...before, r.copy()]), icon: Icons.control_point_duplicate),
       const MenuAct.divider(),
       for (final a in BlAction.values)
-        MenuAct(actionLabels[a]!, () {
-          r.action = a;
-          s.rules = [...s.rules];
-        }, icon: actionIcons[a], checked: r.action == a),
+        MenuAct(actionLabels[a]!, () => s.editRules(before, [for (final x in before) x == r ? (x.copy()..action = a) : x]), icon: actionIcons[a], checked: r.action == a),
       const MenuAct.divider(),
-      MenuAct(tr('Delete'), () => _remove([r]), icon: Icons.delete_outline, danger: true),
+      MenuAct(tr('Delete'), () => _remove([r], before), icon: Icons.delete_outline, danger: true),
     ]);
   }
 
-  void _remove(List<BlRule> gone) {
-    final before = app.settings.rules;
-    app.settings.rules = [for (final r in before) if (!gone.contains(r)) r];
-    toast(context, plural(gone.length, 'Rule deleted', '{n} rules deleted'), undo: () => app.settings.rules = before);
+  /// [from]: the rules when a menu opened, which [gone] are of.
+  void _remove(List<BlRule> gone, [List<BlRule>? from]) {
+    final before = from ?? app.settings.rules, left = [for (final r in before) if (!gone.contains(r)) r];
+    app.settings.editRules(before, left);
+    toast(context, plural(gone.length, 'Rule deleted', '{n} rules deleted'), undo: () => app.settings.editRules(left, before));
   }
 
   Widget _listControls(BuildContext context, String n) {
@@ -266,8 +265,13 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
         listenable: app.settings,
         builder: (context, _) {
           final s = app.settings, rules = s.rules;
-          final f = filter.toLowerCase();
-          final names = {for (final r in rules) r.list}.toList()..sort();
+          final f = fold(filter);
+          final count = <String, int>{}, shown = <String, List<BlRule>>{};
+          for (final r in rules) {
+            count[r.list] = (count[r.list] ?? 0) + 1;
+            if (fold(r.pattern).contains(f)) (shown[r.list] ??= []).add(r);
+          }
+          final names = count.keys.toList()..sort();
           return Pane(
             title: tr('Filters'),
             subtitle: rules.isEmpty ? null : s.b('bl.enabled') ? plural(rules.length, '1 rule', '{n} rules') : tr('Filtering is off'),
@@ -295,25 +299,17 @@ class _BlacklistScreenState extends State<BlacklistScreen> {
                     if (rules.length > 8)
                       Padding(padding: const EdgeInsets.only(top: 8), child: SearchBox(tr('Filter rules'), onChanged: (v) => setState(() => filter = v))),
                   ]),
-            body: SingleChildScrollView(
-                padding: withBarRoom(context, const EdgeInsets.fromLTRB(12, 20, 12, 90)),
-                child: Align(
-                  alignment: columnAlign(context),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 980),
-                    child: Column(children: [
-                      Section(children: [for (final o in options) if (o.key.startsWith('bl.adult')) OptTile(o, key: ValueKey(o.key))]),
-                      if (rules.isEmpty) EmptyState(Icons.filter_alt_off_outlined, tr('No rules')),
-                      for (final n in names)
-                        Section(
-                          title: '$n (${rules.where((r) => r.list == n).length})',
-                          trailing: _listControls(context, n),
-                          children: [for (final r in rules.where((r) => r.list == n && r.pattern.toLowerCase().contains(f))) _rule(context, r)],
-                        ),
-                    ]),
-                  ),
-                ),
-              ),
+            body: SectionList(
+              padding: withBarRoom(context, const EdgeInsets.fromLTRB(12, 20, 12, 90)),
+              maxWidth: 980,
+              parts: [
+                Section(children: [for (final o in options) if (o.key.startsWith('bl.adult')) OptTile(o, key: ValueKey(o.key))]),
+                if (rules.isEmpty) EmptyState(Icons.filter_alt_off_outlined, tr('No rules')) else if (shown.isEmpty) EmptyState(Icons.search_off, tr('Nothing found')),
+                for (final n in names)
+                  if (shown[n] case final own?)
+                    LazySection(title: '$n (${count[n]})', trailing: _listControls(context, n), rows: own.length, row: (context, i) => _rule(context, own[i])),
+              ],
+            ),
           );
         },
       );

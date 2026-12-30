@@ -1,7 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
-import '../core/change.dart' show Part;
 
 // Hon's scales for corners, motion and the text of rows. Screens take these instead of
 // numbers of their own, so the same kind of thing looks and moves the same everywhere;
@@ -91,10 +90,13 @@ abstract final class Motion {
   /// Scrolling somewhere, whole pages.
   static const slow = Duration(milliseconds: 300);
 
-  static bool get on => app.settings.b('theme.animations');
+  /// The system asks for less motion.
+  static final reduced = ValueNotifier(false);
+
+  static bool get on => switch (app.settings.s('theme.motion')) { 'on' => true, 'off' => false, _ => !reduced.value };
 
   /// For a Watch on what [on] reads.
-  static Part get part => app.settings.part('theme.animations');
+  static List<Listenable> get parts => [app.settings.part('theme.motion'), reduced];
 
   /// [d], or nothing when animations are off.
   static Duration of(Duration d) => on ? d : Duration.zero;

@@ -28,7 +28,7 @@ void main() {
     });
     app.settings
       ..set('ui.layout', 'touch')
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.background', 'white')
       ..languageAsked = true
       ..adultAsked = true;

@@ -1,13 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:ffi';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:extension_engine/extension_engine.dart' show Awake, AwakeTimer;
 import 'package:ffi/ffi.dart';
 import 'package:path/path.dart' as p;
 
 import 'comic_info.dart';
+import 'disk.dart';
 import 'l10n.dart';
 import 'local_pages.dart';
 import 'models.dart';
@@ -36,11 +39,15 @@ class LocalPart {
 
   /// Already in the library's folder.
   final bool inside;
+
+  /// Whether it was read, and not only its name: without, [pages] and [bytes] are 0, and [comic]
+  /// and [hon] are what one beside it says of the series.
+  final bool opened;
   const LocalPart(this.path, this.name,
-      {required this.folder, required this.pages, required this.bytes, this.comic, this.hon, this.images = const [], this.inside = false});
+      {required this.folder, required this.pages, required this.bytes, this.comic, this.hon, this.images = const [], this.inside = false, this.opened = true});
 
   LocalPart named(String name) =>
-      LocalPart(path, name, folder: folder, pages: pages, bytes: bytes, comic: comic, hon: hon, images: images, inside: inside);
+      LocalPart(path, name, folder: folder, pages: pages, bytes: bytes, comic: comic, hon: hon, images: images, inside: inside, opened: opened);
 }
 
 /// A title found in the user's files.
@@ -60,6 +67,9 @@ class LocalWork {
   /// The series' own `info.json`: it's one of Hon's downloads.
   final Gallery? hon;
   const LocalWork(this.title, this.parts, {this.series = false, this.chapters = const [], this.folder, this.art, this.hon});
+
+  /// Whether its chapters are known by their real ids: one of Hon's downloads says its own inside.
+  bool get told => hon == null || parts.every((x) => x.opened);
 
   int get bytes => parts.fold(0, (n, x) => n + x.bytes);
   ComicInfo? get comic => parts.map((x) => x.comic).nonNulls.firstOrNull;
@@ -184,6 +194,101 @@ FoundWorks findWorksSync(List<String> picked, {String? nameless, String? library
 
 int _size(String path) => File(path).statSync().size;
 
+/// What one look at a folder gave, for [walkFolder].
+class Branch {
+  final String path;
+
+  /// The titles in it.
+  final List<LocalWork> works;
+  final List<({String name, String why})> refused;
+
+  /// Folders that couldn't be listed.
+  final List<String> unread;
+
+  /// Of the names of all files in it. It's as it was [same] as before, so nothing was opened.
+  final String digest;
+  final bool same;
+
+  /// Too many folders for one look, or only its parent can tell what it is: a chapter, or a volume.
+  final List<String> folders;
+  final Object? _held;
+  const Branch._(this.path, {this.works = const [], this.refused = const [], this.unread = const [], this.digest = '', this.same = false, this.folders = const [], this._held});
+
+  bool get held => _held != null;
+}
+
+/// The chapter in the archive, or the folder of pages, at [path]; null when it holds none.
+LocalPart? readArchivePart(String path) => _Finder(null, null).archive(path);
+LocalPart? readFolderPart(String path) {
+  final find = _Finder(null, null, namesFirst: true), f = find.read(path, 0);
+  return f.images.isEmpty ? null : find._pages(f..sort());
+}
+
+/// More folders than this in one are looked at apart, several at once.
+const _apart = 4;
+
+/// Looks at [path] in a folder whose titles are read where they are. [was]: its digest the last
+/// time. With [top] nothing is above it to say what it is.
+Branch lookAt(String path, {bool top = false, String? was, void Function(int files)? onFiles}) {
+  final find = _Finder(null, onFiles, namesFirst: true);
+  final List<FileSystemEntity> list;
+  try {
+    list = Directory(path).listSync(followLinks: false);
+  } on FileSystemException {
+    return Branch._(path, refused: [(name: p.basename(path), why: tr("Can't be read"))], unread: [path]);
+  }
+  bool skipped(String path) => p.basename(path).startsWith('.') || p.basename(path) == '__MACOSX';
+  final folders = [for (final e in list) if (e is Directory && !skipped(e.path)) e.path];
+  if (folders.length > _apart && !list.any((e) => p.basename(e.path) == 'info.json' || p.basename(e.path) == '.incomplete') && (top || !_isVolume(p.basename(path)))) {
+    return Branch._(path, folders: folders..sort());
+  }
+  final f = find.read(path, 0);
+  if (f.empty) return Branch._(path, refused: find.refused, unread: find.unread);
+  final digest = find.unread.isEmpty ? _digest(f) : '';
+  if (!top && (!f.deep || _isVolume(f.name))) return Branch._(path, refused: find.refused, unread: find.unread, digest: digest, held: f);
+  return _titles(find, f, digest, was);
+}
+
+/// [path], whose folders were looked at apart: [held] are those that are its to tell, and [others]
+/// whether there were more. [was]: its digest the last time.
+Branch lookAround(String path, List<Branch> held, {required bool others, String? was, void Function(int files)? onFiles}) {
+  final find = _Finder(null, onFiles, namesFirst: true);
+  final f = _Folder(path);
+  try {
+    for (final e in Directory(path).listSync(followLinks: false)) {
+      if (e is File && !p.basename(e.path).startsWith('.')) find.file(f, e.path);
+    }
+  } on FileSystemException {
+    return Branch._(path, unread: [path]);
+  }
+  f.folders.addAll([for (final x in held) x._held! as _Folder]);
+  find.settle(f);
+  if (f.empty) return Branch._(path, refused: find.refused);
+  return _titles(find, f, held.any((x) => x.digest.isEmpty) ? '' : _digest(f, others: others), was, others: others);
+}
+
+Branch _titles(_Finder find, _Folder f, String digest, String? was, {bool others = false}) {
+  if (digest.isNotEmpty && digest == was) return Branch._(f.path, refused: find.refused, digest: digest, same: true);
+  f.sort();
+  find.folder(f, others: others);
+  return Branch._(f.path, works: [for (final w in find.works) find.shown(w)], refused: find.refused, unread: find.unread, digest: digest);
+}
+
+String _digest(_Folder f, {bool others = false}) {
+  final names = <String>[if (others) '/'];
+  void add(_Folder x, String at) {
+    for (final path in [...x.images, ...x.archives, ?x.art, ?x.info, ?x.comic]) {
+      names.add('$at${p.basename(path)}');
+    }
+    for (final y in x.folders) {
+      add(y, '$at${y.name}/');
+    }
+  }
+
+  add(f, '');
+  return sha1.convert(utf8.encode((names..sort()).join('\n'))).toString();
+}
+
 /// `#` ends a series' key before its chapter.
 String _segment(String name) => safeSegment(name.replaceAll('#', '_'));
 
@@ -198,11 +303,27 @@ class _Folder {
 
   /// Holds chapters rather than being one.
   bool get deep => archives.isNotEmpty || folders.isNotEmpty;
+
+  void sort() {
+    int byName(String a, String b) => naturalCompare(p.basename(a), p.basename(b));
+    images.sort(byName);
+    archives.sort(byName);
+    folders.sort((a, b) => naturalCompare(a.name, b.name));
+    for (final x in folders) {
+      x.sort();
+    }
+  }
 }
 
 class _Finder {
-  _Finder(this.library, this.onFiles);
+  _Finder(this.library, this.onFiles, {this.namesFirst = false});
   final String? library;
+
+  /// Opens only the first of files whose names already say they're one series.
+  final bool namesFirst;
+
+  /// Folders that couldn't be listed: what's in them may still be there.
+  final unread = <String>[];
   final void Function(int files)? onFiles;
   int files = 0;
 
@@ -219,10 +340,11 @@ class _Finder {
     try {
       list = Directory(path).listSync(followLinks: false);
     } on FileSystemException {
+      unread.add(path);
       refuse(path, tr("Can't be read"));
       return f;
     }
-    list.sort((a, b) => naturalCompare(p.basename(a.path), p.basename(b.path)));
+    if (!namesFirst) list.sort((a, b) => naturalCompare(p.basename(a.path), p.basename(b.path)));
     for (final e in list) {
       final name = p.basename(e.path);
       // `.incomplete` is a download that isn't finished, `__MACOSX` holds a Mac's own notes.
@@ -232,27 +354,82 @@ class _Finder {
         final inside = read(e.path, depth + 1);
         if (!inside.empty) f.folders.add(inside);
       } else if (e is File) {
-        onFiles?.call(++files);
-        if (isImage(name)) {
-          isSeriesArt(name) ? f.art = e.path : f.images.add(e.path);
-        } else if (isArchiveFile(name)) {
-          f.archives.add(e.path);
-        } else if (name == 'info.json') {
-          f.info = e.path;
-        } else if (name.toLowerCase() == 'comicinfo.xml') {
-          f.comic = e.path;
-        } else if (unsupportedComics.contains(p.extension(name).toLowerCase())) {
-          refuse(e.path, tr('{format} files aren\'t supported', {'format': p.extension(name).substring(1).toUpperCase()}));
-        }
+        file(f, e.path);
       }
     }
-    // A cover beside pages, or alone, is a page.
+    settle(f);
+    return f;
+  }
+
+  void file(_Folder f, String path) {
+    final name = p.basename(path);
+    onFiles?.call(++files);
+    if (isImage(name)) {
+      isSeriesArt(name) ? f.art = path : f.images.add(path);
+    } else if (isArchiveFile(name)) {
+      f.archives.add(path);
+    } else if (name == 'info.json') {
+      f.info = path;
+    } else if (name.toLowerCase() == 'comicinfo.xml') {
+      f.comic = path;
+    } else if (unsupportedComics.contains(p.extension(name).toLowerCase())) {
+      refuse(path, tr('{format} files aren\'t supported', {'format': p.extension(name).substring(1).toUpperCase()}));
+    }
+  }
+
+  /// Once all of [f]'s files are in: a cover beside pages, or alone, is a page.
+  void settle(_Folder f) {
     if (f.art case final art? when f.images.isNotEmpty || !f.deep) {
       f.images.add(art);
-      f.images.sort((a, b) => naturalCompare(p.basename(a), p.basename(b)));
+      if (!namesFirst) f.images.sort((a, b) => naturalCompare(p.basename(a), p.basename(b)));
       f.art = null;
     }
-    return f;
+  }
+
+  /// [w] with its first chapter opened: its cover is there.
+  LocalWork shown(LocalWork w) {
+    final first = w.parts.first;
+    if (first.opened) return w;
+    final read = archive(first.path)?.named(first.name);
+    if (read == null) return w;
+    return LocalWork.ofSeries(w.title, [read, ...w.parts.skip(1)], folder: w.folder, art: w.art, hon: w.hon);
+  }
+
+  /// The archives at [paths], which lie beside each other.
+  List<LocalPart> archives(List<String> paths) {
+    if (!namesFirst || paths.length < 2) return [for (final x in paths) ?archive(x)];
+    String name(String path) => _segment(p.basenameWithoutExtension(path));
+    if (readNumbers([for (final x in paths) name(x)]) != null) return _alike(paths);
+    final byStem = <String, List<String>>{}, out = <String, LocalPart>{};
+    for (final x in paths) {
+      final stem = readNumbers([name(x)])?.stem.toLowerCase() ?? '';
+      (byStem[stem.isEmpty ? '\u0000$x' : stem] ??= []).add(x);
+    }
+    for (final list in byStem.values) {
+      final one = list.length > 1 && readNumbers([for (final x in list) name(x)]) != null;
+      for (final x in one ? _alike(list) : [for (final x in list) ?archive(x)]) {
+        out[x.path] = x;
+      }
+    }
+    return [for (final x in paths) ?out[x]];
+  }
+
+  /// [paths], one series by their names: what the first says holds for the others, unless it's a
+  /// download of Hon's that is no chapter.
+  List<LocalPart> _alike(List<String> paths) {
+    for (final (i, path) in paths.indexed) {
+      final first = archive(path);
+      if (first == null) continue;
+      if (first.hon case final own? when own.chapter.isEmpty) return [first, for (final x in paths.skip(i + 1)) ?archive(x)];
+      final c = first.comic;
+      final shared = c == null ? null : ComicInfo(series: c.series, summary: c.summary, web: c.web, tags: c.tags, rightToLeft: c.rightToLeft);
+      return [
+        first,
+        for (final x in paths.skip(i + 1))
+          LocalPart(x, _segment(p.basenameWithoutExtension(x)), folder: false, pages: 0, bytes: 0, comic: shared, hon: first.hon, inside: inside(x), opened: false),
+      ];
+    }
+    return const [];
   }
 
   LocalPart? archive(String path) {
@@ -303,7 +480,7 @@ class _Finder {
   static String? _text(String? path) {
     if (path == null || _size(path) > 8 << 20) return null;
     try {
-      return File(path).readAsStringSync();
+      return readText(File(path));
     } on FileSystemException {
       return null;
     }
@@ -314,18 +491,20 @@ class _Finder {
     return LocalPart(f.path, _segment(f.name),
         folder: true,
         pages: f.images.length,
-        bytes: f.images.fold(0, (n, x) => n + _size(x)),
+        // Only a copy needs every page's, and asking takes longer than all the rest.
+        bytes: namesFirst ? _size(f.images.first) : f.images.fold(0, (n, x) => n + _size(x)),
         comic: comic == null ? null : ComicInfo.parse(comic),
         hon: info == null ? null : _own(info),
         inside: inside(f.path));
   }
 
-  void folder(_Folder f) {
+  /// [others]: folders beside the ones in [f] that are titles by themselves, already found.
+  void folder(_Folder f, {bool others = false}) {
     if (f.images.isNotEmpty) works.add(LocalWork.single(_pages(f)));
     if (!f.deep) return;
     final here = [
       for (final x in f.folders) if (!x.deep) _pages(x),
-      for (final x in f.archives) ?archive(x),
+      ...archives(f.archives),
     ];
     final deeper = [for (final x in f.folders) if (x.deep) x];
     final own = switch (_text(f.info)) { final t? => _own(t), null => null };
@@ -334,7 +513,7 @@ class _Finder {
       return;
     }
     // Chapters kept by volume: one series, not one per volume.
-    if (deeper.isNotEmpty && deeper.every((x) => _volume.hasMatch(_clean(x.name)) || _seasonOnly.hasMatch(_clean(x.name)))) {
+    if (!others && deeper.isNotEmpty && deeper.every((x) => _isVolume(x.name))) {
       final parts = [...here, for (final v in deeper) ..._under(v, v.name)];
       if (parts.isNotEmpty) works.add(LocalWork.ofSeries(f.name, parts, folder: f.path, art: f.art));
       return;
@@ -355,8 +534,8 @@ class _Finder {
     for (final x in f.folders) {
       yield* _under(x, '$name ${x.name}');
     }
-    for (final x in f.archives) {
-      if (archive(x) case final part?) yield part.named(_segment('$name ${p.basenameWithoutExtension(x)}'));
+    for (final x in archives(f.archives)) {
+      yield x.named(_segment('$name ${p.basenameWithoutExtension(x.path)}'));
     }
   }
 
@@ -422,6 +601,8 @@ final _seasonOnly = RegExp('^(?:season|temporada|part|parte|book|libro|arc|arco)
 final _leading = RegExp('^$_num(?=\$|[\\s.,-])');
 final _trailing = RegExp('^(.*?)[\\s.,-]+$_num\$');
 final _brackets = RegExp(r'\[[^\]]*\]|\([^)]*\)|\{[^}]*\}');
+
+bool _isVolume(String folder) => _volume.hasMatch(_clean(folder)) || _seasonOnly.hasMatch(_clean(folder));
 
 String _clean(String name) => name.replaceAll('_', ' ').replaceAll(_brackets, ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
 
@@ -489,7 +670,7 @@ List<double>? _distinct(List<double> l) => l.toSet().length == l.length ? l : nu
 String _plain(double n) => n == n.truncateToDouble() ? '${n.truncate()}' : '$n';
 
 Chapter _chapterOf(LocalPart x, double? number, String stem, bool volumes) {
-  if (x.hon case final own? when own.chapter.isNotEmpty) return Chapter(id: own.chapter, title: own.chapterTitle, number: own.chapterNumber, posted: own.posted, pages: x.pages);
+  if (x.hon case final own? when x.opened && own.chapter.isNotEmpty) return Chapter(id: own.chapter, title: own.chapterTitle, number: own.chapterNumber, posted: own.posted, pages: x.pages);
   var title = _clean(x.name);
   if (number != null && !volumes) title = _inVolume(title);
   if (stem.isNotEmpty && title.toLowerCase().startsWith(stem.toLowerCase())) title = _edges(title.substring(stem.length));

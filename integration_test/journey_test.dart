@@ -1,15 +1,22 @@
 // Hon itself, built and running, driven only through its screens against a site on this machine:
 //   tool/e2e.sh            (Linux, under a virtual display)
 //   tool/e2e.sh --android  (an emulator; never a phone)
+import 'dart:convert';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, ScrollPosition, Scrollable, ScrollableState, SizedBox, StatefulElement, Text, TextField, Tooltip;
+import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, PageView, ScrollPosition, Scrollable, ScrollableState, SizedBox, Slider, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/l10n.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/nearby.dart';
+import 'package:hon/core/query.dart' show SearchQuery;
 import 'package:hon/core/secrets.dart';
+import 'package:hon/core/sync_keys.dart' show LinkCode;
+import 'package:hon/core/work.dart' show Stop;
 import 'package:hon/main.dart' show startHon;
 import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
@@ -20,6 +27,7 @@ import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
 
+import '../test/support/fake_relay.dart';
 import '../test/support/fake_site.dart';
 import '../test/support/local_files.dart';
 import '../test/support/mihon_file.dart';
@@ -30,6 +38,7 @@ void main() {
   late FakeSite site;
   late Directory dir;
   setUp(() async {
+    Nearby.home = () async => const [];
     site = await FakeSite.start();
     dir = await Directory.systemTemp.createTemp('hon_e2e');
   });
@@ -74,6 +83,98 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.search);
   }
 
+  for (final direct in [false, true]) {
+    testWidgets('another device links with the code on the screen once Link is tapped, and each gets the other’s library, a filter and an extension${direct ? ', with no relay' : ''}', (t) async {
+      final relay = await FakeRelay.start();
+      addTearDown(relay.close);
+      if (direct) Nearby.home = () async => const ['127.0.0.1'];
+      final through = direct ? 'wifi' : 'relays';
+      final a = await launch(t);
+      await firstStart(t);
+      a.settings
+        ..set('sync.relays', relay.url)
+        ..set('sync.through', through);
+      a.shelf.add(Gallery(source: 'site', id: 'here', title: 'Here first', kind: 'series'));
+      a.settings.rules = [BlRule(pattern: 'rain')];
+      final other = await App.create(dataDir: p.join(dir.path, 'other'), libraryDir: p.join(dir.path, 'other', 'Library'), secrets: Secrets(null));
+      addTearDown(() async {
+        await other.flush();
+        other.sync.dispose();
+        await other.history.db.close();
+      });
+      other.settings
+        ..set('sync.relays', relay.url)
+        ..set('sync.through', through)
+        ..set('sync.name', 'Tablet');
+      other.shelf.add(Gallery(source: 'site', id: 'there', title: 'There first', kind: 'series'));
+      final repo = await other.extensions.preview(site.repoUrl);
+      other.extensions.addRepo(repo);
+      await other.extensions.install(repo.extensions.single, repo);
+
+      await section(t, tr('Settings'));
+      await tapOn(t, find.text(tr('Sync')));
+      await tapOn(t, find.text(tr('Show a code')));
+      final code = find.byWidgetPredicate((w) => w is Text && LinkCode.parse(w.data ?? '') != null);
+      await seen(t, code);
+      final joined = other.sync.join(LinkCode.parse(t.widget<Text>(code).data!)!, Stop());
+      await seen(t, find.text(tr('Link “{name}”?', {'name': 'Tablet'})));
+      expect(other.sync.linked, isFalse);
+      await tapOn(t, find.widgetWithText(FilledButton, tr('Link')));
+      await joined;
+      await seen(t, find.text('Tablet'));
+      if (direct) await seen(t, find.textContaining('127.0.0.1'));
+      await until(t, () => 'both libraries', () => a.shelf.entries.length == 2 && other.shelf.entries.length == 2);
+      await until(t, () => 'the filter there', () => other.settings.rules.singleOrNull?.pattern == 'rain');
+      await until(t, () => 'the extension here', () => a.extensions.installed.containsKey(FakeSite.extensionId));
+      await section(t, tr('Library'));
+      await seen(t, find.text('There first'));
+      await search(t, 'Moonlit');
+      await seen(t, find.text('Moonlit Garden'));
+      expect(relay.connections, direct ? 0 : greaterThan(0));
+      a.sync.dispose();
+      await quit(t, a);
+    });
+  }
+
+  testWidgets('a look at a chapter\'s end goes back with it unread; reading past the last chapter runs on into the one that came out since, to the end', (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    final src = a.sources[FakeSite.extensionId]!;
+    final harbor = await src.detail((await src.search(SearchQuery(text: 'Iron'))).items.single);
+    a.shelf.add(harbor);
+    a.history.record(harbor.chapterOf(harbor.chapters[0]), 2);
+    await quit(t, a);
+
+    // Chapter 3 comes out while Hon is closed.
+    site.more = 1;
+    a = await launch(t);
+    Gallery chapter(int n) => Gallery(source: harbor.source, id: harbor.id, title: harbor.title, kind: 'series', chapter: 'c$n', pages: 3);
+    await section(t, tr('Library'));
+    await until(t, () => 'being read', () => a.readingNow.of(a.libraryRows.rows(a.shelf.all, '')).isNotEmpty);
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}(: .*)?\$')));
+    await until(t, () => 'chapter 2 opened', () => a.history.of(chapter(2)) != null);
+
+    if (find.byType(Slider).hitTestable().evaluate().isEmpty) await tapOn(t, find.byType(PageView));
+    final slider = t.getRect(await seen(t, find.byType(Slider)));
+    await t.dragFrom(slider.centerLeft + const Offset(24, 0), Offset(slider.width, 0));
+    await tapOn(t, find.byTooltip(tr('Back to page {page}', {'page': 1})));
+    expect(a.history.finished(chapter(2)), isFalse);
+    expect(a.history.of(chapter(2))?.page, 0);
+
+    final end = find.text(tr("You're up to date"));
+    for (var i = 0; i < 20 && end.hitTestable().evaluate().isEmpty; i++) {
+      await t.fling(find.byType(PageView), const Offset(-250, 0), 1500);
+      await t.pump(const Duration(seconds: 1));
+    }
+    await seen(t, end);
+    expect(a.history.finished(chapter(2)), isTrue);
+    expect(a.history.finished(chapter(3)), isTrue);
+    await quit(t, a);
+  });
+
   testWidgets('a Mihon backup comes in with its progress, is still there after a restart, and Undo takes it back then', (t) async {
     testPickFile = () async => mihonFile([
           mihonTitle('Solo', categories: [0], chapters: [mihonCh(1, read: true, at: 1762000000000), mihonCh(2)]),
@@ -100,6 +201,43 @@ void main() {
     await seen(t, find.text(plural(2, '1 title left the library', '{n} titles left the library')));
     expect(a.shelf.entries, isEmpty);
     expect(await a.history.everything(), isEmpty);
+    await quit(t, a);
+  });
+
+  testWidgets('a full backup of one device brings another its library, its place in each title and its extension', (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    final src = a.sources[FakeSite.extensionId]!;
+    final g = await src.detail((await src.search(SearchQuery(text: 'Moonlit'))).items.single);
+    a.shelf.add(g);
+    a.history.record(g.chapterOf(g.chapters[1]), 1);
+    final file = await a.backups.make();
+    expect((jsonDecode(utf8.decode(gzip.decode(file))) as Map)['hon'], matches(r'^\d+\.\d+\.\d+'));
+    await quit(t, a);
+
+    final first = dir;
+    addTearDown(() => first.delete(recursive: true));
+    dir = await Directory.systemTemp.createTemp('hon_e2e');
+    testPickFile = () async => file;
+    addTearDown(() => testPickFile = null);
+    a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    await tapOn(t, find.text(tr('Import a full backup…')));
+    await seen(t, find.text(tr("Add to what's here")));
+    await tapOn(t, find.text(tr('Add')));
+    await seen(t, find.text(tr('Your backup is in')));
+    expect(find.text(tr('Not installed')), findsNothing);
+    await quit(t, a);
+
+    a = await launch(t);
+    await section(t, tr('History'));
+    await seen(t, find.text('Moonlit Garden'));
+    expect(a.shelf.entries.keys, ['${FakeSite.extensionId}:1']);
+    expect(a.sources.keys, contains(FakeSite.extensionId));
     await quit(t, a);
   });
 
@@ -195,6 +333,68 @@ void main() {
     await until(t, () => 'being read', () => a.readingNow.of(a.libraryRows.rows(a.shelf.all, '')).isNotEmpty);
     await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Continue'))}(: .*)?\$')));
     await seen(t, find.byType(ReaderScreen));
+    await quit(t, a);
+  });
+
+  testWidgets("a folder read where it is: its chapters are read, all of it is there after a restart without the drive, and a title taken out stays out", (t) async {
+    var own = Directory(p.join(dir.path, 'drive')), away = p.join(dir.path, 'away');
+    if (Platform.isAndroid) {
+      // The phone's own storage, which Android opens to Hon only when the user says so.
+      debugPrint('adb shell: appops set io.reader.hon.e2e MANAGE_EXTERNAL_STORAGE allow');
+      var allowed = false;
+      for (final end = DateTime.now().add(const Duration(seconds: 30)); !allowed && DateTime.now().isBefore(end);) {
+        await t.pump(const Duration(milliseconds: 100));
+        allowed = await sharedStorage()!.allowed();
+      }
+      expect(allowed, isTrue);
+      own = Directory('/storage/emulated/0/Hon E2E drive');
+      away = '${own.path} away';
+      for (final x in [own, Directory(away)]) {
+        if (x.existsSync()) x.deleteSync(recursive: true);
+        addTearDown(() => x.existsSync() ? x.deleteSync(recursive: true) : null);
+      }
+    }
+    for (var i = 1; i <= 2; i++) {
+      cbz(p.join(own.path, 'My Series', 'Chapter $i.cbz'), pages: 2);
+    }
+    cbz(p.join(own.path, 'Alone.cbz'));
+    // Android's shared storage dates a file just written a moment later.
+    for (final f in own.listSync(recursive: true).whereType<File>()) {
+      f.setLastModifiedSync(DateTime(2026));
+    }
+    final before = listing(own.path);
+    var a = await launch(t);
+    await firstStart(t);
+    await section(t, tr('Library'));
+    testPick = (_) async => (paths: [own.path], skipped: const <String>[]);
+    addTearDown(() => testPick = null);
+    await tapOn(t, find.text(tr('Import a folder…')));
+    await tapOn(t, find.text(tr('Copy to the library')));
+    await tapOn(t, find.text(tr('Leave where they are')).last);
+    await tapOn(t, find.text(plural(2, 'Add 1 title', 'Add {n} titles')));
+    await until(t, () => 'added', () => a.shelf.entries.length == 2 && !a.linked.checking(a.linked.folders.single));
+    await tapOn(t, onSource('My Series'));
+    await tapOn(t, find.text('Chapter 2'));
+    final key = a.shelf.entries.values.firstWhere((e) => e.gallery.isSeries).key;
+    await until(t, () => 'read chapter 2', () => a.library.byKey[key]!.chapters.any((c) => a.history.of(c.gallery) != null));
+    await quit(t, a);
+
+    await own.rename(away);
+    a = await launch(t);
+    await section(t, tr('Library'));
+    await until(t, () => 'not connected', () => a.linked.missing(key) != null);
+    await tapOn(t, onSource('My Series'));
+    await seen(t, find.text(tr('Not connected: {folder}', {'folder': a.folder.named(own.path)})));
+    await seen(t, find.text('Chapter 1'));
+    expect(a.shelf.entries, hasLength(2));
+
+    await Directory(away).rename(own.path);
+    await a.linked.look();
+    await until(t, () => 'connected', () => a.linked.missing(key) == null && !a.linked.checking(a.linked.folders.single));
+    a.shelf.remove(key);
+    await a.linked.checkAll();
+    expect([for (final e in a.shelf.entries.values) e.gallery.title], ['Alone']);
+    expect(listing(own.path), before);
     await quit(t, a);
   });
 

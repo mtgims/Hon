@@ -27,9 +27,12 @@ import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/search_screen.dart';
 import 'package:hon/ui/settings_screen.dart';
 import 'package:hon/ui/shell.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:hon/ui/navigation.dart';
+
+final _page = img.encodePng(img.Image(width: 2, height: 3));
 
 class FakeSource extends Source {
   final int port;
@@ -243,6 +246,68 @@ void main() {
     await a.flush();
   });
 
+  group('a deleted favorite', () {
+    late App a;
+    final src = FavSource();
+    List<String> queued() => [for (final t in a.downloads.tasks) t.gallery.id];
+    Future<LibraryItem> saved(Gallery g, {List<LibraryItem> chapters = const []}) async {
+      final it = LibraryItem(g, '${a.root}/${g.id}', DateTime(2026), chapters: chapters);
+      await Directory(it.path).create(recursive: true);
+      a.library.items.add(it);
+      for (final x in [it, ...chapters]) {
+        a.library.byKey[x.gallery.key] = x;
+      }
+      return it;
+    }
+
+    setUp(() async {
+      a = await fresh();
+      a.sources['fav'] = src;
+      a.downloads.paused = true;
+      await a.deleteFiles(await saved(Gallery(source: 'fav', id: '10', title: 'read', pages: 3)));
+    });
+
+    test('is left alone by the download at the start, and fetched when the user asks', () async {
+      expect(await a.downloads.syncFavorites(src, auto: true), (6, 5));
+      expect(queued(), isNot(contains('10')));
+      a.downloads.tasks.clear();
+      expect(await a.downloads.syncFavorites(src), (6, 6), reason: 'the button downloads all');
+      a.downloads.tasks.clear();
+      expect(await a.downloads.syncFavorites(src, auto: true), (6, 6), reason: 'the user asked for it again since');
+      await a.flush();
+    });
+
+    test('comes back with Download deleted favorites again', () async {
+      a.settings.set('dl.syncDeleted', true);
+      expect(await a.downloads.syncFavorites(src, auto: true), (6, 6));
+      await a.flush();
+    });
+
+    test('with only some chapters deleted gets its others, also when Hon was closed before it got to them', () async {
+      final series = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series');
+      a.shelf.noteDeleted([series.chapterOf(const Chapter(id: 'c1', title: '')).key]);
+      a.downloads.add(series, auto: true);
+      await a.flush();
+      final d = Directory(a.settings.file!.parent.path);
+      final b = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null));
+      b.sources['fake'] = SeriesSource(0);
+      b.downloads.addListener(() => b.downloads.tasks.any((t) => !t.gallery.isSeries) && !b.downloads.paused ? b.downloads.setPaused(true) : null);
+      await b.downloads.load();
+      for (var i = 0; i < 100 && b.downloads.tasks.any((t) => t.gallery.isSeries); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect([for (final t in b.downloads.tasks) t.gallery.chapter], ['c2']);
+      await b.flush();
+    });
+
+    test('of a source without favorites is not kept track of', () async {
+      a.sources['plain'] = FakeSource(0);
+      await a.deleteFiles(await saved(Gallery(source: 'plain', id: '1', title: 'x', pages: 3)));
+      expect(a.shelf.deleted, {'fav:10'});
+      await a.flush();
+    });
+  });
+
   test('favorites are all found before any is queued', () async {
     final a = await fresh();
     final src = FavSource();
@@ -316,7 +381,7 @@ void main() {
         }
         if (pageGate case final g? when hits > 1) await g.future;
         await Future.delayed(const Duration(milliseconds: 40));
-        r.response.add([0x89, 0x50, 0x4E, 0x47, 1, 2, 3, 4, 5, 6, 7, 8]);
+        r.response.add(_page);
         await r.response.close();
       });
     });
@@ -763,7 +828,7 @@ void main() {
       await t.runAsync(() async => app = await fresh(persist: false));
       final src = GatedPages(server.port);
       app.sources['fake'] = src;
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'fake', id: '1', title: 'G', pages: 5))));
       for (var i = 0; i < 20 && src.asked.isEmpty; i++) {
         await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
@@ -783,7 +848,7 @@ void main() {
       await t.runAsync(() async => app = await fresh(persist: false));
       final src = ListedPages(server.port);
       app.sources['fake'] = src;
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       final g = Gallery(source: 'fake', id: 'recheck', title: 'G', pages: 3);
       await t.runAsync(() => app.images.get('${g.key}#0', (_) async => Uri.parse('http://127.0.0.1:${server.port}/recheck/2.png')));
       await t.pumpWidget(MaterialApp(home: ReaderScreen(g)));
@@ -911,7 +976,7 @@ void main() {
       addTearDown(t.view.reset);
       await t.runAsync(() async => app = await fresh(persist: false));
       app.settings.tabs = [];
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       await t.pumpWidget(const ReaderApp());
       await t.pump();
       for (final n in sections.keys) {
@@ -1199,7 +1264,7 @@ void main() {
     expect(galleryOn(g, exh).url, isEmpty);
 
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.double', 'never');
     await t.pumpWidget(MaterialApp(home: ReaderScreen(g, start: 1)));
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
@@ -1239,7 +1304,7 @@ void main() {
   testWidgets('blacklist rule can be added and settings are searchable', (t) async {
     await t.runAsync(() async => app = await fresh(persist: false));
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..nav = ['blacklist', 'settings'];
     await t.pumpWidget(const ReaderApp());
     await t.pump();
@@ -1271,7 +1336,7 @@ void main() {
       files = [for (var i = 0; i < 5; i++) FilePage(await File('${d.path}/$i.png').writeAsBytes(png))];
     });
     app.settings
-      ..set('theme.animations', false)
+      ..set('theme.motion', 'off')
       ..set('reader.pageNumber', true)
       ..set('reader.double', 'never'); // 800x600 touch counts as a tablet in landscape
     await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 5), pages: files)));

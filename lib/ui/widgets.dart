@@ -684,19 +684,27 @@ class EmptyState extends StatelessWidget {
   final IconData icon;
   final String text;
   final Widget? action;
-  const EmptyState(this.icon, this.text, {super.key, this.action});
+
+  /// Whether it fills a page of its own, which scrolls when large text on a small screen needs
+  /// more room than there is. Not inside a list.
+  final bool page;
+  const EmptyState(this.icon, this.text, {super.key, this.action, this.page = false});
   @override
-  Widget build(BuildContext context) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 48, color: Theme.of(context).colorScheme.outline),
-            const SizedBox(height: 12),
-            Text(text, textAlign: TextAlign.center),
-            if (action != null) ...[const SizedBox(height: 16), action!],
-          ]),
-        ),
-      );
+  Widget build(BuildContext context) {
+    final body = Center(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(32, 32, 32, 32 + (page ? BarRoom.of(context) : 0)),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 48, color: Theme.of(context).colorScheme.outline),
+          const SizedBox(height: 12),
+          Text(text, textAlign: TextAlign.center),
+          if (action != null) ...[const SizedBox(height: 16), action!],
+        ]),
+      ),
+    );
+    if (!page) return body;
+    return CustomScrollView(primary: false, slivers: [SliverFillRemaining(hasScrollBody: false, child: body)]);
+  }
 }
 
 const _swatches = [

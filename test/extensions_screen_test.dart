@@ -60,7 +60,7 @@ Future<void> start(WidgetTester t, Size size, {String layout = 'desktop', String
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
 }
 
 Future<void> openExtension(WidgetTester t) async {

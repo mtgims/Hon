@@ -197,8 +197,8 @@ class _TabbedState extends State<_Tabbed> {
                 ],
                 if (feed != null) ...[
                   BarAction(Icons.edit_outlined, tr('Edit feed'), () async {
-                    final r = await editQuery(context, feed, withName: true);
-                    if (r != null) app.settings.tabs = [...app.settings.tabs]..[shown] = r;
+                    final before = app.settings.tabs, r = await editQuery(context, feed, withName: true);
+                    if (r != null) app.settings.editTabs(before, [...before]..[shown] = r);
                   }),
                   MenuButton(moreIcon(context), tr('More'), () => [
                         ...feedActions(context, shown, at, list: inSidebar).where((a) => a.label != tr('Edit…')),
@@ -244,9 +244,9 @@ int shownBrowseOrFeed(bool browse) => browse ? shownBrowseTab() : shownFeedTab()
 List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at, {bool list = false}) {
   final s = app.settings, tabs = s.tabs, t = tabs[i];
   void move(int d) {
-    s.tabs = [...tabs]
+    s.editTabs(tabs, [...tabs]
       ..removeAt(i)
-      ..insert(i + d, t);
+      ..insert(i + d, t));
     if (at.value == i) at.value = i + d;
   }
 
@@ -254,14 +254,14 @@ List<MenuAct> feedActions(BuildContext context, int i, ValueNotifier<int> at, {b
     MenuAct.header(t.name),
     MenuAct(tr('Edit…'), () async {
       final r = await editQuery(context, t, withName: true);
-      if (r != null) s.tabs = [...s.tabs]..[i] = r;
+      if (r != null) s.editTabs(tabs, [...tabs]..[i] = r);
     }, icon: Icons.edit_outlined),
     MenuAct(tr('Open in Search'), () => searchFor(t), icon: Icons.search),
-    MenuAct(tr('Duplicate'), () => s.tabs = [...tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = tr('{name} copy', {'name': t.name})), icon: Icons.control_point_duplicate),
+    MenuAct(tr('Duplicate'), () => s.editTabs(tabs, [...tabs]..insert(i + 1, FeedTab.fromJson(t.toJson())..name = tr('{name} copy', {'name': t.name}))), icon: Icons.control_point_duplicate),
     MenuAct(list ? tr('Move up') : tr('Move left'), i == 0 ? null : () => move(-1), icon: list ? Icons.arrow_upward : Icons.arrow_back),
     MenuAct(list ? tr('Move down') : tr('Move right'), i == tabs.length - 1 ? null : () => move(1), icon: list ? Icons.arrow_downward : Icons.arrow_forward),
     const MenuAct.divider(),
-    MenuAct(tr('Remove'), () => removeFeed(context, i), icon: Icons.delete_outline, danger: true),
+    MenuAct(tr('Remove'), () => removeFeed(context, tabs, i), icon: Icons.delete_outline, danger: true),
   ];
 }
 

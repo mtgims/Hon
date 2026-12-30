@@ -143,7 +143,7 @@ class HidingBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Watch(
-        on: [nav.bars, app.settings.part('ui.hideBars'), Motion.part],
+        on: [nav.bars, app.settings.part('ui.hideBars'), ...Motion.parts],
         builder: (context, child) => ClipRect(
           child: AnimatedAlign(
             duration: nav.bars.animated ? Motion.of(Motion.medium) : Duration.zero,
@@ -180,7 +180,7 @@ class UncoveredBottom extends StatelessWidget {
   Widget build(BuildContext context) {
     final room = context.dependOnInheritedWidgetOfExactType<BarRoom>();
     return Watch(
-      on: [nav.bars, app.settings.part('ui.hideBars'), Motion.part],
+      on: [nav.bars, app.settings.part('ui.hideBars'), ...Motion.parts],
       builder: (context, child) {
         final shown = app.settings.b('ui.hideBars') ? 1 - nav.bars.hidden : 1.0;
         return AnimatedPadding(

@@ -8,7 +8,10 @@ class ComicInfo {
   final double? number;
   final DateTime? date;
   final List<Tag> tags;
-  const ComicInfo({this.series = '', this.title = '', this.summary = '', this.web = '', this.language = '', this.number, this.date, this.tags = const []});
+
+  /// Its pages go from right to left.
+  final bool rightToLeft;
+  const ComicInfo({this.series = '', this.title = '', this.summary = '', this.web = '', this.language = '', this.number, this.date, this.tags = const [], this.rightToLeft = false});
 
   static final _comment = RegExp(r'<!--.*?-->', dotAll: true);
   static final _cdata = RegExp(r'<!\[CDATA\[(.*?)\]\]>', dotAll: true);
@@ -51,6 +54,7 @@ class ComicInfo {
       number: double.tryParse(at('number')),
       date: year == null || year < 1 || year > 9999 ? null : DateTime(year, _within(at('month'), 12), _within(at('day'), 31)),
       tags: tags.values.toList(),
+      rightToLeft: at('manga').toLowerCase() == 'yesandrighttoleft',
     );
   }
 

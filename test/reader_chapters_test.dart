@@ -8,7 +8,6 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/chapters.dart';
 import 'package:hon/ui/reader_chapters.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,7 +51,7 @@ void main() {
       ..set('reader.chapters', beside)
       ..pickMode(chapter(at), mode, tall: false);
     addTearDown(() => t.pumpWidget(const SizedBox()));
-    await t.pumpWidget(MaterialApp(home: ReaderScreen(chapter(at), start: page, chapters: neighbourChapter)));
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(chapter(at), start: page, chapters: app.readingOn.find, ending: app.readingOn.ending)));
     await settle(t);
   }
 
@@ -96,7 +95,7 @@ void main() {
       expect(app.history.finished(chapter(32)), isFalse);
       await t.sendKeyEvent(LogicalKeyboardKey.end);
       await settle(t);
-      expect(app.history.of(chapter(33))?.page, 3, reason: 'the keys still turn its pages');
+      expect(find.bySemanticsLabel('Page 4 of 4'), findsOneWidget, reason: 'the keys still turn its pages');
     });
   }
 

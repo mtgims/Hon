@@ -120,8 +120,9 @@ class ExtensionSource extends Source {
       } else if (favorite) {
         _favorite[g.id] = true;
       }
-      final thumb = ImageRef.parse(m['thumb']);
-      if (thumb != null) _remember(thumb);
+      for (final k in const ['thumb', 'cover']) {
+        if (ImageRef.parse(m[k]) case final image?) _remember(image);
+      }
       return g;
     } on FormatException catch (e) {
       throw SourceException(tr('{site} returned a broken item: {error}', {'site': name, 'error': e.message}));

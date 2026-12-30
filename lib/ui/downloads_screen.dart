@@ -163,7 +163,7 @@ class _QueueScreenState extends State<_QueueScreen> {
           return Pane(
             title: tr('Downloads'),
             heading: inBar ? const DownloadsHeading() : null,
-            subtitle: d.paused ? tr('Paused') : null,
+            subtitle: d.diskFull ? tr('Paused: the disk is full') : d.paused ? tr('Paused') : null,
             actions: [
               if (desk) filter(named: true),
               BarAction(d.paused ? Icons.play_arrow : Icons.pause, d.paused ? tr('Resume all') : tr('Pause all'), () => d.setPaused(!d.paused)),
@@ -209,7 +209,10 @@ String _state(BuildContext context, DlTask t) {
       },
     DlStatus.paused => tr('Paused'),
     DlStatus.failed => t.error.isEmpty ? tr('Failed') : t.error,
-    DlStatus.done => plural(total, '1 page saved', '{n} pages saved'),
+    DlStatus.done => [
+        plural(total, '1 page saved', '{n} pages saved'),
+        if (t.cutPages.isNotEmpty) plural(t.cutPages.length, 'page {pages} is cut off on the site', 'pages {pages} are cut off on the site', {'pages': t.cutPages.join(', ')}),
+      ].join(', '),
   };
 }
 
@@ -266,7 +269,7 @@ class _Row extends StatelessWidget {
                   padding: const EdgeInsets.fromLTRB(16, 10, 8, 10),
                   child: KeepWords(
                     // The source and how it's going, on a line each. An error is as long as it is.
-                    need: [source, if (t.status != DlStatus.failed) state].map((s) => measureText(context, '$s  ·', small, maxLines: 1).width).reduce(math.max),
+                    need: [source, if (t.status != DlStatus.failed && t.cutPages.isEmpty) state].map((s) => measureText(context, '$s  ·', small, maxLines: 1).width).reduce(math.max),
                     lead: Padding(padding: const EdgeInsetsDirectional.only(end: 14), child: Icon(icon, color: color)),
                     main: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         TitleText(displayTitle(t.gallery), maxLines: 2, style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
@@ -394,7 +397,7 @@ class _Table extends StatelessWidget {
     final p = Palette(context), style = Theme.of(context).textTheme.bodyMedium, muted = style?.copyWith(color: p.muted);
     final source = app.sources[t.gallery.source], total = t.gallery.pages, failed = t.status == DlStatus.failed;
     final state = _state(context, t);
-    final says = Tooltip(message: failed ? state : '', child: ListColumns.cell(state, failed ? style?.copyWith(color: p.s.error) : muted));
+    final says = Tooltip(message: failed || t.cutPages.isNotEmpty ? state : '', child: ListColumns.cell(state, failed ? style?.copyWith(color: p.s.error) : muted));
     return [
       ListColumns.cover(cover, height: ListColumns.height(context) - 4),
       ListColumns.cell(name, style?.copyWith(fontWeight: FontWeight.w600)),

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
@@ -9,6 +10,8 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../sources/source.dart';
+import 'disk.dart';
+import 'image_size.dart';
 import 'library.dart';
 import 'local_pages.dart';
 import 'library_writes.dart';
@@ -28,19 +31,28 @@ class DlTask {
   DlStatus status;
   int done = 0;
   String error = '';
+
+  /// Hon added it by itself, for a favorite: what the user deleted stays deleted.
+  final bool auto;
+
+  /// Pages (from 1) the site itself has only in part, saved as they are.
+  final cutPages = SplayTreeSet<int>();
   Stop? _run; // the last run's: a stale run can't touch the task once this one is stopped
-  DlTask(this.gallery, [this.status = DlStatus.queued]);
+  DlTask(this.gallery, [this.status = DlStatus.queued, this.auto = false]);
 }
 
 /// One self-contained file: the details go inside as info.json.
-void _pack(String src, String to) {
+Future<void> _pack(String src, String to) async {
   final files = Directory(src).listSync().whereType<File>().where((f) => isImage(f.path) || p.basename(f.path) == 'info.json').toList()
     ..sort((a, b) => naturalCompare(a.path, b.path));
-  final enc = ZipFileEncoder()..create(to);
-  for (final f in files) {
-    enc.addFileSync(f, p.basename(f.path), ZipFileEncoder.store);
-  }
-  enc.closeSync();
+  await writeArchive(to, (add) async {
+    for (final f in files) {
+      final stat = f.statSync();
+      await add(ArchiveFile.bytes(p.basename(f.path), readFile(f))
+        ..lastModTime = stat.modified.millisecondsSinceEpoch ~/ 1000
+        ..mode = stat.mode);
+    }
+  });
 }
 
 Future<void> _packAway(String src, String to) => Isolate.run(() => _pack(src, to));
@@ -65,6 +77,10 @@ class Downloads extends ChangeNotifier with Store {
   String? workRoot;
   Directory _work(String key) => Directory(p.join(workRoot!, sha1.convert(utf8.encode(key)).toString()));
   bool paused = false;
+
+  /// Whether the queue is [paused] because nothing more fits on the disk.
+  bool get diskFull => paused && _diskFull;
+  bool _diskFull = false;
 
   /// Sources a site of which asked for a long wait, until when: their tasks stay queued.
   final _askedToWait = <String, DateTime>{};
@@ -97,22 +113,27 @@ class Downloads extends ChangeNotifier with Store {
   /// Tries a page gets after its first.
   int retries = 3;
 
+  /// Whether the user deleted what [key] is of, and is told when they ask for it again.
+  bool Function(String key) deleted = (_) => false;
+  void Function(String key) onWanted = (_) {};
+
   /// Waits between a page's tries.
   Duration Function(int attempt) retryWait = Retry.doubling;
 
-  static List<(Gallery, Object?)> _parse(Object? j) => j is List
-      ? [for (final t in j) (Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>()), t['status'])]
+  static List<(Gallery, Object?, bool)> _parse(Object? j) => j is List
+      ? [for (final t in j) (Gallery.fromJson((t['gallery'] as Map).cast<String, dynamic>()), t['status'], t['auto'] == true)]
       : throw const FormatException('Not a list');
 
   Future<void> load() async {
-    for (final (g, status) in await file?.readAs(_parse) ?? const <(Gallery, Object?)>[]) {
+    for (final (g, status, auto) in await file?.readAs(_parse) ?? const <(Gallery, Object?, bool)>[]) {
       tasks.add(DlTask(
           g,
           status == 'failed'
               ? DlStatus.failed
               : settings.b('dl.autoResume') && status != 'paused'
                   ? DlStatus.queued
-                  : DlStatus.paused));
+                  : DlStatus.paused,
+          auto));
     }
     await _sweep();
     _pump();
@@ -144,7 +165,7 @@ class Downloads extends ChangeNotifier with Store {
 
   void _save() => file?.schedule(() => [
         for (final t in tasks)
-          if (t.status != DlStatus.done) {'gallery': t.gallery.toJson(), 'status': t.status.name}
+          if (t.status != DlStatus.done) {'gallery': t.gallery.toJson(), 'status': t.status.name, if (t.auto) 'auto': true}
       ]);
 
   void _changed() {
@@ -178,15 +199,17 @@ class Downloads extends ChangeNotifier with Store {
       tasks.where((t) => t.gallery.key == g.key).firstOrNull;
 
   /// False if already saved or queued. A series queues each chapter not saved yet, so adding it
-  /// again picks up new chapters.
-  bool add(Gallery g) {
+  /// again picks up new chapters. [auto]: Hon does by itself, and what the user deleted stays so.
+  bool add(Gallery g, {bool auto = false}) {
+    if (auto && deleted(g.key)) return false;
+    if (!auto) onWanted(g.key);
     if (!g.isSeries && library.byKey.containsKey(g.key)) return false;
     final t = taskFor(g);
     if (t != null) {
       if (t.status != DlStatus.failed && t.status != DlStatus.done) return false;
       tasks.remove(t);
     }
-    tasks.add(DlTask(g));
+    tasks.add(DlTask(g, DlStatus.queued, auto));
     _changed();
     _pump();
     return true;
@@ -208,8 +231,11 @@ class Downloads extends ChangeNotifier with Store {
     _pump();
   }
 
-  void setPaused(bool v) {
+  void setPaused(bool v) => _setPaused(v);
+
+  void _setPaused(bool v, {bool diskFull = false}) {
     paused = v;
+    _diskFull = diskFull;
     if (v) {
       for (final t in tasks.where((t) => t.status == DlStatus.running)) {
         t._run?.stop(StopReason.paused);
@@ -229,6 +255,9 @@ class Downloads extends ChangeNotifier with Store {
     tasks.removeWhere((t) => t.status == DlStatus.done);
     _changed();
   }
+
+  /// How many quitting would cut short: running, or waiting while the queue isn't paused.
+  int get going => tasks.where((t) => t.status == DlStatus.running || t.status == DlStatus.queued && !paused).length;
 
   /// Drops everything unfinished (waiting, running, paused, failed). Returns how many.
   int cancelUnfinished() {
@@ -328,7 +357,7 @@ class Downloads extends ChangeNotifier with Store {
       await step(Future.wait([
         for (final i in todo)
           pool.run(() async {
-            await _page(src, g, i, work, pages);
+            await _page(src, t, i, work, pages);
             t.done++;
             progressed(t);
           }, stop: pages).catchError((Object e) {
@@ -359,6 +388,11 @@ class Downloads extends ChangeNotifier with Store {
         _ => null,
       };
       if (t.status != DlStatus.running) return;
+      if (isDiskFull(e)) {
+        // The next one wouldn't fit either. Pages already here stay for when there is room.
+        t.status = DlStatus.queued;
+        return _setPaused(true, diskFull: true);
+      }
       if (until != null) {
         _askedToWait[t.gallery.source] = until;
         t.status = DlStatus.queued;
@@ -417,30 +451,50 @@ class Downloads extends ChangeNotifier with Store {
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     tasks.remove(t);
     for (final c in await stop.step(chaptersToGet(series))) {
-      add(series.chapterOf(c));
+      add(series.chapterOf(c), auto: t.auto);
     }
   }
 
   /// [retries] more tries after the first, each one request, and each asking the source for
   /// the page's address again (some move to a mirror). A page that arrives after its task was
-  /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again.
-  Future<void> _page(Source src, Gallery g, int i, Directory dir, Stop stop) =>
-      Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused).run((attempt) async {
-        final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
-        final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
-        if (r.noImage case final NetworkRefused e) throw e;
-        if (r.status >= 400 || r.bytes.isEmpty) {
-          throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
-        }
-        final bytes = await src.fixPage(u, r.bytes);
-        final ext = imageExt(bytes, u.path);
-        if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
-        if (stop.reason == StopReason.removed) throw const Stopped(StopReason.removed);
-        final name = expandFile(settings.s('dl.file'), g, i);
-        final tmp = File(p.join(dir.path, '$name.part'));
+  /// removed is dropped; a paused one keeps it so resuming doesn't fetch it again. One that
+  /// arrives cut off is kept only when every try got the same: the site has no better one.
+  Future<void> _page(Source src, DlTask t, int i, Directory dir, Stop stop) {
+    final g = t.gallery;
+    Uint8List? cut;
+    return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && !isDiskFull(e)).run((attempt) async {
+      final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
+      final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
+      if (r.noImage case final NetworkRefused e) throw e;
+      if (r.status >= 400 || r.bytes.isEmpty) {
+        throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
+      }
+      final bytes = await src.fixPage(u, r.bytes);
+      final ext = imageExt(bytes, u.path);
+      if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
+      final part = cutOff(bytes);
+      if (part) {
+        final same = attempt > 0 && cut != null && listEquals(cut, bytes);
+        cut = attempt == 0 || same ? bytes : null;
+        if (!same || attempt < retries) throw NetException(tr('Page {page}: the image arrived cut off', {'page': i + 1}));
+      }
+      if (stop.reason == StopReason.removed) throw const Stopped(StopReason.removed);
+      final name = expandFile(settings.s('dl.file'), g, i);
+      final tmp = File(p.join(dir.path, '$name.part'));
+      try {
         await tmp.writeAsBytes(bytes, flush: true);
         await tmp.rename(p.join(dir.path, '$name.$ext'));
-      }, stop: stop);
+      } on FileSystemException {
+        try {
+          await tmp.delete();
+        } on FileSystemException {
+          // Never made, or its disk is gone.
+        }
+        rethrow;
+      }
+      if (part) t.cutPages.add(i + 1);
+    }, stop: stop);
+  }
 
   Future<void> _toCbz(Directory dir, String to, Stop stop, TitleWrite w) async {
     stop.check();
@@ -453,18 +507,19 @@ class Downloads extends ChangeNotifier with Store {
   /// Queues every favorite not saved or queued yet. Returns (seen, queued). The
   /// whole list is read first, so downloads don't compete with it for the site's limits and
   /// stopping while reading queues nothing; a page that comes in after [stop] isn't queued either.
-  /// [onProgress] gets null `queued` while reading.
+  /// [onProgress] gets null `queued` while reading. [auto]: Hon does it by itself ([add]).
   Future<(int, int)> syncFavorites(Source s,
       {String query = '',
       String folder = '',
       void Function(int seen, int? queued)? onProgress,
       Stop? stop,
+      bool auto = false,
       void Function(Gallery g)? onQueued}) async {
     var seen = 0, queued = 0;
     final found = <Gallery>[];
     bool queue(Gallery g) {
       if (settings.b('bl.downloads') && settings.verdict(g, 'downloads').action?.name == 'hide') return false;
-      if (!add(g)) return false;
+      if (!add(g, auto: auto)) return false;
       onQueued?.call(g);
       return true;
     }

@@ -103,6 +103,7 @@ class Db extends ChangeNotifier implements Saved {
   /// written: what it reads is what's there, and what it writes goes in with it or not at all.
   /// A failure sets [error], like a write that fails, and throws.
   Future<R> change<A, R>(R Function(Database db, A arg) f, A arg) {
+    _tell();
     unawaited(flush().then((_) {}, onError: (Object _) {}));
     if (unreadable != null) return Future.error(StateError(unreadable!));
     // After the writes in flight; writes don't wait for it, they don't depend on what it read.
@@ -128,6 +129,15 @@ class Db extends ChangeNotifier implements Saved {
   /// after opening, by a read.
   Future<void> recover() async => _opened(await _link.call(_Recover(path, schema)) as _Opened);
 
+  /// Told whenever something is to be written, before it is.
+  final onChange = <void Function()>[];
+
+  void _tell() {
+    for (final f in [...onChange]) {
+      f();
+    }
+  }
+
   final _writers = <List<Op> Function()>[];
 
   /// [delta] gives what changed since it was last asked; it's asked at each write.
@@ -147,6 +157,7 @@ class Db extends ChangeNotifier implements Saved {
 
   /// Writes [after] this, or sooner if one is due sooner. Leaving the app writes at once.
   void schedule({Duration after = const Duration(milliseconds: 400)}) {
+    _tell();
     // In memory nothing is kept anyway: changes go in when something reads.
     if (_link is _Here) return;
     if (_timer != null && after >= _after) return;
@@ -157,6 +168,7 @@ class Db extends ChangeNotifier implements Saved {
 
   /// Writes [ops] now, ahead of nothing that's waiting.
   Future<void> writeNow(List<Op> ops) {
+    _tell();
     _queue.add(ops);
     return flush();
   }

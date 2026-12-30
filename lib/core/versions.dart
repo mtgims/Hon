@@ -4,17 +4,13 @@ import 'dart:isolate';
 import 'dart:math' as math;
 
 import 'chapter_filter.dart';
+import 'fold.dart';
 import 'models.dart';
 import 'page_check.dart' show PageProbe;
 import 'telemetry.dart';
 
 /// Copies of one title on several sources, from an all-sources search.
 
-const _accents = {
-  'á': 'a', 'à': 'a', 'ä': 'a', 'â': 'a', 'ã': 'a', 'å': 'a', 'é': 'e', 'è': 'e', 'ë': 'e', 'ê': 'e',
-  'í': 'i', 'ì': 'i', 'ï': 'i', 'î': 'i', 'ó': 'o', 'ò': 'o', 'ö': 'o', 'ô': 'o', 'õ': 'o', 'ø': 'o',
-  'ú': 'u', 'ù': 'u', 'ü': 'u', 'û': 'u', 'ū': 'u', 'ō': 'o', 'ā': 'a', 'ñ': 'n', 'ç': 'c', 'ß': 'ss',
-};
 final _brackets = RegExp(r'\([^)]*\)|\[[^\]]*\]|【[^】]*】');
 final _notWord = RegExp(r'[^\p{L}\p{N}]+', unicode: true);
 /// Between the names in an alternative title: "Na Honjaman Level-Up; 나 혼자만 레벨업".
@@ -27,12 +23,7 @@ const _neutral = {
   'indonesian', 'thai', 'vietnamese', 'manga', 'manhwa', 'manhua', 'complete', 'completed', 'completo', 'finalizado', 'hd', 'scan', 'scans', 'sub',
 };
 
-final _plain = RegExp(r'^[\x00-\x7F]*$');
-
-String _clean(String s) {
-  final low = s.toLowerCase();
-  return (_plain.hasMatch(low) ? low : low.split('').map((c) => _accents[c] ?? c).join()).replaceAll(_notWord, ' ').trim();
-}
+String _clean(String s) => fold(s).replaceAll(_notWord, ' ').trim();
 
 /// "Solo Leveling (Official)" and "solo-leveling" are the same key; "(Doujinshi)" or "[Web Novel]"
 /// stay, since they name another work. Spaces don't count: sites split words their own way
@@ -647,18 +638,6 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Se
 /// The chapters [filter] shows, read or not, saved or not.
 List<Chapter> readable(Gallery series, ChapterFilter filter) =>
     pickChapters(series.chapters, filter.copyWith(read: 'all', saved: 'all'), (c) => c, isRead: (_) => false, isSaved: (_) => false);
-
-/// The first of the numbers at the end of [numbers] that a site got wrong: "6235" after 1 to 640.
-/// One is wrong when it jumps further than there are chapters before it and hardly any follow (a
-/// new season that starts at 101 soon has more). Null when none is.
-double? strayFrom(Iterable<double> numbers) {
-  final l = numbers.toSet().toList()..sort();
-  double? stray;
-  for (var i = l.length - 1; i > 0 && (l.length - i) * 50 <= i; i--) {
-    if (l[i] - l[i - 1] > i) stray = l[i];
-  }
-  return stray;
-}
 
 /// [chapters] without those whose number is wrong ([strayFrom]).
 List<Chapter> _numbered(List<Chapter> chapters) {

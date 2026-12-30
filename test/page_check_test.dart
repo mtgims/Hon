@@ -20,7 +20,60 @@ const _starts = {
       'EBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wgARCABbACUDAREAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAc=',
 };
 
+/// Whole 12×20 files from ImageMagick and avifenc.
+const _whole = {
+  'lossy WebP': 'UklGRm4AAABXRUJQVlA4IGIAAACQBQCdASoMABQAPm0qkUWkIqGYBABABsS2AE6ZQjgbyD8APxu5ALsBkf9wC3/wHkgFeLBDIAD+9D56jPjW8L7v3C8QYZGv/vJqkAOiJ2QIF9Trn6vK'
+      'vppFF3PyAvywzQAAAA==',
+  'lossless WebP': 'UklGRjwAAABXRUJQVlA4TDAAAAAvC8AEALmM6H/souDR/4CCtm0Y8wfeXQACAcJ/LgHmP8gGKAqTSxySEqHb+Xn5MgA=',
+  'AVIF': 'AAAAHGZ0eXBhdmlmAAAAAGF2aWZtaWYxbWlhZgAAAOttZXRhAAAAAAAAACFoZGxyAAAAAAAAAABwaWN0AAAAAAAAAAAAAAAAAAAAAA5waXRtAAAAAAABAAAAHmlsb2MAAAAARAAAAQAB'
+      'AAAAAQAAAQ8AAABQAAAAKGlpbmYAAAAAAAEAAAAaaW5mZQIAAAAAAQAAYXYwMUNvbG9yAAAAAGppcHJwAAAAS2lwY28AAAAUaXNwZQAAAAAAAAAMAAAAFAAAABBwaXhpAAAAAAMMDAwA'
+      'AAAMYXYxQ4FAYAAAAAATY29scm5jbHgAAQACAAaAAAAAF2lwbWEAAAAAAAAAAQABBAECgwQAAABYbWRhdBIACglYDS5taAgQNEAyQRlCYwTE000zQSAA7w1rLgdeOGk+KjLhY/m+MJbk'
+      'hBTqucB5wu+J6oCMFoZaOGhYnQ0yqRq1JsaPKLTRrtU8ysQG',
+  'progressive JPEG': '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZP'
+      'NS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wgARCAAUAAwDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAMF/8QAFQEBAQAA'
+      'AAAAAAAAAAAAAAAABQP/2gAMAwEAAhADEAAAAcxFdOQbH//EABYQAQEBAAAAAAAAAAAAAAAAABEAEP/aAAgBAQABBQJmZ3//xAAWEQEBAQAAAAAAAAAAAAAAAAAAERT/2gAIAQMBAT8B'
+      '1K//xAAWEQEBAQAAAAAAAAAAAAAAAAAAERT/2gAIAQIBAT8ByI//xAAUEAEAAAAAAAAAAAAAAAAAAAAg/9oACAEBAAY/Al//xAAWEAEBAQAAAAAAAAAAAAAAAAAAESD/2gAIAQEAAT8h'
+      'wFV//9oADAMBAAIAAwAAABDEP//EABYRAQEBAAAAAAAAAAAAAAAAAAARcf/aAAgBAwEBPxDSn//EABcRAQADAAAAAAAAAAAAAAAAAAARUXH/2gAIAQIBAT8QyhT/xAAWEAEBAQAAAAAA'
+      'AAAAAAAAAAAAESD/2gAIAQEAAT8Qx9Kf/9k=',
+  'baseline JPEG': '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JCgsKCA0LCgsODg0PEyAVExISEyccHhcgLikxMC4pLSwzOko+MzZGNywtQFdBRkxOUlNSMj5aYVpQYEpRUk//2wBDAQ4ODhMREyYVFSZP'
+      'NS01T09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT09PT0//wAARCAAUAAwDASIAAhEBAxEB/8QAFgABAQEAAAAAAAAAAAAAAAAAAAQG/8QAFxABAQEB'
+      'AAAAAAAAAAAAAAAAABMBEv/EABUBAQEAAAAAAAAAAAAAAAAAAAYE/8QAGREAAgMBAAAAAAAAAAAAAAAAAAESFWFR/9oADAMBAAIRAxEAPwDNVKoqlV1RgntNJetOtA3iuA+TP//Z',
+  'GIF': 'R0lGODlhDAAUAPQAAP8AAPIADeQAG9cAKMkANrwAQ64AUaEAXpQAa4YAeXkAhmsAlF4AoVEArkMAvDYAySgA1xsA5A0A8gAA/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
+      'AAAAACH5BAAAAAAALAAAAAAMABQAAAVWICCOpBicaHoKbOuyQyzPMWHfuF3sfL8bwKAQeCgaj0WEcslUJp7Q6FNBrVqpi6x2m2V4v2BvY0wujx3otBr9aLvfbYh8TpdH7vj8XcLv+/kT'
+      'gYKDgSEAOw==',
+};
+
 void main() {
+  group('a picture that arrived cut off', () {
+    final files = {
+      for (final MapEntry(:key, :value) in _whole.entries) key: base64Decode(value),
+      'PNG': img.encodePng(img.Image(width: 30, height: 40)),
+    };
+    for (final MapEntry(key: name, value: file) in files.entries) {
+      test(name, () {
+        expect(cutOff(file), isFalse);
+        expect(cutOff(Uint8List.sublistView(file, 0, file.length ~/ 2)), isTrue);
+        expect(cutOff(Uint8List.sublistView(file, 0, file.length - 4)), isTrue, reason: 'only its end is missing');
+      });
+    }
+
+    test('a JPEG with a preview inside: the end of the preview is not the end of the picture', () {
+      final jpg = files['baseline JPEG']!;
+      final preview = [0xff, 0xe1, (jpg.length + 2) >> 8, (jpg.length + 2) & 0xff, ...jpg];
+      final file = Uint8List.fromList([...jpg.take(2), ...preview, ...jpg.skip(2)]);
+      expect(cutOff(file), isFalse);
+      expect(cutOff(Uint8List.sublistView(file, 0, file.length - 20)), isTrue);
+    });
+
+    test('bytes after the end are fine, and so is what is no picture known here', () {
+      expect(cutOff(Uint8List.fromList([...files['baseline JPEG']!, 1, 2, 3])), isFalse);
+      expect(cutOff(Uint8List.fromList([...files['PNG']!, 1, 2, 3])), isFalse);
+      expect(cutOff(Uint8List.fromList([...files['GIF']!, 0, 0])), isFalse);
+      expect(cutOff(Uint8List(0)), isFalse);
+      expect(cutOff(utf8.encode('<svg xmlns="http://www.w3.org/2000/svg"/>')), isFalse);
+    });
+  });
+
   group('a picture\'s size from the start of its file', () {
     for (final MapEntry(key: name, value: b64) in _starts.entries) {
       test(name, () => expect(imageSize(base64Decode(b64)), (width: 37, height: 91)));

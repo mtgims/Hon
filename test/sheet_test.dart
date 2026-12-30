@@ -70,7 +70,7 @@ void main() {
   // as if Search itself could go back.
   testWidgets('a back swipe leaves the page in place unless the shrinking page is turned on', (t) async {
     await start(t, size: const Size(412, 915));
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());
     await t.pump();
@@ -99,7 +99,7 @@ void main() {
 
   testWidgets("back from a series leaves no back arrow in Search's bar", (t) async {
     await start(t, size: const Size(412, 915));
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     app.settings.set('theme.predictiveBack', true);
     app.sources['ch'] = ChapterSource();
     await t.pumpWidget(const ReaderApp());

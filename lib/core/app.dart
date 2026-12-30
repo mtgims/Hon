@@ -7,14 +7,19 @@ import 'package:path/path.dart' as p;
 import 'package:extension_engine/extension_engine.dart' show FileStorage, MemoryStorage;
 
 import '../extensions/extensions.dart';
+import '../extensions/synced.dart';
 import '../extensions/web_pages.dart';
 import '../sources/source.dart';
 import 'blacklist.dart' show BlAction;
+import 'device_sync.dart';
 import 'downloads.dart';
 import 'earlier_settings.dart';
+import 'large_covers.dart';
 import 'library.dart';
 import 'library_folder.dart';
 import 'library_writes.dart';
+import 'linked_covers.dart';
+import 'linked_folders.dart';
 import 'local_import.dart';
 import 'models.dart';
 import 'mihon_backup.dart' show mihonPrefix, mihonUrl;
@@ -29,6 +34,8 @@ import 'store.dart';
 import 'telemetry.dart';
 import 'updates.dart';
 import 'chapter_filter.dart';
+import 'auto_backup.dart';
+import 'backup.dart';
 import 'chapter_lists.dart';
 import 'library_index.dart';
 import 'library_move.dart';
@@ -40,6 +47,8 @@ import 'image_cache.dart';
 import 'copies.dart';
 import 'cover_colors.dart';
 import 'catalogue.dart';
+import 'catalogue_covers.dart';
+import 'reading_on.dart';
 import 'series.dart';
 import 'summaries.dart';
 import 'work.dart';
@@ -67,6 +76,8 @@ class App {
   final Downloads downloads;
   final History history;
   final ImageCacheDisk images;
+  late final largeCovers = LargeCovers(images, shelf, sources);
+  late final CatalogueCovers catalogueCovers;
   final Extensions extensions;
 
   /// Longest rate-limit or Retry-After wait right now, for any source.
@@ -94,10 +105,12 @@ class App {
     }
     await history.reload();
     await shelf.reload();
+    await linked.load();
     await summaries.load();
     bringingIn.value = false;
   }
   late final series = SeriesPages(shelf);
+  late final readingOn = ReadingOn(chapters, series, shelf, library, settings, sources);
   late final copies = Copies(sources, settings, series, net);
 
   /// Library titles compared on other sources, until the user is done with them.
@@ -156,7 +169,33 @@ class App {
   /// The user's own files into the library.
   late final EarlierSettings earlierSettings;
   late final LocalImport localImport;
+
+  /// Folders whose titles are read where they are.
+  late final LinkedFolders linked;
   late final mihonImport = MihonImport(shelf, history, settings, nameSources: extensions.nameMissing);
+
+  late final Backups backups;
+  late final DeviceSync sync;
+  late final AutoBackup autoBackup = AutoBackup(backups, settings, library: () => root, home: Platform.isIOS ? p.join(p.dirname(folder.own), 'Backups') : '');
+
+  /// Puts [l] back, in the place of what's here or with [add] joined to it.
+  Future<List<NotInstalled>> restoreBackup(BackupLook l, {required bool add}) async {
+    await _haltMove();
+    return backups.restore(l, add: add);
+  }
+
+  Future<void> undoRestore(BeforeRestore to) async {
+    await _haltMove();
+    await backups.goBack(to);
+  }
+
+  // It would go on moving titles that aren't there any more.
+  Future<void> _haltMove() async {
+    final m = libraryMove.value;
+    if (m == null) return;
+    await m.halt();
+    endMove();
+  }
 
   /// The app's cache folder; empty when nothing is written.
   String cacheDir = '';
@@ -241,6 +280,25 @@ class App {
       PlatformClient platformTransport = dartClient,
       Future<SystemFolders> Function()? folders,
       SharedStorage? storage}) async {
+    Db? db;
+    try {
+      return await _create((d) => db = d,
+          dataDir: dataDir, libraryDir: libraryDir, secrets: secrets, persist: persist, platformTransport: platformTransport, folders: folders, storage: storage);
+    } on Object {
+      // Nothing holds on to it: Hon can be started again.
+      await db?.close().then((_) {}, onError: (Object _) {});
+      rethrow;
+    }
+  }
+
+  static Future<App> _create(void Function(Db) opened,
+      {required String? dataDir,
+      required String? libraryDir,
+      required Secrets? secrets,
+      required bool persist,
+      required PlatformClient platformTransport,
+      required Future<SystemFolders> Function()? folders,
+      required SharedStorage? storage}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
     SystemFolders? found;
     Future<SystemFolders> system() async => found ??= await (folders ?? (throw StateError('App.create needs its folders')))();
@@ -288,8 +346,11 @@ class App {
     if (persist) unawaited(Library.dropOldCaches(cache));
     final downloads = Downloads(net, settings, library, sources, jf('downloads.json'))..workRoot = p.join(cache, 'downloads');
     final db = persist ? await Db.open(p.join(data, 'hon.db'), honSchema) : Db.memory(honSchema);
+    opened(db);
     final history = History(db, settings, json: p.join(data, 'history.json'));
     final shelf = Shelf(db: db, json: p.join(data, 'library.json'));
+    shelf.savedIn = (key) => {for (final c in library.byKey[key]?.chapters ?? const <LibraryItem>[]) c.gallery.chapter};
+    shelf.onRelisted = history.reread;
     shelf.hides = (g) => settings.verdict(g, 'updates').action == BlAction.hide;
     Listenable.merge([for (final k in Settings.filterParts) settings.part(k)]).addListener(shelf.refilter);
     // The first start after hon.db came in (or after an older Hon wrote the JSON files): the app
@@ -327,12 +388,21 @@ class App {
       ..cacheDir = cache;
     a.folder = LibraryFolder(settings, library, own: lib, storage: storage);
     a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
+    a.linked = LinkedFolders(db, library.index ?? (cache.isEmpty ? null : LibraryIndex(p.join(cache, 'library-index.db'))), shelf, library,
+        covers: cache.isEmpty ? null : LinkedCovers(Directory(p.join(cache, 'linked-covers'))), home: a.folder);
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
+    a.backups = Backups(shelf, history, a.summaries, settings, extensions,
+        dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
+    a.catalogueCovers = CatalogueCovers(() => a.catalogue, images, shelf, settings, a.largeCovers, jf('covers.json'));
+    await a.catalogueCovers.load();
+    a.sync = DeviceSync(shelf: shelf, history: history, settings: settings, secrets: sec, net: net, backups: a.backups, file: jf('sync.json'), extensions: SyncedExtensionsOf(extensions, settings));
+    history.onCleared = () => unawaited(a.backups.forgetHistory().then((_) {}, onError: (Object _) {}));
     if (bringIn) {
       a.bringingIn.value = true;
       a.broughtIn = a._bringIn();
     } else {
+      await a.linked.load();
       await a.summaries.load();
     }
     if (Platform.isAndroid && persist) {
@@ -348,14 +418,17 @@ class App {
     shelf.onNewChapters = (e, fresh) async {
       if (!shelf.autoDownloads(e)) return;
       final s = e.gallery;
-      await history.loadSeries(s.seriesKey);
+      await a.openSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
         downloads.add(s.chapterOf(c));
       }
     };
+    downloads
+      ..deleted = ((key) => !settings.b('dl.syncDeleted') && shelf.deleted.contains(key))
+      ..onWanted = shelf.wanted;
     downloads.chaptersToGet = (s) async {
-      await history.loadSeries(s.seriesKey);
+      await a.openSeries(s.seriesKey);
       return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
     };
@@ -388,7 +461,6 @@ class App {
 
   /// The portable Windows build keeps settings, cache and library next to the program. The
   /// installer build is told apart by its uninstaller.
-  @visibleForTesting
   static String? portableDir(String exe, {bool? windows, bool built = updatesBuilt}) {
     if (!(windows ?? Platform.isWindows) || !built) return null;
     final dir = p.dirname(exe);
@@ -407,6 +479,7 @@ class App {
     await library.writes.tidy();
     await localImport.emptyInbox();
     await library.scan();
+    unawaited(broughtIn.then((_) => linked.checkAll()).then((_) {}, onError: (Object _) {}));
     if (!settings.downloadsMoved) {
       settings.downloadsMoved = true;
       shelf.movedDownloads = notInLibrary(shelf, library).length;
@@ -414,10 +487,17 @@ class App {
     await downloads.load();
   }
 
+  /// Reads the library's folder again, and the linked ones.
+  Future<void> rescan() => Future.wait([library.rescan(), linked.checkAll()]);
+
+  /// Done when what's needed to read [seriesKey] is here: its readings, and its files' chapters.
+  Future<void> openSeries(String seriesKey) => Future.wait([history.loadSeries(seriesKey), library.open(seriesKey)]);
+
   /// Deletes [it]'s files. A title of the user's own leaves the library with its last file: no site
   /// has it to download again.
   Future<void> deleteFiles(LibraryItem it) async {
     await library.delete(it);
+    if (sources[it.gallery.source]?.hasFavorites ?? false) shelf.noteDeleted([it.gallery.key, for (final c in it.chapters) c.gallery.key]);
     final key = it.gallery.seriesKey;
     if (it.gallery.source == 'local' && !library.byKey.containsKey(key)) shelf.remove(key);
   }
@@ -432,7 +512,8 @@ class App {
   Future<void> _trimImages() async {
     // A library that couldn't be read looks empty.
     if (shelf.db.unreadable != null) return;
-    await images.trim(keep: [for (final e in shelf.entries.values) e.gallery.thumb]);
+    catalogueCovers.tidy();
+    await images.trim(keep: [for (final e in shelf.entries.values) ...[e.gallery.thumb, if (e.gallery.cover.isNotEmpty) e.gallery.cover], ...catalogueCovers.inLibrary]);
   }
 
   Future<void> start() async {
@@ -443,20 +524,27 @@ class App {
       if (shelf.checkDue(settings.s('upd.every'), starting: starting)) unawaited(checkUpdates());
     }
 
+    unawaited(broughtIn.then((_) => sync.start()));
     checkIfDue(starting: true);
-    _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) => checkIfDue());
+    _updateTimer ??= Timer.periodic(const Duration(minutes: 30), (_) {
+      checkIfDue();
+      unawaited(autoBackup.saveIfDue());
+    });
+    // What changed since the last start is there from the last one, so it can wait for the first pages.
+    Timer(const Duration(minutes: 1), () => unawaited(autoBackup.saveIfDue()));
     if (settings.b('dl.syncFavs')) {
       final pool = Pool(Copies.sourcesAtOnce);
       for (final s in sources.values.where((s) => s.signedIn && s.hasFavorites)) {
-        unawaited(pool.run(() => downloads.syncFavorites(s, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
+        unawaited(pool.run(() => downloads.syncFavorites(s, auto: true, onQueued: keepDownload)).then((_) {}, onError: (_) {}));
       }
     }
   }
 
   /// The library or only [only], plus downloaded series when the user wants those.
-  Future<int?> checkUpdates({ShelfCategory? only}) =>
+  /// [keys]: only these titles.
+  Future<int?> checkUpdates({ShelfCategory? only, Set<String>? keys}) =>
       shelf.checkUpdates(sources,
-          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, parallel: Copies.sourcesAtOnce);
+          downloaded: settings.b('upd.downloaded') ? library.items : const [], only: only, keys: keys, parallel: Copies.sourcesAtOnce);
 
   /// The files Hon keeps its state in, each with what it holds in the user's words.
   List<(String, Saved)> get stores => [
@@ -466,6 +554,9 @@ class App {
         (tr('your extensions'), extensions.file),
         (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),
+        (tr('your linked devices'), sync.file),
+        (tr('your covers'), catalogueCovers.file),
+        (tr('your backup'), autoBackup),
       ];
 
   /// Each file on its own, so one that fails doesn't keep the rest from being saved. What failed

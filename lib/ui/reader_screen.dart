@@ -17,7 +17,6 @@ import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
-import 'chapters.dart' show chapterPages;
 import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
 import 'settings_screen.dart' show OptList, readerActions;
 import 'tokens.dart';
@@ -37,15 +36,6 @@ Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Rig
 Map<String, String> get modeShortNames => {...modeNames, 'ltr': tr('Left to right', const {}, 'short'), 'rtl': tr('Right to left', const {}, 'short')};
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
-
-/// A reader that couldn't open, in words for the reader's loading screen.
-class ReaderProblem implements Exception {
-  final String message;
-  const ReaderProblem(this.message);
-  @override
-  String toString() => message;
-}
-
 
 /// The reader's screen while what it shows is fetched (a series, a chapter, an archive's pages):
 /// up at once with a spinner, then the reader; what went wrong shows here, with Retry.
@@ -125,7 +115,10 @@ class ReaderScreen extends StatefulWidget {
 
   /// Finds the chapters before and after, so reading runs on from one into the next.
   final FindNeighbour? chapters;
-  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.within, this.chapters});
+
+  /// Looks past the last chapter.
+  final FindEnding? ending;
+  const ReaderScreen(this.gallery, {super.key, this.pages, this.start = 0, this.within, this.chapters, this.ending});
   @override
   State<ReaderScreen> createState() => _ReaderScreenState();
 }
@@ -172,8 +165,9 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   ImageProvider image(ReadChapter c, int i);
 
   void act(String a);
-  void step(int d);
-  void goTo(int p);
+  void step(int d, {bool held = false});
+  void jumpTo(int p);
+  void jumpBack();
   void _setMenu(bool on);
   void _setMode(String m);
   void _toggleAuto();
@@ -215,6 +209,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       start: widget.start,
       within: widget.within,
       find: widget.chapters,
+      ending: widget.ending,
       record: app.history.record,
       sizeOf: (c, i) => fileSizes[image(c, i)],
       runOn: () => app.settings.b('reader.runOn'))
@@ -442,20 +437,21 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// Another chapter of the series, picked beside the page. The last one picked wins.
   Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
     _wanted = e;
-    if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? goTo(0) : null;
-    final c = await chapterPages(series, e);
+    if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? jumpTo(0) : null;
+    final c = await app.readingOn.pages(series, e);
     if (!mounted || !identical(_wanted, e)) return;
     final spot = at ?? leftAt(e.gallery);
+    pageZoom.forget();
     setState(() => zoomed = sharp = false);
     reading.goTo(c, label: e.chapter.label, start: spot.page, within: spot.within);
   }
 
-  /// Pages decoded ahead, held until the reader moves past them: a page only in the image
-  /// cache could be pushed out by covers before it is shown.
+  /// Pages decoded before they show, held until the reader moves away from them: the image cache
+  /// alone has room for only a few.
   final _ahead = <ImageProvider, (ImageStream, ImageStreamListener)>{};
 
   void _preload() {
-    final want = {for (final (c, i) in reading.ahead(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
+    final want = {for (final (c, i) in reading.near(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
     _ahead.removeWhere((provider, held) {
       if (want.containsKey(provider)) return false;
       held.$1.removeListener(held.$2);
@@ -476,9 +472,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   /// Sizes of the pages around this one before they are shown, so a strip is joined to its
-  /// page before it could show alone.
+  /// page before it could show alone, and a wide drawing never shows as half of a pair.
   void _measureAhead() {
-    if (!app.settings.b('reader.joinStrips') || webtoon) return;
+    if (webtoon || !(app.settings.b('reader.joinStrips') || _two(Size(viewW, viewH)))) return;
     final c = chapter;
     for (final i in c.session.toMeasure(app.settings.i('reader.preload'))) {
       final stream = _decoded(c, i).resolve(createLocalImageConfiguration(context));
@@ -506,13 +502,29 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
-  void goTo(int p) {
-    reading.turnTo(p);
+  void jumpTo(int p) {
+    reading.jumpTo(p);
     webtoon ? stripToReading() : pagerToReading();
   }
 
   @override
-  void step(int d) => webtoon ? stripStep(d) : pagerStep(d);
+  void jumpBack() {
+    reading.jumpBack();
+    webtoon ? stripToReading() : pagerToReading();
+  }
+
+  DateTime _heldStep = DateTime(0);
+
+  /// [held]: a key kept down, which turns one page after the other and stops where the chapter does.
+  @override
+  void step(int d, {bool held = false}) {
+    if (held) {
+      final now = DateTime.now();
+      if (now.difference(_heldStep) < Motion.medium) return;
+      _heldStep = now;
+    }
+    webtoon ? stripStep(d, held: held) : pagerStep(d, held: held);
+  }
 
   @override
   void act(String a) {
@@ -522,9 +534,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       case 'prev':
         step(-1);
       case 'first':
-        goTo(0);
+        jumpTo(0);
       case 'last':
-        goTo(count - 1);
+        jumpTo(count - 1);
       case 'menu':
         _setMenu(!menu);
       case 'auto':
@@ -559,11 +571,18 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (e.scrollDelta.dy != 0) stripZoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
       return;
     }
-    if (e is! PointerScrollEvent || ctrl || zoomed || webtoon) return;
-    if (app.settings.s('reader.wheel') != 'page' || app.settings.s('reader.fit') != 'contain') return;
+    if (e is! PointerScrollEvent || ctrl || webtoon) return;
+    if (app.settings.s('reader.wheel') != 'page') return;
     final d = e.scrollDelta.dy.abs() >= e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
-    final now = DateTime.now();
-    if (d == 0 || now.difference(lastWheel).inMilliseconds < 160) return;
+    if (d == 0) return;
+    final now = DateTime.now(), since = now.difference(lastWheel).inMilliseconds, zoom = pageZoom.page;
+    if (zoom != null && zoom.big) {
+      // The wheel has to rest at the page's end before it turns it, or a fast one skips pages.
+      lastWheel = now;
+      if (zoom.wheelBy(d) || since < 250) return;
+    } else if (since < 160) {
+      return;
+    }
     lastWheel = now;
     step(d > 0 ? 1 : -1);
   }
@@ -608,7 +627,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final vol = app.settings.s('reader.volumeKeys');
     final up = e.logicalKey == LogicalKeyboardKey.audioVolumeUp, down = e.logicalKey == LogicalKeyboardKey.audioVolumeDown;
     if (vol != 'off' && (up || down)) {
-      if (e is! KeyUpEvent) step((vol == 'up') == up ? 1 : -1);
+      if (e is! KeyUpEvent) step((vol == 'up') == up ? 1 : -1, held: e is KeyRepeatEvent);
       return KeyEventResult.handled;
     }
     if (e is KeyUpEvent) return KeyEventResult.ignored;
@@ -621,7 +640,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         if (mode == 'rtl' && name.startsWith('Arrow ')) {
           run = switch (a) { 'next' when name == 'Arrow Right' => 'prev', 'prev' when name == 'Arrow Left' => 'next', _ => a };
         }
-        act(run);
+        final held = e is KeyRepeatEvent;
+        if (run == 'next' || run == 'prev') {
+          step(run == 'next' ? 1 : -1, held: held);
+        } else if (!held || run == 'zoomIn' || run == 'zoomOut') {
+          act(run);
+        }
         return KeyEventResult.handled;
       }
     }
@@ -630,7 +654,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   String _actionAt(Offset p) {
     final s = app.settings, f = p.dx / viewW, z = s.d('reader.tapZone') / 100;
-    return s.s(f < z ? 'reader.tapLeft' : f > 1 - z ? 'reader.tapRight' : 'reader.tapCenter');
+    final left = s.s('reader.tapLeft'), right = s.s('reader.tapRight');
+    // Sides already swapped by hand are right for this direction as they are.
+    final turned = mode == 'rtl' && s.b('reader.tapFlow') && left == 'prev' && right == 'next';
+    return f < z ? (turned ? right : left) : f > 1 - z ? (turned ? left : right) : s.s('reader.tapCenter');
   }
 
   Timer? _tapWait;
@@ -738,9 +765,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),
       onRetry: () => setState(() => retryTick[key] = (retryTick[key] ?? 0) + 1),
+      whyUnread: c.pages == null ? null : (e) => app.library.whyUnread(c.gallery.seriesKey, e),
       elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
       onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
-          builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters))),
+          builder: (_) => ReaderScreen(galleryOn(c.gallery, s), start: i, chapters: widget.chapters, ending: widget.ending))),
     );
   }
 

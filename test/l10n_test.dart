@@ -92,4 +92,9 @@ void main() {
     expect(systemLanguage(const Locale('es', 'ES')), 'es-ES');
     expect(systemLanguage(const Locale('pt', 'BR')), 'en');
   });
+
+  test("Settings has one name in each Spanish", () {
+    expect((es419['Settings'], es419['Search settings']), ('Configuración', 'Buscar en la configuración'));
+    expect((esES['Settings'], esES['Search settings']), ('Ajustes', 'Buscar en ajustes'));
+  });
 }

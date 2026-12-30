@@ -9,6 +9,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'changelog.dart';
+import 'disk.dart';
 import 'update_manifest.dart';
 import 'net.dart';
 import 'settings.dart';
@@ -762,7 +763,7 @@ class WindowsZipTarget extends FolderTarget {
 
   @override
   Future<void> unpack(File file, Directory into) async {
-    final input = InputFileStream(file.path);
+    final input = openArchive(file.path);
     try {
       for (final f in ZipDecoder().decodeStream(input).files) {
         final out = p.normalize(p.join(into.path, f.name));

@@ -40,12 +40,13 @@ String ruleSourceName(String id) => id == catalogueSource ? tr('Catalogue') : ap
 
 /// Replaces [existing] when given.
 Future<void> editRule(BuildContext context, BlRule rule, {BlRule? existing}) async {
+  final before = app.settings.rules;
   final r = await showDialog<BlRule>(context: context, animationStyle: Motion.popup, builder: (_) => RuleEditor(rule.copy()));
   if (r == null) return;
-  final l = [...app.settings.rules];
+  final l = [...before];
   final i = existing == null ? -1 : l.indexOf(existing);
   i < 0 ? l.add(r) : l[i] = r;
-  app.settings.rules = l;
+  app.settings.editRules(before, l);
 }
 
 class RuleEditor extends StatefulWidget {

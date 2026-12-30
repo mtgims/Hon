@@ -14,6 +14,7 @@ import 'library_writes.dart';
 import 'local_works.dart';
 import 'models.dart';
 import 'naming.dart';
+import 'reading_mode.dart';
 import 'settings.dart';
 import 'shelf.dart';
 import 'work.dart';
@@ -152,6 +153,8 @@ class LocalImport extends ChangeNotifier {
       final it = _library.byKey[key];
       if (it == null) continue;
       add.add(it.gallery);
+      final series = it.gallery.seriesKey;
+      if (work.into == null && (work.work.comic?.rightToLeft ?? false) && _settings.seriesMode(series) == null) _settings.setSeriesMode(series, 'rtl');
       if (work.into != null && _shelf.contains(it.gallery)) await _shelf.refresh(it.gallery, news: false);
     }
     if (add.isNotEmpty) _shelf.addAll(add, categories: categories);
@@ -171,19 +174,20 @@ class LocalImport extends ChangeNotifier {
     return [for (var i = 0; i < 6; i++) r.nextInt(256).toRadixString(16).padLeft(2, '0')].join();
   }
 
-  static Gallery _described(PlannedWork w, {required String id}) {
-    final c = w.work.comic;
+  /// The details of a title that has none of its own.
+  static Gallery described(LocalWork w, String title, {required String id}) {
+    final c = w.comic;
     return Gallery(
       source: 'local',
       id: id,
-      title: w.title.trim(),
-      url: w.work.series ? '' : c?.web ?? '',
+      title: title.trim(),
+      url: w.series ? '' : c?.web ?? '',
       description: c?.summary ?? '',
       posted: c?.date,
       tags: [...?c?.tags],
-      kind: w.work.series ? 'series' : 'gallery',
-      pages: w.work.series ? 0 : w.work.parts.single.pages,
-      chapters: [...w.work.chapters],
+      kind: w.series ? 'series' : 'gallery',
+      pages: w.series ? 0 : w.parts.single.pages,
+      chapters: [...w.chapters],
     );
   }
 
@@ -220,7 +224,7 @@ class LocalImport extends ChangeNotifier {
   }
 
   Future<(String, String)> _single(PlannedWork w, TitleWrite t, Stop stop) async {
-    final part = w.work.parts.single, g = part.hon ?? _described(w, id: _newId());
+    final part = w.work.parts.single, g = part.hon ?? described(w.work, w.title, id: _newId());
     final at = await _copy(part, await _place(g, t), g, t, stop);
     await t.finish();
     return (at, g.key);
@@ -233,7 +237,7 @@ class LocalImport extends ChangeNotifier {
     if (into != null) {
       series = own != null ? into.gallery : _joined(into.gallery, [for (final (_, c) in adding) c]);
     } else {
-      series = own ?? _described(w, id: _newId());
+      series = own ?? described(w.work, w.title, id: _newId());
       if (series.chapters.isEmpty) series.chapters = [...w.work.chapters];
     }
     final home = into?.path ?? await _place(series, t);
@@ -329,13 +333,13 @@ class LocalImport extends ChangeNotifier {
     }
 
     if (!w.work.series) {
-      final part = w.work.parts.single, g = part.hon ?? _described(w, id: p.relative(part.path, from: plan.root));
+      final part = w.work.parts.single, g = part.hon ?? described(w.work, w.title, id: p.relative(part.path, from: plan.root));
       if (part.hon == null) await write(part, g);
       return (now(part.path), g.key);
     }
     final home = now(w.work.folder!);
     if (w.work.hon case final own?) return (home, own.key);
-    final series = _described(w, id: _newId());
+    final series = described(w.work, w.title, id: _newId());
     for (final (i, part) in w.work.parts.indexed) {
       if (part.hon == null) await write(part, series.chapterOf(w.work.chapters[i]));
     }

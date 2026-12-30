@@ -1,4 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -34,15 +37,16 @@ bool isRed(Color c) => HSLColor.fromColor(c).hue < 30 || HSLColor.fromColor(c).h
 /// A cover all one deep red.
 Uint8List redCover() => img.encodePng(img.Image(width: 40, height: 56)..clear(img.ColorRgb8(200, 30, 40)));
 
-Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
+Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Widget? tags, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
       theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark)),
       home: CoverTheme(colors: ('red', MemoryImage(cover)), child: Scaffold(
         body: TitlePage(
           title: 'Moonlit Garden',
-          cover: (context, box, fit) => Image.memory(cover, fit: fit),
+          cover: (context, box, fit, {blurred = false}) => Image.memory(cover, fit: fit),
           figures: figures,
           buttons: Builder(builder: (context) => FilledButton(onPressed: () {}, child: const Text('Read'))),
           controller: scroll,
+          tags: tags,
           tabs: tabs ??
               [
                 TitleTab('About', (_) => [SliverToBoxAdapter(child: Column(children: [for (var i = 0; i < 60; i++) Text('line $i')]))]),
@@ -203,6 +207,52 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('scrolled to its tabs, a short page keeps them in the bar when the text above them grows', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final scroll = ScrollController();
+    addTearDown(scroll.dispose);
+    final tabs = [
+      TitleTab('Chapters', (_) => const [SliverToBoxAdapter(child: Text('Chapter 1'))]),
+      TitleTab('About', (_) => const [SliverToBoxAdapter(child: Text('about it'))]),
+    ];
+    await t.pumpWidget(page(redCover(), scroll: scroll, tabs: tabs, tags: const Text('fantasy\ncomedy\nwitches\ncats\npotions')));
+    await t.pump();
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await t.pump();
+    Rect ownTabs() => t.getRect(find.text('About', skipOffstage: false).last);
+    expect(ownTabs().bottom, lessThanOrEqualTo(kToolbarHeight), reason: "the page's own are under the bar");
+    t.platformDispatcher.textScaleFactorTestValue = 1.35;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.pumpAndSettle();
+    expect(ownTabs().bottom, lessThanOrEqualTo(kToolbarHeight), reason: 'still, not half under it');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final (style, width) in [('material', 328.0), ('ios', 328.0), ('material', 218.0), ('ios', 218.0)]) {
+    testWidgets("a title page's floating buttons keep to one row, the rest in a menu ($style, ${width.toInt()})", (t) async {
+      await start(t, layout: 'touch', size: const Size(360, 640), style: style);
+      final pressed = <String>[];
+      await t.pumpWidget(MaterialApp(
+          home: Scaffold(
+              body: Center(
+                  child: SizedBox(
+                      width: width,
+                      child: TitleButtons(floating: true, main: FilledButton(onPressed: () {}, child: const Text('Go')), side: [
+                        for (final (i, s) in ['Download', 'Saved', 'In library', 'Favorite'].indexed)
+                          TitleButton(Icon([Icons.download, Icons.download_done, Icons.bookmark, Icons.favorite][i]), s, (_) => pressed.add(s)),
+                      ]))))));
+      expect(t.getSize(find.byType(TitleButtons)).height, lessThanOrEqualTo(60), reason: 'one row');
+      expect(t.getSize(find.widgetWithText(FilledButton, 'Go')).width, greaterThanOrEqualTo(140));
+      expect(t.takeException(), isNull);
+      await t.tap(find.byTooltip('More'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Favorite'));
+      await t.pumpAndSettle();
+      expect(pressed, ['Favorite']);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('in the iOS style the tabs stay under the bar, which fades the content out and shows the title in a capsule', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
     final scroll = ScrollController();
@@ -280,7 +330,7 @@ void main() {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     const long = 'The Lamplighter of the Seventh Harbour Who Was Sent Away in Winter and Came Back With a Borrowed Name and Three Hundred Candles';
     var read = 0;
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: TitlePage(title: long, cover: (_, _, _) => const ColoredBox(color: Colors.red), onCoverTap: () => read++, tabs: const []))));
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: TitlePage(title: long, cover: (_, _, _, {blurred = false}) => const ColoredBox(color: Colors.red), onCoverTap: () => read++, tabs: const []))));
     await t.pump();
     await t.tap(find.text(long).hitTestable().last);
     await t.pump();
@@ -294,4 +344,154 @@ void main() {
     expect(read, 1);
     await t.pumpWidget(const SizedBox());
   });
+
+  testWidgets('pulled down past its top, the cover grows with the page and still fades out at its end', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    final scroll = ScrollController(), shot = GlobalKey();
+    addTearDown(scroll.dispose);
+    await t.pumpWidget(RepaintBoundary(
+      key: shot,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: ThemeData(brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: TitlePage(
+            title: 'Moonlit Garden',
+            look: CoverLook.poster,
+            cover: (context, box, fit, {blurred = false}) => const ColoredBox(color: Colors.white),
+            controller: scroll,
+            tabs: [TitleTab('About', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 3000))])],
+          ),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+
+    /// How light each row at the page's right edge is.
+    Future<List<double>> edge() async => (await t.runAsync(() async {
+          final image = await (shot.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final bytes = (await image.toByteData())!, width = image.width, height = image.height;
+          image.dispose();
+          return [for (var y = 0; y < height; y++) bytes.getUint8((y * width + width - 3) * 4) / 255];
+        }))!;
+    double step(List<double> rows) => [for (var y = 1; y < rows.length; y++) (rows[y] - rows[y - 1]).abs()].reduce(math.max);
+    int end(List<double> rows) => rows.lastIndexWhere((v) => v > .3);
+
+    final rest = await edge();
+    expect(step(rest), lessThan(.05));
+    final finger = await t.startGesture(const Offset(195, 300));
+    for (var i = 0; i < 20; i++) {
+      await finger.moveBy(const Offset(0, 20));
+      await t.pump();
+    }
+    final by = -scroll.offset;
+    expect(by, greaterThan(80), reason: 'the page is pulled past its top');
+    final pulled = await edge();
+    expect(step(pulled), lessThan(.05), reason: 'the cover is cut off');
+    expect(end(pulled) - end(rest), greaterThan(by * .6), reason: 'the cover grows with the page');
+    await finger.up();
+    await t.pumpAndSettle();
+    expect(await edge(), rest);
+  });
+
+  for (final (name, alt) in [('Moonlit Garden', ''), ('Moonlit Garden', 'Garden of the Moon'), ('The Long Tale of the Moonlit Garden and Those Who Keep It', '')]) {
+    testWidgets('the bar shows the name only once the large one is gone: $name, ${alt.isEmpty ? 'alone' : 'with another name'}', (t) async {
+      await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+      await t.pumpWidget(MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: TitlePage(
+            title: name,
+            altTitle: alt,
+            look: CoverLook.poster,
+            cover: (context, box, fit, {blurred = false}) => const ColoredBox(color: Colors.white),
+            controller: scroll,
+            tabs: [
+              TitleTab('About', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 3000))]),
+              TitleTab('Similar', (_) => const []),
+            ],
+          ),
+        ),
+      ));
+      await t.pumpAndSettle();
+      final large = find.descendant(of: find.byType(FoldTitle), matching: find.text(name));
+      final small = find.byWidgetPredicate((w) => w is Text && w.data == name && w.maxLines == 1);
+      final startsAt = t.getBottomLeft(large).dy;
+      var shown = 0.0;
+      for (var at = 0.0; at < startsAt + 80; at += 4) {
+        scroll.jumpTo(at);
+        await t.pump();
+        if (small.evaluate().isEmpty) continue;
+        shown = t.widget<Opacity>(find.ancestor(of: small, matching: find.byType(Opacity)).first).opacity;
+        // The buttons end 48 px down.
+        if (shown > 0) expect(startsAt - at, lessThan(48), reason: 'both names at once, $at px down');
+      }
+      expect(shown, 1, reason: 'the name is in the bar by then');
+    });
+  }
+
+  testWidgets('in the iOS style the page fades out under its buttons and tabs, with no edge and no jump', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
+    final scroll = ScrollController(), shot = GlobalKey();
+    addTearDown(scroll.dispose);
+    // White from side to side, also behind the tabs: whatever darkens it is the page's own.
+    Widget white(double height, {double above = 0}) => SizedBox(height: height, child: CustomPaint(size: Size.infinite, painter: _White(above)));
+    await t.pumpWidget(RepaintBoundary(
+      key: shot,
+      child: MaterialApp(
+        theme: ThemeData(brightness: Brightness.dark, platform: TargetPlatform.iOS),
+        home: Scaffold(
+          body: TitlePage(title: 'Moonlit Garden', controller: scroll, buttons: white(900), tabs: [
+            TitleTab('About', (_) => [SliverToBoxAdapter(child: white(3000, above: 120))]),
+            TitleTab('Similar', (_) => const []),
+          ]),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    scroll.jumpTo(700);
+    await t.pump();
+    final tabs = find.text('Similar');
+    for (var at = 700.0; t.getCenter(tabs).dy > 260; at += 40) {
+      scroll.jumpTo(at);
+      await t.pump();
+    }
+
+    /// How light each row at the page's left edge is, from the top to under the tabs.
+    Future<List<double>> edge() async => (await t.runAsync(() async {
+          final image = await (shot.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage();
+          final bytes = (await image.toByteData())!, width = image.width;
+          image.dispose();
+          return [for (var y = 0; y < 200; y++) bytes.getUint8((y * width + 2) * 4) / 255];
+        }))!;
+
+    var before = await edge();
+    expect(before.first, lessThan(.15));
+    expect(before.last, 1);
+    var rows = 0.0, steps = 0.0;
+    for (var i = 0; i < 110; i++) {
+      scroll.jumpTo(scroll.offset + 2);
+      await t.pump();
+      final now = await edge();
+      for (var y = 1; y < now.length; y++) {
+        rows = math.max(rows, (now[y] - now[y - 1]).abs());
+        steps = math.max(steps, (now[y] - before[y]).abs());
+      }
+      before = now;
+    }
+    expect(t.getCenter(tabs).dy, lessThan(110), reason: 'the tabs came to rest under the buttons');
+    expect(rows, lessThan(.08), reason: 'an edge');
+    expect(steps, lessThan(.15), reason: 'a jump');
+  });
+}
+
+class _White extends CustomPainter {
+  const _White(this.above);
+  final double above;
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawRect(Rect.fromLTRB(-20, -above, size.width + 20, size.height), Paint()..color = Colors.white);
+  @override
+  bool shouldRepaint(_White old) => false;
 }

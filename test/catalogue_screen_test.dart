@@ -11,6 +11,7 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/ui/browse.dart' show AllSourcesResults;
+import 'package:hon/ui/best_versions.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
@@ -219,7 +220,7 @@ void main() {
     final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden', genres: ['fantasy', 'romance'])))!;
     await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
     await t.pump();
-    await t.tap(find.text('Versions'));
+    await t.tap(find.textContaining('Versions', findRichText: true).first);
     await t.pump();
     expect(find.text('Searching 4 sources…'), findsOneWidget);
 
@@ -314,6 +315,78 @@ void main() {
     await t.pump();
     expect(find.byWidgetPredicate((w) => w is SelectableText && w.data == 'Moonlit Garden'), findsOneWidget, reason: 'one that fits can be selected right away');
     expect(t.takeException(), isNull);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a title partly read says where Read goes on, also right after reading', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    final series = Gallery(source: 'a', id: '1', title: 'Moonlit Garden', kind: 'series', chapters: [
+      for (var i = 1; i <= 3; i++) Chapter(id: 'c$i', title: 'Chapter $i', number: i.toDouble(), pages: 4),
+    ]);
+    app.sources
+      ..clear()
+      ..['a'] = SiteLike('a', 'A', [series]);
+    final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden')))!;
+    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
+    await t.pumpAndSettle();
+    expect(find.text('Read'), findsOneWidget);
+    app.history.record(series.chapterOf(series.chapters[1]), 2);
+    await t.pumpAndSettle();
+    expect(find.text('Read'), findsNothing);
+    expect(find.textContaining('Continue', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Chapter 2', findRichText: true), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final add in [true, false]) {
+    testWidgets('a better copy found later takes over from no copy ${add ? 'in the library' : 'being read'}', (t) async {
+      await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+      Gallery copy(String source, int chapters) => Gallery(source: source, id: '1', title: 'Moonlit Garden', kind: 'series', chapters: [
+        for (var i = 1; i <= chapters; i++) Chapter(id: '$source$i', title: 'Chapter $i', number: i.toDouble(), pages: 4),
+      ]);
+      final few = copy('a', 3), late = _Held('b', [copy('b', 30)]);
+      app.sources
+        ..clear()
+        ..['a'] = SiteLike('a', 'A', [few])
+        ..['b'] = late;
+      final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden')))!;
+      await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
+      await t.pump(const Duration(seconds: 1));
+      await t.pump(const Duration(seconds: 1));
+      if (add) {
+        await t.tap(find.byTooltip('Add to library'));
+        await t.pump(const Duration(seconds: 1));
+        expect(app.shelf.entries.keys, [few.seriesKey]);
+      }
+      app.history.record(few.chapterOf(few.chapters[1]), 2);
+      late.gate.complete();
+      await t.pumpAndSettle();
+      await t.tap(find.textContaining('Versions', findRichText: true).first);
+      await t.pumpAndSettle();
+      expect(t.widgetList<CopyRow>(find.byType(CopyRow)).map((r) => r.gallery.source), ['b', 'a'], reason: 'the later copy is the best');
+      expect(find.textContaining('Chapter 2', findRichText: true), findsOneWidget);
+      expect(find.byTooltip(add ? 'In library' : 'Add to library'), findsOneWidget);
+      if (!add) {
+        await t.tap(find.byTooltip('Add to library'));
+        await t.pumpAndSettle();
+        expect(app.shelf.entries.keys, [few.seriesKey], reason: 'the copy being read is the one added');
+      }
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('adding a title covers no button with a message: its button shows it', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    app.sources
+      ..clear()
+      ..['a'] = SiteLike('a', 'A', [Gallery(source: 'a', id: '1', title: 'Moonlit Garden', kind: 'series')]);
+    final title = CatalogueTitle.fromMangaBaka(mbSeries(const FakeTitle(1, 'Moonlit Garden')))!;
+    await t.pumpWidget(MaterialApp(home: CatalogueTitleScreen(title)));
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('Add to library'));
+    await t.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+    expect(find.byTooltip('In library'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 

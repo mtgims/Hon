@@ -1067,7 +1067,7 @@ void main() {
       addTearDown(() => d.deleteSync(recursive: true));
       app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
     });
-    app.settings.set('theme.animations', false);
+    app.settings.set('theme.motion', 'off');
     for (final id in ['a', 'b']) {
       app.sources[id] = GatedSeries(id, gate);
     }

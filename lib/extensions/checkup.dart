@@ -363,6 +363,14 @@ Future<Checkup> checkSource(ExtensionSource s,
         st.warn('${st.detail}, but its cover: ${'$e'.replaceFirst('Exception: ', '')}');
       }
     }
+    if (g.cover.isNotEmpty && g.cover != g.thumb) {
+      try {
+        await _decodes(await image(Uri.parse(g.cover)), 'large cover');
+      } catch (e) {
+        if (e is SourceException && _ending(e)) rethrow;
+        st.warn('${st.detail}, but its large cover: ${'$e'.replaceFirst('Exception: ', '')}');
+      }
+    }
     return g;
   });
 

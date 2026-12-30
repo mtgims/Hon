@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, FramePhase, PointerDeviceKind;
 
+import 'package:extension_engine/extension_engine.dart' show Awake;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart';
@@ -25,12 +26,14 @@ import 'platform/binding.dart';
 import 'platform/channels.dart';
 import 'platform/cronet.dart' show platformTransport;
 import 'platform/folders.dart';
+import 'platform/motion.dart';
 import 'platform/shared_storage.dart';
 import 'platform/telemetry_hooks.dart';
 import 'platform/web_views.dart' show DesktopWeb;
 import 'ui/web_login.dart';
 import 'ui/tokens.dart';
-import 'ui/widgets.dart' show Watch;
+import 'ui/start_failed.dart';
+import 'ui/widgets.dart' show Watch, confirm;
 import 'ui/navigation.dart';
 import 'ui/page_keys.dart';
 
@@ -59,7 +62,27 @@ Future<void> main(List<String> args) async {
       }
     });
   }
-  await startHon(await App.create(platformTransport: platformTransport, folders: systemFolders, storage: sharedStorage()), step: step);
+  await openHon(() => App.create(platformTransport: platformTransport, folders: systemFolders, storage: sharedStorage()),
+      dataDir: () async => App.portableDir(Platform.resolvedExecutable) ?? (await systemFolders()).data, step: step);
+}
+
+/// Hon as [make] reads it, or why it couldn't start, on a page that tries again.
+Future<void> openHon(Future<App> Function() make, {required Future<String> Function() dataDir, void Function(String what)? step}) async {
+  App? made;
+  try {
+    await startHon(made = await make(), step: step);
+  } on Object catch (e, st) {
+    debugPrint('$e\n$st');
+    await made?.history.db.close().then((_) {}, onError: (Object _) {});
+    setLanguage('system', system: systemLanguage());
+    final desktop = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+    runApp(StartFailed(
+      error: e,
+      details: '${Platform.operatingSystem} ${Platform.operatingSystemVersion}\n$e\n$st',
+      folder: desktop ? await dataDir().then<String?>((d) => d, onError: (Object _) => null) : null,
+      again: () => openHon(make, dataDir: dataDir, step: step),
+    ));
+  }
 }
 
 /// Hon from its files read to running, as [main] starts it; end-to-end tests give it an [App] on
@@ -79,6 +102,8 @@ Future<void> startHon(App made, {void Function(String what)? step}) async {
   // Checks open on top of wherever the user is.
   app.useWeb(DeviceWebPages(() => _navigator.currentContext));
   AppWindow.remember(app.settings);
+  unawaited(systemDeviceName().then((n) => n == null || n.isEmpty ? null : app.sync.systemName = n));
+  HonBinding.still = () => !Motion.on;
   runApp(const ReaderApp());
   if (startup) {
     unawaited(WidgetsBinding.instance.waitUntilFirstFrameRasterized.then((_) => say('first frame')));
@@ -120,13 +145,13 @@ ThemeData buildTheme(Brightness b, {required bool desktop, bool large = false, b
   final s = app.settings;
   if (!identical(s, _themesOf)) _themes.clear();
   _themesOf = s;
-  return (_themes[(b, desktop, large, ios)] ??=
+  return (_themes[(b, desktop, large, ios, Motion.on)] ??=
           Derived(() => _buildTheme(b, desktop: desktop, large: large, ios: ios), on: [s.part('theme.'), s.part('nav.')]))
       .value;
 }
 
 Settings? _themesOf;
-final _themes = <(Brightness, bool, bool, bool), Derived<ThemeData>>{};
+final _themes = <(Brightness, bool, bool, bool, bool), Derived<ThemeData>>{};
 
 ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, bool ios = false}) {
   final s = app.settings;
@@ -213,7 +238,7 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
     dividerTheme: DividerThemeData(color: c.outlineVariant, thickness: 1, space: 1),
     pageTransitionsTheme: PageTransitionsTheme(builders: {
       for (final p in TargetPlatform.values)
-        p: PopupAwareTransitions(!s.b('theme.animations') || desktop
+        p: PopupAwareTransitions(!Motion.on || desktop
             ? const _NoTransition()
             // Android's predictive back shrinks the page under the finger; without it, the same
             // transition it falls back to when not swiping.
@@ -374,6 +399,11 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     setLanguage(app.settings.s('ui.language'), system: systemLanguage());
     _languagePart.addListener(_language);
     WidgetsBinding.instance.addObserver(this);
+    _motion();
+    unawaited(listenForMotion((reduced) {
+      _systemReduces = reduced;
+      if (mounted) _motion();
+    }));
     // Automated checkups (tool/device_checkup.sh in the extensions repo): at start, and when the
     // Android activity is started with `--ez checkup true`. Neither waits for a frame, so it runs
     // with the screen off too.
@@ -384,9 +414,15 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     _launchLinks.forEach(_openLink);
     unawaited(listenForLinks(_openLink));
     _life = AppLifecycleListener(
-      onHide: () => app.flush(),
+      onHide: () {
+        unawaited(app.flush());
+        app.sync.away();
+      },
+      onResume: () => app.sync.back(),
       onExitRequested: () async {
         await app.flush();
+        if (!await _mayQuit()) return AppExitResponse.cancel;
+        await Awake.within(app.sync.now(), const Duration(seconds: 3), onTimeout: () {});
         // Once: the banner says what couldn't be saved, and quitting again quits.
         if (app.unsaved && !_quitHeld) {
           _quitHeld = true;
@@ -397,7 +433,20 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     );
   }
 
-  bool _quitHeld = false;
+  bool _quitHeld = false, _asking = false, _quits = false;
+
+  /// Asks, when downloads would be cut short.
+  Future<bool> _mayQuit() async {
+    final n = app.downloads.going, c = _navigator.currentContext;
+    if (_quits || n == 0 || c == null || !app.settings.b('dl.askQuit')) return true;
+    if (_asking) return false;
+    _asking = true;
+    _quits = await confirm(c, plural(n, "1 download isn't finished", "{n} downloads aren't finished"),
+        app.settings.b('dl.autoResume') ? tr('They go on when Hon opens again.') : tr('They stay paused until you resume them.'),
+        ok: tr('Quit'), cancel: tr('Keep downloading'));
+    _asking = false;
+    return _quits;
+  }
 
   void _openLink(String link) {
     final c = _navigator.currentContext;
@@ -410,6 +459,16 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
     final dir = await adbFolder(app.settings.file?.parent);
     if (dir != null) await runCheckupRequest(dir, extensions: app.extensions, net: app.net, hon: (await AppInfo.get()).version);
   }
+
+  bool _systemReduces = false;
+
+  void _motion() {
+    final f = WidgetsBinding.instance.platformDispatcher.accessibilityFeatures;
+    Motion.reduced.value = _systemReduces || f.disableAnimations || f.reduceMotion;
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() => _motion();
 
   @override
   void didChangeLocales(List<Locale>? locales) => _language();
@@ -435,7 +494,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => Watch(
-        on: [for (final k in const ['theme.', 'nav.', 'ui.layout', 'ui.style']) app.settings.part(k)],
+        on: [for (final k in const ['theme.', 'nav.', 'ui.layout', 'ui.style']) app.settings.part(k), Motion.reduced],
         builder: (context, _) {
           final d = isDesktop(context);
           final ios = iosStyle(context);
@@ -450,10 +509,11 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
             themeMode: ThemeMode.values.byName(app.settings.s('theme.mode')),
             theme: buildTheme(Brightness.light, desktop: d, large: large, ios: ios),
             darkTheme: buildTheme(Brightness.dark, desktop: d, large: large, ios: ios),
-            themeAnimationDuration: app.settings.b('theme.animations') ? kThemeAnimationDuration : Duration.zero,
+            themeAnimationDuration: Motion.of(kThemeAnimationDuration),
             builder: (c, child) => _SystemBars(
               child: MediaQuery(
                 data: MediaQuery.of(c).copyWith(
+                    disableAnimations: !Motion.on,
                     textScaler: TextScaler.linear(MediaQuery.textScalerOf(c).scale(1) * app.settings.d('theme.textScale'))),
                 child: UiScale(app.settings.d('theme.uiScale'), child: PageKeys(child: Actions(actions: _tapOutside, child: child!))),
               ),

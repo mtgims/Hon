@@ -50,7 +50,7 @@ void main() {
       await start(t);
       // Animations on: the page transition is what listens for Android's back swipe.
       app.settings
-        ..set('theme.animations', true)
+        ..set('theme.motion', 'on')
         ..nav = ['history', 'home', 'search', 'settings'];
       app.history.record(Gallery(source: 'none', id: '1', title: 'Gallery 1', pages: 9), 0);
       await t.pumpWidget(const ReaderApp());
@@ -74,7 +74,7 @@ void main() {
     testWidgets('back closes a card menu first, in a later section: $kind', (t) async {
       await start(t);
       app.settings
-        ..set('theme.animations', true)
+        ..set('theme.motion', 'on')
         ..nav = ['home', 'history', 'search', 'settings'];
       app.history.record(Gallery(source: 'none', id: '1', title: 'Gallery 1', pages: 9), 0);
       await t.pumpWidget(const ReaderApp());
@@ -94,7 +94,7 @@ void main() {
     testWidgets('back closes a dialog and the iOS-style popover over a section page first: $kind', (t) async {
       await start(t);
       app.settings
-        ..set('theme.animations', true)
+        ..set('theme.motion', 'on')
         ..nav = ['history', 'home', 'search', 'settings'];
       app.history.record(Gallery(source: 'none', id: '1', title: 'Gallery 1', pages: 9), 0);
       await t.pumpWidget(const ReaderApp());
@@ -124,7 +124,7 @@ void main() {
     testWidgets('back closes a dropdown in the rule editor before the editor: $kind', (t) async {
       await start(t);
       app.settings
-        ..set('theme.animations', true)
+        ..set('theme.motion', 'on')
         ..nav = ['blacklist', 'home', 'search', 'settings'];
       await t.pumpWidget(const ReaderApp());
       await t.pumpAndSettle();

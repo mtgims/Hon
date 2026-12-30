@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'image_size.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'work.dart';
@@ -108,7 +109,8 @@ class ImageCacheDisk {
         if (r.noImage case final e?) throw e;
         final bytes = fix == null ? r.bytes : await fix(u, r.bytes);
         stop.check();
-        if (disk) {
+        // One that arrived cut off is shown, but asked for again the next time.
+        if (disk && !cutOff(bytes)) {
           await dir.create(recursive: true);
           final tmp = File('${f.path}.part');
           final out = await tmp.open(mode: FileMode.write);
@@ -151,6 +153,15 @@ class ImageCacheDisk {
       } on FileSystemException {
         continue;
       }
+    }
+  }
+
+  /// So [key] is fetched anew the next time.
+  Future<void> forget(String key) async {
+    try {
+      await _f(key).delete();
+    } on FileSystemException {
+      // It wasn't kept.
     }
   }
 

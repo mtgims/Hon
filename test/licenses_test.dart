@@ -67,7 +67,7 @@ Future<void> start(WidgetTester t, String layout, Size size) async {
   });
   app.settings
     ..set('ui.layout', layout)
-    ..set('theme.animations', false)
+    ..set('theme.motion', 'off')
     ..nav = ['settings', 'library'];
 }
 

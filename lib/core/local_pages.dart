@@ -7,6 +7,7 @@ import 'package:archive/archive_io.dart' hide ZLibDecoder;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'disk.dart';
 import 'l10n.dart';
 
 const imageExts = {'.jpg', '.jpeg', '.png', '.gif', '.webp', '.avif', '.bmp'};
@@ -74,7 +75,7 @@ List<ZipPage> archivePages(String src) => _index(src).$1;
 /// [texts]: files at the archive's top to read too, by their name in lower case.
 (List<ZipPage>, Map<String, String>, int) _index(String src, {Set<String> texts = const {}}) {
   final modified = File(src).lastModifiedSync().millisecondsSinceEpoch;
-  final input = InputFileStream(src);
+  final input = openArchive(src);
   final pages = <ZipPage>[];
   final found = <String, ZipPage>{};
   var files = 0;
@@ -152,7 +153,7 @@ class _Capped implements Sink<List<int>> {
 }
 
 Uint8List _readOther(ZipPage z) {
-  final input = InputFileStream(z.archive);
+  final input = openArchive(z.archive);
   try {
     final f = ZipDecoder().decodeStream(input).files.where((f) => f.isFile && f.name == z.name).firstOrNull;
     if (f == null) throw FormatException(tr('Page not found in the archive'));

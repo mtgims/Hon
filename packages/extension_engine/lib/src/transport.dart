@@ -177,6 +177,18 @@ class TransportException implements Exception {
   String toString() => message;
 }
 
+/// A WebSocket to [uri], through the proxy a [DartTransport] would use.
+Future<WebSocket> openSocket(Uri uri, {String? proxy}) async {
+  final client = HttpClient()
+    ..connectionTimeout = const Duration(seconds: 15)
+    ..findProxy = proxy == null || proxy.isEmpty ? HttpClient.findProxyFromEnvironment : (_) => 'PROXY $proxy';
+  try {
+    return await WebSocket.connect('$uri', customClient: client);
+  } finally {
+    client.close();
+  }
+}
+
 /// Dart's `HttpClient`: [proxy] (`host:port`) and extra CAs ([trustedCertificates], PEM) work
 /// only here.
 class DartTransport implements Transport {

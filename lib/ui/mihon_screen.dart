@@ -9,7 +9,7 @@ import '../core/mihon_backup.dart' show MihonBackup;
 import '../core/mihon_import.dart';
 import '../platform/pick_files.dart';
 import 'extension_look.dart';
-import 'extensions_screen.dart' show askReach;
+import 'extensions_screen.dart' show askOk;
 import 'day_table.dart' show dayLabel;
 import 'kit/kit.dart';
 import 'move_screen.dart' show MoveBanner;
@@ -104,7 +104,7 @@ class _MihonScreenState extends State<MihonScreen> {
     setState(() => _installing.addAll([for (final x in list) x.entry.id]));
     for (final (:entry, :repo) in list) {
       try {
-        if (mounted) await app.extensions.install(entry, repo, ask: askReach(context));
+        if (mounted) await app.extensions.install(entry, repo, ask: askOk(context));
       } on Exception catch (e) {
         if (mounted) toast(context, '${entry.name}: $e');
       }

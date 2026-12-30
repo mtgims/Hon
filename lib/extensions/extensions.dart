@@ -7,6 +7,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../core/backup.dart' show BackedUpExtensions, NotInstalled;
 import '../core/models.dart' show Gallery;
 import '../core/secrets.dart';
 import '../core/settings.dart';
@@ -27,6 +28,22 @@ class TrustedRepo {
   Map<String, Object?> toJson() => {'url': url, 'name': name, 'keys': keys};
   static TrustedRepo fromJson(Map j) =>
       TrustedRepo('${j['url']}', '${j['name'] ?? j['url']}', [for (final k in (j['keys'] as List?) ?? const []) '$k']);
+}
+
+/// The version an extension or theme had before its last update, or left by going back. Its code
+/// is in `<dir>/previous`; a site on a theme has only its [config] to keep.
+class PreviousVersion {
+  final String version, sha256;
+  final Map<String, Object?> manifest;
+  final String? theme;
+  final Map<String, Object?>? config;
+  const PreviousVersion(this.version, this.sha256, this.manifest, {this.theme, this.config});
+
+  Map<String, Object?> toJson() => {'version': version, 'sha256': sha256, 'manifest': manifest, 'theme': ?theme, 'config': ?config};
+
+  static PreviousVersion? fromJson(Object? j) => j is Map && j['version'] is String && j['manifest'] is Map
+      ? PreviousVersion(j['version'] as String, '${j['sha256']}', (j['manifest'] as Map).cast(), theme: j['theme'] as String?, config: (j['config'] as Map?)?.cast())
+      : null;
 }
 
 class Installed {
@@ -64,6 +81,11 @@ class Installed {
 
   /// The last check read every repo that could update it, and none lists it any more.
   bool unlisted;
+
+  /// What [Extensions.goBack] goes to, and the version the user went back from: only a newer one
+  /// than that is an update.
+  PreviousVersion? previous;
+  String? skipped;
   Installed(this.id, this.version, this.sha256, this.manifest,
       {this.repo,
       List<String>? keys,
@@ -75,7 +97,9 @@ class Installed {
       this.theme,
       this.config,
       Map<String, Object?>? overrides,
-      this.unlisted = false})
+      this.unlisted = false,
+      this.previous,
+      this.skipped})
       : keys = keys ?? [],
         settings = settings ?? {},
         filters = filters ?? {},
@@ -100,6 +124,8 @@ class Installed {
         'config': ?config,
         if (overrides.isNotEmpty) 'overrides': overrides,
         if (unlisted) 'unlisted': true,
+        'previous': ?previous?.toJson(),
+        'skipped': ?skipped,
       };
 
   Map<String, Object?> checksToJson() => {for (final e in checks.entries) e.key: {'passed': ?e.value.passed, 'lasted': ?e.value.lasted}};
@@ -123,7 +149,9 @@ class Installed {
         theme: j['theme'] as String?,
         config: (j['config'] as Map?)?.cast(),
         overrides: (j['overrides'] as Map?)?.cast(),
-        unlisted: j['unlisted'] == true);
+        unlisted: j['unlisted'] == true,
+        previous: PreviousVersion.fromJson(j['previous']),
+        skipped: j['skipped'] as String?);
   }
 }
 
@@ -136,7 +164,11 @@ class InstalledTheme {
   /// The repo it came from, and the keys that signed it (see [Installed.keys]).
   String? repo;
   List<String> keys;
-  InstalledTheme(this.id, this.version, this.sha256, this.manifest, {this.repo, List<String>? keys}) : keys = keys ?? [];
+
+  /// As [Installed.previous] and [Installed.skipped].
+  PreviousVersion? previous;
+  String? skipped;
+  InstalledTheme(this.id, this.version, this.sha256, this.manifest, {this.repo, List<String>? keys, this.previous, this.skipped}) : keys = keys ?? [];
 
   String get name => '${manifest['name'] ?? id}';
 
@@ -144,12 +176,12 @@ class InstalledTheme {
   List<Map<String, Object?>> get fields => [for (final f in (manifest['fields'] as List?) ?? const []) if (f is Map) f.cast()];
 
   Map<String, Object?> toJson() =>
-      {'id': id, 'version': version, 'sha256': sha256, 'manifest': manifest, 'repo': ?repo, if (keys.isNotEmpty) 'keys': keys};
+      {'id': id, 'version': version, 'sha256': sha256, 'manifest': manifest, 'repo': ?repo, if (keys.isNotEmpty) 'keys': keys, 'previous': ?previous?.toJson(), 'skipped': ?skipped};
 
   static InstalledTheme? fromJson(Object? j) {
     if (j is! Map || j['id'] is! String || j['manifest'] is! Map) return null;
     return InstalledTheme(j['id'] as String, '${j['version']}', '${j['sha256']}', (j['manifest'] as Map).cast(),
-        repo: j['repo'] as String?, keys: _strings(j['keys']));
+        repo: j['repo'] as String?, keys: _strings(j['keys']), previous: PreviousVersion.fromJson(j['previous']), skipped: j['skipped'] as String?);
   }
 }
 
@@ -165,24 +197,33 @@ class OtherSource implements Exception {
   String toString() => tr('{name} is installed from another source', {'name': name});
 }
 
-/// An update that would let [name] connect to [hosts] it couldn't reach before, or read sign-in
-/// [cookies] that were hidden from it. Held until the user agrees; passing this back as
-/// `approved` installs it as long as the update asks for no more than this.
-class WiderReach implements Exception {
+/// An update to a new [major] version, which by SemVer may break what users have from [name], or one
+/// that would let it connect to [hosts] it couldn't reach before, or read sign-in [cookies] that
+/// were hidden from it. Held until the user agrees; passing this back as `approved` installs it as
+/// long as the update asks for no more than this.
+class NeedsOk implements Exception {
   final String id, name;
   final List<String> hosts, cookies;
-  WiderReach(this.id, this.name, this.hosts, this.cookies);
+  final String? major;
+  NeedsOk(this.id, this.name, this.hosts, this.cookies, {this.major});
 
-  bool covers(WiderReach other) => other.hosts.every(hosts.contains) && other.cookies.every(cookies.contains);
+  bool covers(NeedsOk other) =>
+      other.hosts.every(hosts.contains) &&
+      other.cookies.every(cookies.contains) &&
+      (other.major == null || major != null && majorOf(other.major!) == majorOf(major!));
+
+  static String majorOf(String version) => version.split('.').first;
 
   @override
-  String toString() => hosts.isEmpty
-      ? tr('{name} could read its sign-in cookies', {'name': name})
-      : tr('{name} would also connect to {hosts}', {'name': name, 'hosts': hosts.join(', ')});
+  String toString() => hosts.isNotEmpty
+      ? tr('{name} would also connect to {hosts}', {'name': name, 'hosts': hosts.join(', ')})
+      : cookies.isNotEmpty
+          ? tr('{name} could read its sign-in cookies', {'name': name})
+          : tr('{name} {version} is a big change', {'name': name, 'version': major});
 }
 
-/// Asked when an update would reach further; true lets it.
-typedef AskReach = Future<bool> Function(WiderReach wider);
+/// Asked when an update needs the user's OK; true lets it.
+typedef AskOk = Future<bool> Function(NeedsOk wider);
 
 /// A newer theme in a repo than the one installed.
 typedef ThemeUpdate = ({InstalledTheme installed, RepoTheme theme, String repo});
@@ -193,7 +234,7 @@ typedef ExtensionUpdate = ({Installed installed, RepoEntry entry, String repo});
 /// Each runs as an [ExtensionSource] in `app.sources`, stored as `<dir>/<id>.js`, or `<id>.honx`
 /// for packages with files. Sign-ins and password settings live in [Secrets]
 /// (`ext.<id>.cookies`, `ext.<id>.secret.<key>`), never in files.
-class Extensions extends ChangeNotifier implements SiteGate {
+class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions {
   final Directory dir;
   final Secrets secrets;
   final Settings settings;
@@ -512,17 +553,19 @@ class Extensions extends ChangeNotifier implements SiteGate {
     );
   }
 
-  /// Throws [WiderReach] when any of [changes] (old manifest, new one) widens, unless an OK in
-  /// [approved] already covers it.
-  static void _checkReach(String id, String name, Iterable<(Map<String, Object?>, Map<String, Object?>)> changes, List<WiderReach> approved) {
+  /// Throws [NeedsOk] when [to] is another major version than [from], or any of [changes] (old
+  /// manifest, new one) widens, unless an OK in [approved] already covers it.
+  static void _checkUpdate(String id, String name, Iterable<(Map<String, Object?>, Map<String, Object?>)> changes, List<NeedsOk> approved,
+      {required String from, required String to}) {
     final hosts = <String>{}, cookies = <String>{};
     for (final (was, next) in changes) {
       final w = _widening(was, next);
       hosts.addAll(w.hosts);
       cookies.addAll(w.cookies);
     }
-    if (hosts.isEmpty && cookies.isEmpty) return;
-    final wider = WiderReach(id, name, hosts.toList(), cookies.toList());
+    final major = NeedsOk.majorOf(from) == NeedsOk.majorOf(to) ? null : to;
+    if (hosts.isEmpty && cookies.isEmpty && major == null) return;
+    final wider = NeedsOk(id, name, hosts.toList(), cookies.toList(), major: major);
     if (approved.any((a) => a.id == id && a.covers(wider))) return;
     throw wider;
   }
@@ -541,6 +584,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       await secrets.set('ext.$id.secret.$k', '');
     }
     await storage.write(id, const {});
+    await _delete(_filesOf(id).map(_before));
   }
 
   void _saveChecks() => checksFile?.schedule(() => {
@@ -548,13 +592,22 @@ class Extensions extends ChangeNotifier implements SiteGate {
           if (i.checks.isNotEmpty) i.id: i.checksToJson(),
       });
 
-  void _save() => file.schedule(() => {
+  /// Goes up with every change of what [file] keeps.
+  int get saves => _saves;
+  var _saves = 0;
+
+  void _save() {
+    _saves++;
+    file.schedule(_written);
+  }
+
+  Map<String, Object?> _written() => {
         'repos': [for (final r in repos) r.toJson()],
         'installed': [for (final i in installed.values) i.toJson()],
         if (themes.isNotEmpty) 'themes': [for (final t in themes.values) t.toJson()],
         if (_gone.isNotEmpty) 'gone': _gone,
         'checked': ?lastChecked?.toIso8601String(),
-      });
+      };
 
   /// The names of extensions uninstalled, by id: titles in the library may still be theirs.
   final _gone = <String, String>{};
@@ -755,7 +808,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   }
 
   void removeRepo(String url) {
-    repos.removeWhere((r) => r.url == url);
+    repos.removeWhere((r) => address(r.url) == address(url));
     _save();
     notifyListeners();
   }
@@ -763,26 +816,26 @@ class Extensions extends ChangeNotifier implements SiteGate {
   /// From [repo], or an update when [entry] is already installed from it ([sameSource]). An
   /// update that reaches further installs only if [ask] agrees; false when it didn't. Over a copy
   /// from elsewhere it throws [OtherSource], unless [replace], which drops that copy's sign-in first.
-  Future<bool> install(RepoEntry entry, Repo repo, {bool replace = false, AskReach? ask}) async =>
+  Future<bool> install(RepoEntry entry, Repo repo, {bool replace = false, AskOk? ask}) async =>
       await _reaching(ask, (ok) => _installEntry(entry, repo, replace: replace, approved: ok)) == null;
 
-  /// Runs [run] with the OKs given so far. Each time it would reach further it [ask]s, and runs
+  /// Runs [run] with the OKs given so far. Each time it needs one more it [ask]s, and runs
   /// again once the user agrees: a themed site can need one for its theme and one of its own.
-  /// Returns what it would still reach, or null once it ran.
-  static Future<WiderReach?> _reaching(AskReach? ask, Future<void> Function(List<WiderReach> ok) run) async {
-    final ok = <WiderReach>[];
+  /// Returns what it still waits for, or null once it ran.
+  static Future<NeedsOk?> _reaching(AskOk? ask, Future<void> Function(List<NeedsOk> ok) run) async {
+    final ok = <NeedsOk>[];
     while (true) {
       try {
         await run(ok);
         return null;
-      } on WiderReach catch (w) {
+      } on NeedsOk catch (w) {
         if (ask == null || !await ask(w)) return w;
         ok.add(w);
       }
     }
   }
 
-  Future<void> _installEntry(RepoEntry entry, Repo repo, {bool replace = false, List<WiderReach> approved = const []}) async {
+  Future<void> _installEntry(RepoEntry entry, Repo repo, {bool replace = false, List<NeedsOk> approved = const []}) async {
     await Telemetry.span('install', () async {
       final url = repo.url.toString(), have = installed[entry.id];
       final same = have != null && sameSource(entry.id, repo);
@@ -796,9 +849,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
         return;
       }
       final d = await repoClient(net).download(entry);
-      if (same) _checkReach(entry.id, entry.name, [(have.manifest, checkHonManifest(d.manifest))], approved);
+      if (same) _checkUpdate(entry.id, entry.name, from: have.version, to: '${d.manifest['version']}', [(have.manifest, checkHonManifest(d.manifest))], approved);
       if (have != null && !same) await _forget(entry.id, have.manifest);
-      await _install(d.bytes, repo: url, keys: _keysOf(repo), checked: true);
+      await _install(d.bytes, repo: url, keys: _keysOf(repo), checked: true, update: same);
     }, {'src': entry.id});
   }
 
@@ -814,40 +867,148 @@ class Extensions extends ChangeNotifier implements SiteGate {
   }
 
   /// [t] at least at the repo's version: downloaded when missing or older, and its sites
-  /// started again with the new code. Throws [WiderReach] when the new code would let a site
-  /// reach further, unless an OK in [approved] covers it.
-  Future<void> _ensureTheme(RepoTheme t, Repo repo, {List<WiderReach> approved = const []}) async {
+  /// started again with the new code. Throws [NeedsOk] when that needs an OK
+  /// none in [approved] covers.
+  Future<void> _ensureTheme(RepoTheme t, Repo repo, {List<NeedsOk> approved = const []}) async {
     _checkTheme(t, repo);
     final have = themes[t.id];
-    if (have != null && compareVersions(t.version, have.version) <= 0) return;
+    if (have != null && !_newer(t.version, have.version, have.skipped)) return;
     final d = await repoClient(net).downloadTheme(t);
-    final sites = [...installed.values.where((i) => i.theme == t.id)];
+    final version = d.manifest['version'] as String, next = await _manifestsOn(t.id, d.code);
+    _checkUpdate(t.id, '${d.manifest['name'] ?? t.name}',
+        from: have?.version ?? version, to: version, [for (final MapEntry(:key, :value) in next.entries) (installed[key]!.manifest, value)], approved);
+    final previous = have == null ? null : await _keepTheme(have);
+    await _useTheme(InstalledTheme(t.id, version, d.sha256, d.manifest, repo: repo.url.toString(), keys: _keysOf(repo), previous: previous), d.bytes, d.code, next);
+  }
+
+  /// What each site on [theme] says of itself with [code] as the theme's; one the code can't make
+  /// is left out, with why in [errors].
+  Future<Map<String, Map<String, Object?>>> _manifestsOn(String theme, String code) async {
     final next = <String, Map<String, Object?>>{};
-    for (final i in sites) {
+    for (final i in [...installed.values.where((i) => i.theme == theme)]) {
       try {
-        next[i.id] = checkHonManifest(await Extension.readThemedManifest(d.code, i.siteConfig));
+        next[i.id] = checkHonManifest(await Extension.readThemedManifest(code, i.siteConfig));
       } on ExtensionException catch (e) {
         errors[i.id] = e.message;
       }
     }
-    _checkReach(t.id, '${d.manifest['name'] ?? t.name}', [for (final i in sites) if (next[i.id] case final m?) (i.manifest, m)], approved);
-    await dir.create(recursive: true);
-    final f = _themeFile(t.id);
-    await f.parent.create(recursive: true);
-    final tmp = File('${f.path}.tmp');
-    await tmp.writeAsBytes(d.bytes, flush: true);
-    await tmp.rename(f.path);
-    _themeCode[t.id] = d.code;
-    themes[t.id] = InstalledTheme(t.id, d.manifest['version'] as String, d.sha256, d.manifest, repo: repo.url.toString(), keys: _keysOf(repo));
+    return next;
+  }
+
+  /// [t] takes its theme's place, and its sites start again with it, as [next] has them.
+  Future<void> _useTheme(InstalledTheme t, Uint8List bytes, String code, Map<String, Map<String, Object?>> next) async {
+    await _replace(_themeFile(t.id), bytes);
+    _themeCode[t.id] = code;
+    themes[t.id] = t;
     held.remove(t.id);
     _save();
-    for (final i in sites) {
-      if (next[i.id] case final m?) {
-        i.manifest = m;
+    for (final MapEntry(:key, :value) in next.entries) {
+      if (installed[key] case final i?) {
+        i.manifest = value;
         await _activate(i);
       }
     }
     notifyListeners();
+  }
+
+  static Future<void> _replace(File f, Uint8List bytes) async {
+    await f.parent.create(recursive: true);
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(f.path);
+  }
+
+  // --- The version before
+
+  File _before(File f) => File(p.join(dir.path, 'previous', p.relative(f.path, from: dir.path)));
+
+  static bool _newer(String version, String have, String? skipped) =>
+      compareVersions(version, have) > 0 && (skipped == null || compareVersions(version, skipped) > 0);
+
+  static Future<void> _delete(Iterable<File> files) async {
+    for (final f in files) {
+      try {
+        await f.delete();
+      } on FileSystemException {
+        // Already gone.
+      }
+    }
+  }
+
+  List<File> _filesOf(String id) => [_file(id, packed: true), _file(id, packed: false)];
+
+  /// Puts [i]'s version aside, in place of the one kept until now.
+  Future<PreviousVersion?> _keep(Installed i) async {
+    await _delete(_filesOf(i.id).map(_before));
+    if (i.theme == null) {
+      final honx = _file(i.id, packed: true), f = await honx.exists() ? honx : _file(i.id, packed: false);
+      // Its file went missing: there's nothing to go back to.
+      if (!await f.exists()) return null;
+      await _replace(_before(f), await f.readAsBytes());
+    }
+    return PreviousVersion(i.version, i.sha256, i.manifest, theme: i.theme, config: i.config);
+  }
+
+  Future<PreviousVersion?> _keepTheme(InstalledTheme t) async {
+    final f = _themeFile(t.id);
+    if (!await f.exists()) return null;
+    await _replace(_before(f), await f.readAsBytes());
+    return PreviousVersion(t.version, t.sha256, t.manifest);
+  }
+
+  /// A file kept for [was], or null when it's not the one that was put aside.
+  static Future<Uint8List?> _kept(File f, PreviousVersion was) async {
+    try {
+      final bytes = await f.readAsBytes();
+      return '${sha256.convert(bytes)}' == was.sha256 ? bytes : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static Never _notKept(String version) => throw ExtensionException(ExtensionException.load, tr("Version {version} isn't on this device any more", {'version': version}));
+
+  /// What the user goes back from isn't offered again; going forward again is.
+  static String? _skips(String left, String to) => compareVersions(to, left) < 0 ? left : null;
+
+  /// To the version before the last update, keeping the sign-in, settings and stored data; again,
+  /// to the one just left.
+  Future<void> goBack(String id) async {
+    final i = installed[id], was = i?.previous;
+    if (i == null || was == null) return;
+    final manifest = was.theme == null ? was.manifest : await _siteManifest(was.theme!, {...?was.config, ...i.overrides});
+    (File, Uint8List)? file;
+    if (was.theme == null) {
+      for (final f in _filesOf(id)) {
+        if (await _kept(_before(f), was) case final bytes?) file = (f, bytes);
+      }
+      if (file == null) _notKept(was.version);
+    }
+    final now = await _keep(i);
+    if (file case (final f, final bytes)?) await _replace(f, bytes);
+    await _delete(_filesOf(id).where((f) => f.path != file?.$1.path));
+    i
+      ..skipped = _skips(i.version, was.version)
+      ..version = was.version
+      ..sha256 = was.sha256
+      ..manifest = manifest
+      ..theme = was.theme
+      ..config = was.config
+      ..previous = now;
+    held.remove(id);
+    _save();
+    await _activate(i);
+    notifyListeners();
+  }
+
+  /// As [goBack], for a theme and every site on it.
+  Future<void> goBackTheme(String id) async {
+    final t = themes[id], was = t?.previous;
+    if (t == null || was == null) return;
+    final bytes = await _kept(_before(_themeFile(id)), was);
+    if (bytes == null) _notKept(was.version);
+    final code = utf8.decode(bytes), next = await _manifestsOn(id, code), now = await _keepTheme(t);
+    await _useTheme(InstalledTheme(id, was.version, was.sha256, was.manifest, repo: t.repo, keys: t.keys, previous: now, skipped: _skips(t.version, was.version)), bytes, code, next);
   }
 
   /// For a user's own site on a theme a repo lists but nothing installed uses yet.
@@ -859,20 +1020,19 @@ class Extensions extends ChangeNotifier implements SiteGate {
   /// Config keys a user may not change: they name the site and its version.
   static const _fixed = {'id', 'version'};
 
-  /// With [check], an update: throws [WiderReach] when the site would reach further than the
-  /// installed one, unless an OK in [approved] covers it.
+  /// With [check], an update: throws [NeedsOk] when it needs an OK none in [approved]
+  /// covers.
   Future<String> _installSite(String theme, Map<String, Object?> config,
-      {String? repo, List<String> keys = const [], List<WiderReach> approved = const [], bool check = false}) async {
+      {String? repo, List<String> keys = const [], List<NeedsOk> approved = const [], bool check = false}) async {
     final id = config['id'] as String;
     final old = installed[id];
     final overrides = {...?old?.overrides}..removeWhere((k, _) => _fixed.contains(k));
     final manifest = await _siteManifest(theme, {...config, ...overrides});
-    if (check && old != null) _checkReach(id, '${manifest['name'] ?? id}', [(old.manifest, manifest)], approved);
+    if (check && old != null) _checkUpdate(id, '${manifest['name'] ?? id}', from: old.version, to: '${config['version']}', [(old.manifest, manifest)], approved);
     await dir.create(recursive: true);
+    final (:previous, :skipped) = await _history(old, '${config['version']}', update: check);
     // The same site as one file, from before.
-    for (final f in [_file(id, packed: true), _file(id, packed: false)]) {
-      if (await f.exists()) await f.delete();
-    }
+    await _delete(_filesOf(id));
     final i = installed[id] = Installed(id, config['version'] as String, sha256.convert(utf8.encode(jsonEncode(config))).toString(), manifest,
         repo: repo,
         keys: keys,
@@ -882,7 +1042,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
         checks: old?.checks,
         theme: theme,
         config: config,
-        overrides: overrides);
+        overrides: overrides,
+        previous: previous,
+        skipped: skipped);
     _save();
     await _activate(i);
     notifyListeners();
@@ -925,7 +1087,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   /// sign-in first, or it's the same: [install] [checked] the repo's keys, or the same development
   /// source. A reload must stay the extension it was ([reload]).
   Future<String> _install(Uint8List bytes,
-      {String? repo, List<String> keys = const [], String? dev, bool checked = false, bool replace = false, String? reload}) async {
+      {String? repo, List<String> keys = const [], String? dev, bool checked = false, bool update = false, bool replace = false, String? reload}) async {
     final package = ExtensionPackage.fromBytes(bytes);
     final manifest = checkHonManifest(await package.readManifest());
     final id = manifest['id'] as String;
@@ -937,19 +1099,24 @@ class Extensions extends ChangeNotifier implements SiteGate {
       if (!replace) throw OtherSource(id, '${have.manifest['name'] ?? id}');
       await _forget(id, have.manifest);
     }
-    await dir.create(recursive: true);
-    final file = _file(id, packed: package.packed), other = _file(id, packed: !package.packed);
-    final tmp = File('${file.path}.tmp');
-    await tmp.writeAsBytes(bytes, flush: true);
-    await tmp.rename(file.path);
-    if (await other.exists()) await other.delete();
     final old = installed[id];
+    final (:previous, :skipped) = await _history(old, manifest['version'] as String, update: update);
+    await _replace(_file(id, packed: package.packed), bytes);
+    await _delete([_file(id, packed: !package.packed)]);
     final i = installed[id] = Installed(id, manifest['version'] as String, sha256.convert(bytes).toString(), manifest,
-        repo: repo, keys: keys, dev: dev, settings: old?.settings, append: old?.append ?? '', filters: old?.filters);
+        repo: repo, keys: keys, dev: dev, settings: old?.settings, append: old?.append ?? '', filters: old?.filters, previous: previous, skipped: skipped);
     _save();
     await _activate(i, package);
     notifyListeners();
     return id;
+  }
+
+  /// The version before [version] takes [old]'s place, and what it skips. Only an [update] has one:
+  /// other code in its place, or a developer's reload, doesn't.
+  Future<({PreviousVersion? previous, String? skipped})> _history(Installed? old, String version, {required bool update}) async {
+    if (old == null || !update) return (previous: null, skipped: null);
+    if (old.version == version) return (previous: old.previous, skipped: old.skipped);
+    return (previous: await _keep(old), skipped: null);
   }
 
   /// Along with its sign-in, password settings and stored data.
@@ -966,13 +1133,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       themes.remove(theme);
       _themeCode.remove(theme);
     }
-    for (final f in [_file(id, packed: true), _file(id, packed: false), if (unused) _themeFile(theme)]) {
-      try {
-        await f.delete();
-      } on FileSystemException {
-        // Already gone.
-      }
-    }
+    await _delete([..._filesOf(id), if (unused) ...[_themeFile(theme), _before(_themeFile(theme))]]);
     _save();
     notifyListeners();
   }
@@ -1004,7 +1165,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
       _followKeys(repo, r.url);
       for (final t in repo.themes) {
         final have = themes[t.id];
-        if (have == null || compareVersions(t.version, have.version) <= 0) continue;
+        if (have == null || !_newer(t.version, have.version, have.skipped)) continue;
         if (!_vouches(have.keys, have.repo, repo, r.url)) continue;
         final had = newThemes[t.id];
         if (had == null || compareVersions(t.version, had.theme.version) > 0) newThemes[t.id] = (installed: have, theme: t, repo: r.url);
@@ -1018,7 +1179,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
         final c = compareVersions(e.version, i.version);
         // The same version as one file: it becomes a site on the theme, quietly.
         if (c == 0 && i.theme == null && e.theme != null) _conversions.add((installed: i, entry: e, repo: r.url));
-        if (c <= 0) continue;
+        if (c <= 0 || !_newer(e.version, i.version, i.skipped)) continue;
         final had = best[e.id];
         if (had == null || compareVersions(e.version, had.entry.version) > 0) best[e.id] = (installed: i, entry: e, repo: r.url);
       }
@@ -1035,9 +1196,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
   final _fetched = <String, Repo>{};
   final _conversions = <ExtensionUpdate>[];
 
-  /// An update that would reach further installs only if [ask] agrees; until then it waits in
+  /// An update that needs an OK installs only if [ask] agrees; until then it waits in
   /// [held] and this is false.
-  Future<bool> update(ExtensionUpdate u, {AskReach? ask}) async {
+  Future<bool> update(ExtensionUpdate u, {AskOk? ask}) async {
     final repo = _fetched[u.repo];
     if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
     final wider = await _reaching(ask, (ok) => _installEntry(u.entry, repo, approved: ok));
@@ -1046,7 +1207,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   }
 
   /// Keeps [wider] in [held] for the user, or clears what [id] waited for once it's in.
-  bool _settled(String id, WiderReach? wider, {required bool asked}) {
+  bool _settled(String id, NeedsOk? wider, {required bool asked}) {
     if (wider == null) {
       held.remove(id);
       _refused.remove(id);
@@ -1058,12 +1219,12 @@ class Extensions extends ChangeNotifier implements SiteGate {
     return wider == null;
   }
 
-  /// Updates waiting for the user to agree to what they'd newly reach, by extension or theme id.
-  final held = <String, WiderReach>{};
-  final _refused = <String, WiderReach>{};
+  /// Updates waiting for the user's OK, by extension or theme id.
+  final held = <String, NeedsOk>{};
+  final _refused = <String, NeedsOk>{};
 
   /// Whether the user was asked about [wider] since the start and kept what they have.
-  bool refused(WiderReach wider) => _refused[wider.id]?.covers(wider) ?? false;
+  bool refused(NeedsOk wider) => _refused[wider.id]?.covers(wider) ?? false;
 
   /// Whether [id]'s update waits for the user: its own, or its theme's.
   bool waitsForOk(String id) => held.containsKey(id) || held.containsKey(installed[id]?.theme);
@@ -1072,11 +1233,11 @@ class Extensions extends ChangeNotifier implements SiteGate {
   List<ThemeUpdate> themeUpdates = [];
   List<ThemeUpdate> get pendingThemes => [
         for (final u in themeUpdates)
-          if (themes[u.installed.id] case final t? when compareVersions(u.theme.version, t.version) > 0) u,
+          if (themes[u.installed.id] case final t? when _newer(u.theme.version, t.version, t.skipped)) u,
       ];
 
   /// As [update], for a theme.
-  Future<bool> updateTheme(ThemeUpdate u, {AskReach? ask}) async {
+  Future<bool> updateTheme(ThemeUpdate u, {AskOk? ask}) async {
     final repo = _fetched[u.repo];
     if (repo == null) throw RepoException(RepoException.network, tr('Check for updates again first'));
     return _settled(u.installed.id, await _reaching(ask, (ok) => _ensureTheme(u.theme, repo, approved: ok)), asked: ask != null);
@@ -1089,7 +1250,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
   List<ExtensionUpdate> available = [];
   List<ExtensionUpdate> get pending => [
         for (final u in available)
-          if (installed[u.installed.id] case final i? when i.dev == null && compareVersions(u.entry.version, i.version) > 0) u,
+          if (installed[u.installed.id] case final i? when i.dev == null && _newer(u.entry.version, i.version, i.skipped)) u,
       ];
   DateTime? lastChecked;
   bool checking = false;
@@ -1143,9 +1304,9 @@ class Extensions extends ChangeNotifier implements SiteGate {
     if (updateMode == 'auto' && !manual) await updateAll(auto: true);
   }
 
-  /// Everything that needs no OK first; then, with [ask], each update that would reach further,
+  /// Everything that needs no OK first; then, with [ask], each update that does,
   /// asking once per extension or theme.
-  Future<void> updateAll({bool auto = false, AskReach? ask}) async {
+  Future<void> updateAll({bool auto = false, AskOk? ask}) async {
     final done = <String>[], failed = <String, String>{}, declined = <String>{};
     Future<void> each(String name, Future<bool> Function() run) async {
       try {
@@ -1169,7 +1330,7 @@ class Extensions extends ChangeNotifier implements SiteGate {
         await each(nameOf(u), () => update(u));
       }
       if (ask != null) {
-        Future<bool> once(WiderReach w) async {
+        Future<bool> once(NeedsOk w) async {
           if (declined.contains(w.id)) return false;
           final yes = await ask(w);
           if (!yes) declined.add(w.id);
@@ -1192,6 +1353,134 @@ class Extensions extends ChangeNotifier implements SiteGate {
     updateFailed = failed;
     if (auto) justUpdated = done;
     notifyListeners();
+  }
+
+  // --- In a backup
+
+  /// An address without a login someone put in it.
+  static String address(String url) => Uri.tryParse(url)?.replace(userInfo: '').toString() ?? url;
+
+  /// [i] for another device or a backup: what [bring] and [setUp] need.
+  Map<String, Object?> described(Installed i) => {
+        'id': i.id,
+        'name': '${i.manifest['name'] ?? i.id}',
+        'version': i.version,
+        if (i.repo case final r?) 'repo': address(r),
+        'keys': i.keys,
+        'settings': {...i.settings}..removeWhere((k, _) => Extension.secretKeysOf(i.manifest).contains(k)),
+        'append': i.append,
+        'filters': i.filters,
+        'overrides': i.overrides,
+        // A site the user made on a theme: no repo lists it.
+        if (i.repo == null && i.theme != null) ...{
+          'theme': i.theme,
+          'config': i.config,
+          if (themes[i.theme] case final t?) 'themeFrom': {'repo': address(t.repo ?? ''), 'keys': t.keys},
+        },
+      };
+
+  @override
+  Map<String, Object?> backup() => {
+        'repos': [for (final r in repos) {...r.toJson(), 'url': address(r.url)}],
+        'installed': [for (final i in installed.values) described(i)..remove('themeFrom')],
+        'themes': [for (final t in themes.values) {'id': t.id, 'name': t.name, 'repo': address(t.repo ?? ''), 'keys': t.keys}],
+        'gone': _gone,
+      };
+
+  static Map<String, Object?> _map(Object? m) => m is Map ? m.cast() : const {};
+
+  /// Adds a repo another device had. One already here keeps the keys it was added with.
+  void trust(TrustedRepo r) {
+    if (repos.any((x) => address(x.url) == address(r.url))) return;
+    repos.add(r);
+    _save();
+    notifyListeners();
+  }
+
+  /// Gives an installed extension the settings of [x] ([described]), or with [add] only those not
+  /// set here.
+  void setUp(Map x, {required bool add}) {
+    final i = installed[x['id']]!, append = '${x['append'] ?? ''}';
+    setSettings(i.id, {..._map(x['settings']), if (add) ...i.settings});
+    if (!add || i.append.isEmpty) setAppend(i.id, append);
+    i.filters = {..._map(x['filters']), if (add) ...i.filters};
+    sources[i.id]?.defaultFilters = i.filters;
+    _save();
+  }
+
+  /// Installs [x] ([described]) from the repo it came from, or another its keys signed, as the last
+  /// [updates] read them, and sets it up. Null once it's in, or why it isn't. [failed]: the repos
+  /// that check couldn't read.
+  Future<String?> bring(Map x, {Map? theme, required Map<String, String> failed}) async {
+    final id = x['id'] as String;
+    try {
+      if (!await (x['theme'] is String ? _restoreSite(x, theme ?? _map(x['themeFrom'])) : _restoreListed(x))) {
+        if (x['theme'] is! String && x['repo'] == null) return tr('It came from a file');
+        return failed.isEmpty ? tr('No repo has it') : failed.entries.map((e) => '${e.key}: ${e.value}').join('\n');
+      }
+      setUp(x, add: false);
+      final overrides = _map(x['overrides']);
+      if (overrides.isNotEmpty) await setSiteOverrides(id, overrides);
+      return null;
+    } on RepoException catch (e) {
+      return e.message;
+    } on ExtensionException catch (e) {
+      return e.message;
+    } on Exception catch (e) {
+      return '$e';
+    }
+  }
+
+  @override
+  Future<List<NotInstalled>> restore(Map<String, dynamic> j, {required bool add, void Function(int done, int all)? progress}) async {
+    List<Map> list(String k) => [for (final x in j[k] is List ? j[k] as List : const []) if (x is Map) x];
+    list('repos').map(TrustedRepo.fromJson).forEach(trust);
+    final wanted = [for (final x in list('installed')) if (x['id'] is String) x];
+    nameMissing({
+      for (final e in _map(j['gone']).entries) e.key: '${e.value}',
+      for (final x in wanted) if (!installed.containsKey(x['id'])) x['id'] as String: '${x['name'] ?? x['id']}',
+    });
+    for (final x in wanted) {
+      // The site's address stays as it is here: a sign-in goes to it.
+      if (installed.containsKey(x['id'])) setUp(x, add: add);
+    }
+    final missing = [for (final x in wanted) if (!installed.containsKey(x['id'])) x], out = <NotInstalled>[];
+    if (missing.isEmpty) return out;
+    progress?.call(0, missing.length);
+    final failed = <String, String>{};
+    await updates(failed: failed);
+    final themesWanted = {for (final t in list('themes')) t['id']: t};
+    for (final (n, x) in missing.indexed) {
+      final why = await bring(x, theme: themesWanted[x['theme']], failed: failed);
+      if (why != null) out.add((name: '${x['name'] ?? x['id']}', why: why));
+      progress?.call(n + 1, missing.length);
+    }
+    return out;
+  }
+
+  /// From the repo it came from, or another its keys signed; false when none lists it.
+  Future<bool> _restoreListed(Map x) async {
+    for (final (:entry, :repo) in listed) {
+      if (entry.id != x['id'] || !_vouches(_strings(x['keys']), x['repo'] as String?, repo, repo.url.toString())) continue;
+      return install(entry, repo);
+    }
+    return false;
+  }
+
+  /// A site the user made, on [theme].
+  Future<bool> _restoreSite(Map x, Map? theme) async {
+    final id = x['theme'] as String;
+    if (!themes.containsKey(id)) {
+      final from = [
+        for (final r in _fetched.values)
+          for (final t in r.themes)
+            if (t.id == id && _vouches(_strings(theme?['keys']), theme?['repo'] as String?, r, r.url.toString())) (t, r),
+      ].firstOrNull;
+      if (from == null) return false;
+      await installTheme(from.$1, from.$2);
+    }
+    await addSite(id, (x['config'] as Map).cast());
+    return true;
   }
 
   void setSettings(String id, Map<String, Object?> values) {

@@ -31,9 +31,6 @@ class LibrarySources extends ChangeNotifier {
   static const atOnce = 6;
   static const patience = Duration(seconds: 20);
 
-  /// Errors a site that works gives too.
-  static const _working = {'login', 'notFound', 'limit', 'browserCheck'};
-
   /// Source id → its titles, without the user's own files.
   Map<String, List<ShelfEntry>> get _titles {
     final by = <String, List<ShelfEntry>>{};
@@ -81,7 +78,7 @@ class LibrarySources extends ChangeNotifier {
       } on Stopped {
         rethrow;
       } on SourceException catch (e) {
-        if (_working.contains(e.code)) return SourceHealth.answers;
+        if (e.siteAnswered) return SourceHealth.answers;
       } on Exception {
         asking.stop();
       }

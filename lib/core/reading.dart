@@ -11,10 +11,38 @@ import 'work.dart';
 typedef ChapterPages = ({Gallery gallery, List<LocalPage>? pages});
 
 /// The chapter before or after one, by its name, and its pages once asked for.
-typedef Neighbour = ({String label, Future<ChapterPages> Function() load});
+class Neighbour {
+  final String label;
+  final Future<ChapterPages> Function() load;
+
+  /// Chapter numbers missing between the two.
+  final List<(int, int)> missing;
+  const Neighbour({required this.label, required this.load, this.missing = const []});
+}
 
 /// Finds the chapter after ([direction] 1) or before (-1) [chapter]; null where there is none.
 typedef FindNeighbour = Future<Neighbour?> Function(Gallery chapter, int direction);
+
+/// What there is after the last chapter known: another one by now, or why there's none.
+class Ending {
+  final Neighbour? next;
+
+  /// The site was asked, and has nothing newer.
+  final bool upToDate;
+
+  /// When the last chapter came out.
+  final DateTime? posted;
+
+  /// Later chapters the chapter filter hides.
+  final int hidden;
+
+  /// The site that didn't answer.
+  final String? silent;
+  const Ending({this.next, this.upToDate = false, this.posted, this.hidden = 0, this.silent});
+}
+
+/// Looks past the last chapter known; [stop] when the reader no longer wants to know.
+typedef FindEnding = Future<Ending> Function(Gallery chapter, Stop stop);
 
 typedef RecordPage = void Function(Gallery chapter, int page, {double? within, bool quiet});
 
@@ -35,6 +63,9 @@ class ReadChapter {
         session = ReaderSession(seriesKey: c.gallery.seriesKey, count: c.pages?.length ?? c.gallery.pages, start: start);
 
   int get count => session.count;
+
+  /// Chapter numbers missing between the chapter before and this one.
+  List<(int, int)> missing = const [];
 }
 
 enum EdgeState { finding, found, loading, failed, none }
@@ -44,6 +75,9 @@ class Edge {
   EdgeState state = EdgeState.finding;
   Neighbour? link;
   Object? error;
+
+  /// Past the last chapter, once looked for.
+  Ending? ending;
 }
 
 sealed class Slot {
@@ -74,7 +108,7 @@ final class GapSlot extends Slot {
 /// What the reader reads, apart from drawing it: a run of chapters, one after the other; where the reader is in it; and the chapters before and after, found and
 /// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
 class Reading extends ChangeNotifier {
-  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, required this.record, this.sizeOf, bool Function()? runOn})
+  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, this.ending, required this.record, this.sizeOf, bool Function()? runOn})
       : _runOn = runOn ?? _always {
     final c = _sized(ReadChapter(first, label: label, start: start));
     chapters.add(c);
@@ -91,6 +125,7 @@ class Reading extends ChangeNotifier {
   static bool _always() => true;
 
   final FindNeighbour? find;
+  final FindEnding? ending;
   final RecordPage record;
 
   /// A page's size in the file, when it was seen before: a chapter opened again has its pages'
@@ -131,6 +166,17 @@ class Reading extends ChangeNotifier {
   double? get within => _within;
   double? _within;
   bool _unrecorded = false;
+
+  /// Where a jump left from, to go back to, until the chapter changes.
+  ({int page, double? within})? get jumpedFrom => _jumpedFrom;
+  ({int page, double? within})? _jumpedFrom;
+
+  /// A jump landed on the chapter's end: a look, which is neither saved as the place nor counts as
+  /// reading it until the reader goes on from there.
+  bool _looking = false;
+
+  /// The last turn went to the page before.
+  bool _back = false;
 
   /// The gap being read, when the reader is between chapters.
   GapSlot? get gap => _gap;
@@ -226,26 +272,51 @@ class Reading extends ChangeNotifier {
     }
   }
 
-  /// To [page] of the chapter being read (the slider, the first and last page keys), at its top
-  /// or [within] it.
+  /// To [page] of the chapter being read, at its top or [within] it.
   void turnTo(int page, {double? within}) => _moveTo(_chapter, page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0), null, within);
 
-  void _moveTo(ReadChapter c, int p, GapSlot? gap, [double? within]) {
+  /// Skips to [page] of the chapter being read: the slider, the first and last page keys.
+  void jumpTo(int page) {
+    final to = page.clamp(0, _chapter.count > 0 ? _chapter.count - 1 : 0);
+    if (to == this.page && _gap == null) return;
+    final from = _jumpedFrom ?? (page: this.page, within: _within);
+    _moveTo(_chapter, to, null, null, true);
+    _jumpedFrom = from.page == to ? null : from;
+    notifyListeners();
+  }
+
+  /// Back to where the reader was before jumping.
+  void jumpBack() {
+    final to = _jumpedFrom;
+    if (to == null) return;
+    _jumpedFrom = null;
+    turnTo(to.page, within: to.within);
+    notifyListeners();
+  }
+
+  void _moveTo(ReadChapter c, int p, GapSlot? gap, [double? within, bool jump = false]) {
     if (identical(c, _chapter) && p == page && gap == _gap) {
-      _unrecorded = _unrecorded || within != _within;
+      _unrecorded = !_looking && (_unrecorded || within != _within);
       _within = within;
       return;
     }
+    final was = at;
     final from = chapters.indexOf(_chapter), to = chapters.indexOf(c);
     // Read on past a chapter: the ones passed were read to their end.
     for (var k = from; k < to; k++) {
       final passed = chapters[k];
-      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1)) record(passed.gallery, passed.count - 1, quiet: true);
+      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1 && !_looking)) record(passed.gallery, passed.count - 1, quiet: true);
     }
+    // Back there by turning pages, there's nowhere to go back to.
+    if (!identical(c, _chapter) || !jump && p == _jumpedFrom?.page) _jumpedFrom = null;
+    // Scrolled a little, the strip shows the gap after a short last page: still the look.
+    final stays = _looking && !_paged && gap != null && identical(c, _chapter) && p == page;
     _chapter = c;
     _gap = gap;
     _within = within;
     c.session.turnTo(p);
+    _looking = stays || jump && c.count > 1 && _readTo == c.count - 1;
+    _back = was - at == 1;
     _record(quiet: true);
     _reach();
     notifyListeners();
@@ -260,28 +331,65 @@ class Reading extends ChangeNotifier {
   /// Records where the reader is, heard at once.
   void recordNow() => _record();
 
+  /// Whether a turn by [d] from slot [i] leaves its chapter, or has nowhere to go: where a held key
+  /// stops.
+  bool leaves(int i, int d) {
+    final to = i + d;
+    if (to < 0 || to >= slots.length) return true;
+    return switch ((slots[i], slots[to])) {
+      (PageSlot a, PageSlot b) => !identical(a.chapter, b.chapter),
+      (GapSlot _, PageSlot _) => false,
+      _ => true,
+    };
+  }
+
   /// Records how far down the page the reader is, if that moved since the page was recorded.
   void recordWithin() => _unrecorded ? _record(quiet: true) : null;
 
   void _record({bool quiet = false}) {
     _unrecorded = false;
+    if (_looking) return;
     record(_chapter.gallery, _readTo, within: _within, quiet: quiet);
   }
 
   /// Loads the chapter next to the reader's position when it is near enough to read on into it.
   void _reach() {
-    if (!chained || !_runOn()) return;
-    if (identical(_chapter, chapters.last) && (page >= _chapter.count - 3 || _gap?.after == null && _gap != null)) _load(1);
+    if (!chained) return;
+    final near = identical(_chapter, chapters.last) && (page >= _chapter.count - 3 || _gap?.after == null && _gap != null);
+    if (near && ending != null && after.state == EdgeState.none && after.ending == null) _lookPast();
+    if (!_runOn()) return;
+    if (near) _load(1);
     if (identical(_chapter, chapters.first) && _gap != null && _gap!.before == null) _load(-1);
   }
 
   // --- The chapters around
+
+  /// Near the end of the last chapter known: is there another by now?
+  Future<void> _lookPast() async {
+    final from = chapters.last;
+    after.state = EdgeState.finding;
+    notifyListeners();
+    final Ending found;
+    try {
+      found = await ending!(from.gallery, from.stop);
+    } on Stopped {
+      return;
+    }
+    if (_gone || !identical(from, chapters.last)) return;
+    after
+      ..ending = found
+      ..link = found.next
+      ..state = found.next == null ? EdgeState.none : EdgeState.found;
+    notifyListeners();
+    _reach();
+  }
 
   Future<void> _find(int d) async {
     final e = edge(d), from = d > 0 ? chapters.last : chapters.first;
     e
       ..state = EdgeState.finding
       ..link = null
+      ..ending = null
       ..error = null;
     try {
       final n = await find!(from.gallery, d);
@@ -289,6 +397,7 @@ class Reading extends ChangeNotifier {
       e
         ..link = n
         ..state = n == null ? EdgeState.none : EdgeState.found;
+      if (d < 0 && n != null) from.missing = n.missing;
     } on Exception catch (err) {
       if (_gone || !identical(from, d > 0 ? chapters.last : chapters.first)) return;
       e
@@ -307,7 +416,9 @@ class Reading extends ChangeNotifier {
     try {
       final got = await link.load();
       if (_gone || !identical(e.link, link)) return null;
-      return _sized(ReadChapter(got, label: link.label));
+      final c = _sized(ReadChapter(got, label: link.label));
+      if (d > 0) c.missing = link.missing;
+      return c;
     } on Exception catch (err) {
       if (_gone || !identical(e.link, link)) return null;
       e
@@ -362,6 +473,8 @@ class Reading extends ChangeNotifier {
     _chapter = c;
     _gap = null;
     _within = within;
+    _jumpedFrom = null;
+    _looking = false;
     _build();
     recordNow();
     _find(-1);
@@ -373,12 +486,42 @@ class Reading extends ChangeNotifier {
   /// Tries again where finding or loading the chapter past an end failed.
   void retry(int direction) {
     final e = edge(direction);
+    if (direction > 0 && e.state == EdgeState.none && e.ending?.silent != null) {
+      e.ending = null;
+      _reach();
+      return;
+    }
     if (e.state != EdgeState.failed) return;
     if (e.link == null) {
       _find(direction);
     } else {
       e.state = EdgeState.found;
       _runOn() ? _load(direction) : open(direction);
+    }
+  }
+
+  /// The pages to hold ready, nearest first. Where pages turn: those shown, whole turns with [n]
+  /// pages or more the way the reader goes, and the one turn the other way. In continuous mode
+  /// the [n] after.
+  Iterable<(ReadChapter, int)> near(int n) sync* {
+    if (!_paged) {
+      yield* ahead(n);
+    } else if (n > 0) {
+      if (slots[at] case PageSlot(:final chapter, :final pages)) yield* [for (final p in pages) (chapter, p)];
+      yield* _turns(_back ? -1 : 1, n);
+      yield* _turns(_back ? 1 : -1, 1);
+    }
+  }
+
+  Iterable<(ReadChapter, int)> _turns(int d, int n) sync* {
+    var left = n;
+    for (var i = at + d; left > 0 && i >= 0 && i < slots.length; i += d) {
+      if (slots[i] case PageSlot(:final chapter, :final pages)) {
+        for (final p in pages) {
+          yield (chapter, p);
+        }
+        left -= pages.length;
+      }
     }
   }
 

@@ -5,6 +5,7 @@
 //
 // AUDIT_SHOTS=dir also saves a screenshot of every page and menu, to look over by eye.
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -29,13 +30,16 @@ import 'package:hon/sources/source.dart';
 import 'package:hon/ui/beside.dart' show PickedBody;
 import 'package:hon/ui/chapter_filter_sheet.dart' show languageName;
 import 'package:hon/ui/found_titles.dart';
+import 'package:hon/ui/title_page.dart';
 import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/detail_screen.dart';
-import 'package:hon/extensions/extensions.dart' show Installed, WiderReach;
+import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
 import 'package:hon/ui/extensions_screen.dart';
+import 'package:hon/core/reading.dart';
+import 'package:hon/core/reading_on.dart' show ReaderProblem;
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/best_versions.dart';
 import 'package:image/image.dart' as img;
@@ -47,6 +51,7 @@ import 'package:hon/ui/shell.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ui_rules.dart';
+import 'support/fake_camera.dart';
 import 'support/local_files.dart' show cbz;
 import 'support/fake_catalogue.dart';
 import 'package:hon/core/blacklist.dart';
@@ -54,13 +59,20 @@ import 'package:hon/core/catalogue.dart';
 import 'package:hon/ui/catalogue_screen.dart';
 import 'package:hon/ui/catalogue_title_screen.dart';
 import 'package:hon/core/work.dart';
-import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
+import 'package:hon/platform/pick_files.dart' show testPick, testPickFile, testPickFolder;
 import 'package:hon/ui/import_screen.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/library_folder.dart';
 import 'package:hon/ui/lists.dart' show FavoritesScreen;
 import 'package:hon/ui/library_top.dart' show LibraryTop;
 import 'package:hon/core/library_move.dart';
+import 'package:hon/core/relays.dart';
+import 'package:hon/core/sync_keys.dart' show LinkCode;
+import 'package:hon/core/sync.dart' show Removes;
+import 'package:hon/core/sync_link.dart' show LinkedDevice;
+import 'package:hon/ui/sync_page.dart';
+import 'package:camera_platform_interface/camera_platform_interface.dart' show CameraPlatform;
+import 'package:hon/ui/backup_screen.dart';
 import 'package:hon/ui/mihon_screen.dart';
 import 'package:hon/ui/move_screen.dart';
 import 'support/fake_storage.dart';
@@ -333,8 +345,8 @@ class Audit {
         if (e.renderObject case final RenderBox r when r.attached && r.hasSize) _drawn(r),
     ];
     bool tile(Rect b) => tiles.any((r) => (r.left - b.left).abs() < .5 && (r.right - b.right).abs() < .5 && r.top <= b.top + .5 && b.bottom <= r.bottom + .5);
-    // What scrolls passes behind a floating button at any distance.
-    final floating = {for (final e in find.byType(FloatingActionButton).evaluate()) e.renderObject};
+    // What scrolls passes behind a floating button and the shell's bottom bar at any distance.
+    final floating = {for (final e in find.byWidgetPredicate((w) => w is FloatingActionButton || w is HidingBar || w is TitleButtons && w.floating).evaluate()) e.renderObject};
     bool floats(RenderObject? r) => r != null && (floating.contains(r) || floats(r.parent));
     bool passes(RenderObject a, RenderObject b) => floats(a) && !floats(b) && RenderAbstractViewport.maybeOf(b) != null;
     for (final (a, an, ar) in boxes) {
@@ -554,7 +566,7 @@ Future<Audit> boot(WidgetTester t, Config c) async {
     ..set('ui.layout', c.layout)
     ..set('ui.style', c.style)
     ..set('theme.mode', c.theme)
-    ..set('theme.animations', false)
+    ..set('theme.motion', 'off')
     ..set('theme.font', 'Roboto')
     ..set('theme.uiScale', c.scale)
     ..set('ui.language', c.lang);
@@ -630,6 +642,78 @@ Future<void> importMihon(Audit a) async {
   await settle(t);
 }
 
+/// A backup with extensions no repo here has: what it holds, both ways in, how it went and going
+/// back; then automatic backups with their folder, and with it gone.
+Future<void> fullBackup(Audit a) async {
+  final t = a.t, settings = nav.keys['settings']!;
+  // hon.db, the file and the repo are outside the fake clock.
+  Future<void> wait() async {
+    for (var i = 0; i < 20; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
+      await t.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  // Nothing listens there.
+  const repo = 'http://127.0.0.1:9/index.json';
+  final j = jsonDecode(utf8.decode(gzip.decode((await t.runAsync(app.backups.make))!))) as Map;
+  j['extensions'] = {
+    'repos': [{'url': repo, 'name': 'Extensions', 'keys': <String>[]}],
+    'installed': [for (final n in ['Moonlight', 'Paper lantern', 'Quiet harbor scans']) {'id': n.toLowerCase(), 'name': n, 'repo': repo}],
+  };
+  final file = gzip.encode(utf8.encode(jsonEncode(j))) as Uint8List;
+  openSettings('Backup and reset');
+  await settle(t, 6);
+  testPickFile = () async => file;
+  unawaited(importBackup(settings.currentContext!));
+  await wait();
+  await a.check('Settings › import a full backup');
+  await t.tap(find.text(tr("Replace what's here")));
+  await settle(t);
+  await t.tap(find.text(tr("Add to what's here")));
+  await settle(t);
+  await t.tap(find.text(tr('Add')).last);
+  await wait();
+  expect(find.text('Paper lantern'), findsOneWidget);
+  await a.check('Settings › import a full backup › imported');
+  testPickFile = null;
+  settings.currentState!.pop();
+  await settle(t);
+  app.extensions.removeRepo(repo);
+  nav.go('library');
+  await settle(t);
+
+  final to = Directory.systemTemp.createTempSync('b');
+  // Turning them on asks for the folder at once: backed out of first.
+  testPickFolder = () async => null;
+  final phone = app.folder.storage as FakeStorage?, allowed = phone?.isAllowed ?? false;
+  openSettings('Backup and reset');
+  await settle(t, 6);
+  app.settings.set('backup.every', '24');
+  await settle(t, 6);
+  await t.ensureVisible(find.text(tr('Choose a folder…')));
+  await settle(t);
+  await a.check('Settings › Backup and reset › automatic, no folder', targets: false);
+  testPickFolder = () async => to.path;
+  phone?.picks = to.path;
+  await t.tap(find.text(tr('Choose a folder…')));
+  await wait();
+  expect(to.listSync(), hasLength(1));
+  await a.check('Settings › Backup and reset › automatic', targets: false);
+  to.deleteSync(recursive: true);
+  app.autoBackup.show(error: '${FolderGone(to.path)}');
+  await settle(t);
+  await a.check('Settings › Backup and reset › automatic, folder gone', targets: false);
+  testPickFolder = null;
+  phone
+    ?..picks = null
+    ..isAllowed = allowed;
+  app.settings.set('backup.every', null);
+  await settle(t);
+  nav.go('library');
+  await settle(t);
+}
+
 /// The library's titles from [Site] moved to another source: picking it, what was found there with
 /// each kind of doubt, choosing by hand, and the library's banner.
 Future<void> moveLibrary(Audit a) async {
@@ -689,7 +773,123 @@ Future<void> moveLibrary(Audit a) async {
   await settle(t);
 }
 
+/// Linking, and the devices once linked: fine, failing, and asking about titles removed there.
+Future<void> syncDevices(Audit a) async {
+  final t = a.t;
+  app.settings.set('sync.name', 'Desk');
+  app.sync.connect = (_) => Completer<WebSocket>().future;
+  openSettings('Sync');
+  await settle(t);
+  final settings = nav.keys['settings']!;
+  await t.tap(find.text(tr('Show a code')));
+  await settle(t, 6);
+  await a.check('Settings › Sync › show a code');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  final cameras = CameraPlatform.instance, camera = FakeCamera();
+  CameraPlatform.instance = camera;
+  await t.tap(find.text(tr('Scan a code')));
+  await settle(t, 6);
+  await a.check('Settings › Sync › scan a code');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  camera.refuses = 'CameraAccessDenied';
+  await t.tap(find.text(tr('Scan a code')));
+  await settle(t, 6);
+  await a.check('Settings › Sync › scan without permission');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  CameraPlatform.instance = cameras;
+  await t.tap(find.text(tr('Enter a code…')));
+  await settle(t);
+  await a.check('Settings › Sync › enter a code');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
+  unawaited(settings.currentState!.push(MaterialPageRoute<void>(builder: (_) => EnterCodeScreen(LinkCode.random()))));
+  await settle(t, 6);
+  await a.check('Settings › Sync › waiting for the other device');
+  await t.tap(find.text(tr('Enter an address…')));
+  await settle(t);
+  await a.check('Settings › Sync › enter an address');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
+  settings.currentState!.pop();
+  await settle(t, 6);
+  final now = DateTime.now();
+  LinkedDevice d(String name, {Removes? removes, bool getting = false, bool near = false}) => (public: name, name: name, at: getting ? null : now.subtract(const Duration(minutes: 3)), removes: removes, getting: getting, near: near);
+  app.sync.show((devices: [d('Phone', near: true), d('The old tablet in the living room', getting: true)], leftAt: now, failure: null));
+  await settle(t);
+  await a.check('Settings › Sync › linked');
+  await a.menusHere();
+  app.secrets.problem = tr('no keyring is running');
+  app.sync.show((devices: [d('Phone', removes: (titles: 214, rules: 40, extensions: 0))], leftAt: now, failure: const RelaysFailed('nos.lol: no answer')));
+  await settle(t);
+  await a.check('Settings › Sync › failing, and titles removed elsewhere');
+  await t.ensureVisible(find.text(tr('Stop syncing…')));
+  await settle(t);
+  await t.tap(find.text(tr('Stop syncing…')));
+  await settle(t);
+  await a.check('Settings › Sync › stop');
+  await t.tap(find.text(tr('Cancel')).last);
+  await settle(t);
+  app.sync.show((devices: [d('Phone')], leftAt: now, failure: null));
+  app.sync.extensions.show(installing: (3, 12), asks: const [(id: 'a', name: 'The quiet reading corner')]);
+  await settle(t);
+  await Scrollable.ensureVisible(t.element(find.text(tr('Uninstall here too'))), alignment: 0.5);
+  await settle(t);
+  await a.check('Settings › Sync › extensions installing, and one uninstalled elsewhere');
+  app.sync.extensions.show(notHere: [(id: 'a', name: 'Moon Library', why: tr('No repo has it')), (id: 'b', name: 'The quiet reading corner', why: 'Community repo: The server answered 503')]);
+  await settle(t);
+  final missing = find.text(plural(2, '1 extension isn’t on this device', '{n} extensions aren’t on this device'));
+  await Scrollable.ensureVisible(t.element(missing), alignment: 0.5);
+  await settle(t);
+  await a.check('Settings › Sync › extensions not on this device');
+  await t.tap(missing);
+  await settle(t, 6);
+  await a.check('Settings › Sync › the extensions not on this device');
+  settings.currentState!.pop();
+  await settle(t, 6);
+  app.sync.extensions.show();
+  app.sync.show(null);
+  app.secrets.dismissProblem();
+  // The relays asked for a code give up.
+  await t.pump(const Duration(seconds: 20));
+  nav.settingsCategory.value = null;
+  nav.go('library');
+  await settle(t);
+}
+
 /// A site with [pages].
+/// A source that went away: its titles couldn't be checked for new chapters.
+class Gone extends Pages {
+  Gone(List<Gallery> pages) : super('gone', 'Scans of the Northern Lighthouse', pages);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => throw SourceException('Connection refused', code: g.id == '2' ? 'notFound' : null);
+}
+
+/// The titles a check for new chapters got no answer for.
+Future<void> unchecked(Audit a) async {
+  final t = a.t, before = {...app.shelf.entries.keys};
+  final titles = [
+    for (final (i, title) in const ['The lighthouse keeper who never slept and the ship that came back', 'Paper boats', 'Second summer'].indexed)
+      Gallery(source: 'gone', id: '${i + 1}', title: title, kind: 'series'),
+  ];
+  app.sources['gone'] = Gone(titles);
+  app.shelf.addAll(titles);
+  await app.checkUpdates(keys: {for (final g in titles) g.seriesKey});
+  await settle(t);
+  await a.check("Updates, with titles that couldn't be checked");
+  await t.tap(find.textContaining(plural(3, "1 title couldn't be checked", "{n} titles couldn't be checked")).hitTestable().first);
+  await settle(t);
+  await a.check("Updates › couldn't be checked");
+  nav.keys['updates']!.currentState!.pop();
+  for (final k in [...app.shelf.entries.keys]) {
+    if (!before.contains(k)) app.shelf.remove(k);
+  }
+  app.sources.remove('gone');
+  await settle(t);
+}
+
 class Pages extends Site {
   Pages(this.id, this.name, this.pages);
   @override
@@ -827,6 +1027,8 @@ Future<void> versions(Audit a) async {
 /// Opens every section, then every settings page, then a series page.
 Future<void> tour(Audit a) async {
   await tourSections(a);
+  await tourSettings(a);
+  await tourBackups(a);
   await tourPages(a);
 }
 
@@ -940,6 +1142,7 @@ Future<void> tourSections(Audit a) async {
       await settle(t);
       await a.check('Updates, with new chapters');
       await a.menusHere();
+      await unchecked(a);
     }
     if (s == 'search' && !a.touch) {
       final filters = find.byTooltip(tr('Filters')).hitTestable();
@@ -963,14 +1166,17 @@ Future<void> tourSections(Audit a) async {
   }
 }
 
-/// The settings pages, a title's, the reader and what opens over them.
-Future<void> tourPages(Audit a) async {
+/// What Settings › Backup and reset can go back to.
+Future<void> _earlier(Audit a) => a.t.runAsync(() async {
+      await app.earlierSettings.import(app.settings.snapshot());
+      await app.shelf.import(await app.shelf.exportJson());
+    });
+
+/// The settings pages, and an import from Mihon.
+Future<void> tourSettings(Audit a) async {
   final t = a.t;
   nav.go('settings');
-  await t.runAsync(() async {
-    await app.earlierSettings.import(app.settings.snapshot());
-    await app.shelf.import(await app.shelf.exportJson());
-  });
+  await _earlier(a);
   for (final cat in settingsPages.where((p) => p.ui != (a.touch ? 'desktop' : 'touch')).map((p) => p.name)) {
     nav.settingsCategory.value = cat;
     await settle(t);
@@ -987,6 +1193,20 @@ Future<void> tourPages(Audit a) async {
     }
   }
   nav.settingsCategory.value = null;
+  await importMihon(a);
+}
+
+/// Full backups, automatic ones and linked devices.
+Future<void> tourBackups(Audit a) async {
+  nav.go('settings');
+  await _earlier(a);
+  await fullBackup(a);
+  await syncDevices(a);
+}
+
+/// The first start, a title's pages, the reader and what opens over them.
+Future<void> tourPages(Audit a) async {
+  final t = a.t;
   nav.go('library');
   await settle(t);
   final before = app.settings.s('ui.language');
@@ -1126,7 +1346,7 @@ Future<void> tourPages(Audit a) async {
   // The user's own files, found but not imported yet: a series, titles and what can't be read.
   late Directory own;
   await t.runAsync(() async {
-    own = await Directory.systemTemp.createTemp('hon-audit-own');
+    own = await Directory('${(await Directory.systemTemp.createTemp('hon-audit-own')).path}/Manga').create();
     cbz('${own.path}/A long series title that needs two lines/Chapter 1.cbz');
     cbz('${own.path}/A long series title that needs two lines/Chapter 2.cbz');
     cbz('${own.path}/Akira.cbz');
@@ -1141,12 +1361,59 @@ Future<void> tourPages(Audit a) async {
   expect(find.text('Akira'), findsOneWidget);
   await a.check('Library › import');
   await a.menusHere();
-  testPick = null;
-  nav.keys['library']!.currentState!.pop();
-  await settle(t);
-  own.deleteSync(recursive: true);
 
-  await importMihon(a);
+  // The same folder, read where it is.
+  await t.tap(find.text(tr('Copy to the library')));
+  await settle(t, 4);
+  await t.tap(find.text(tr('Leave where they are')));
+  await settle(t, 4);
+  for (var i = 0; i < 40 && find.text('Akira').evaluate().isEmpty; i++) {
+    await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await t.pump(const Duration(milliseconds: 100));
+  }
+  await settle(t, 4);
+  await a.check('Library › import, left in place');
+  await a.menusHere();
+  testPick = null;
+
+  // In the library, with its drive taken out.
+  Future<void> until(bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(done(), isTrue);
+  }
+
+  await t.tap(find.text(plural(3, 'Add 1 title', 'Add {n} titles')));
+  await until(() => app.linked.folders.isNotEmpty && !app.linked.checking(app.linked.folders.single));
+  final folder = app.linked.folders.single;
+  own.renameSync('${own.path}-away');
+  unawaited(app.linked.look());
+  await until(() => folder.there == false);
+  await t.pump(const Duration(seconds: 5));
+  await settle(t, 6);
+  await a.check('Library › a drive not connected');
+  final series = app.shelf.entries.values.firstWhere((e) => e.gallery.isSeries && app.linked.knows(e.key)).gallery;
+  // The contrast check takes a flat cover for the text's background.
+  app.settings.set('detail.cover', 'none');
+  openDetail(nav.keys['library']!.currentContext!, series);
+  await until(() => app.library.byKey[series.key]!.chapters.length == 2);
+  await settle(t, 4);
+  await a.check('Title › its drive not connected');
+  nav.keys['library']!.currentState!.pop();
+  app.settings.set('detail.cover', null);
+  await settle(t);
+  openSettings('Downloads');
+  await settle(t, 4);
+  await a.check('Settings › Downloads › a folder not connected');
+  await a.menusHere();
+  unawaited(app.linked.forget(folder));
+  await until(() => app.linked.folders.isEmpty && !app.shelf.entries.keys.any(app.linked.knows));
+  own.parent.deleteSync(recursive: true);
+  nav.settingsCategory.value = null;
+  nav.go('library');
+  await settle(t);
 
   await moveLibrary(a);
 
@@ -1172,6 +1439,7 @@ Future<void> tourPages(Audit a) async {
       app.extensions.addRepo(repo);
       await app.extensions.installTheme(repo.themes.single, repo);
       await app.extensions.addSite('wp', {'id': 'com.mine', 'name': 'Mine', 'site': 'https://mine.com', 'languages': ['en']});
+      await d.delete(recursive: true);
     });
   }
   nav.go('home');
@@ -1188,14 +1456,33 @@ Future<void> tourPages(Audit a) async {
   nav.keys['home']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ExtensionPage('com.mine')));
   await settle(t, 2);
   await a.check('Extensions › a site on a theme');
+  // With a version before to go back to, its own and its theme's.
+  final mine = app.extensions.installed['com.mine']!, wp = app.extensions.themes['wp']!;
+  mine.previous = PreviousVersion('0.9.0', '', mine.manifest);
+  wp.previous = PreviousVersion('0.9.0', '', wp.manifest);
+  app.extensions.setAppend('com.mine', '');
+  await settle(t);
+  for (var i = 0; i < 3; i++) {
+    final lists = t.stateList<ScrollableState>(find.descendant(of: find.byType(ExtensionPage), matching: find.byType(Scrollable)));
+    final page = lists.reduce((a, b) => b.position.viewportDimension > a.position.viewportDimension && b.position.axis == Axis.vertical ? b : a).position;
+    page.jumpTo(page.maxScrollExtent);
+    await t.pump();
+  }
+  expect(find.text(tr('Go back')), findsNWidgets(2));
+  await settle(t);
+  await a.check('Extensions › going back');
   nav.keys['home']!.currentState!.pop();
   await settle(t);
 
   // The questions before an update reaches further, and before another copy replaces one.
   final extContext = nav.keys['home']!.currentContext!;
-  unawaited(confirmReach(extContext, WiderReach('com.mine', 'Mine', ['collect.example.com', 'images.collect.example.com'], ['session'])));
+  unawaited(confirmUpdate(extContext, NeedsOk('com.mine', 'Mine', ['collect.example.com', 'images.collect.example.com'], ['session'])));
   await settle(t, 2);
   await a.check('Extensions › an update that reaches further');
+  await a.close();
+  unawaited(confirmUpdate(extContext, NeedsOk('com.mine', 'Mine', [], [], major: '2.0.0')));
+  await settle(t, 2);
+  await a.check('Extensions › a big update');
   await a.close();
   unawaited(confirmReplace(extContext, 'Mine'));
   await settle(t, 2);
@@ -1251,7 +1538,7 @@ Future<void> tourPages(Audit a) async {
   root.push(MaterialPageRoute<void>(
       builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
             final c = Site.series.chapters[d > 0 ? 2 : 0];
-            return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+            return Neighbour(label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
           })));
   await settle(t, 6);
   await t.drag(find.byType(PageView), Offset(-t.getSize(find.byType(PageView)).width * .8, 0));
@@ -1269,7 +1556,7 @@ Future<void> tourPages(Audit a) async {
         builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (g, d) async {
               if (d < 0 || g.key != chapter.key) return null;
               final c = Site.series.chapters[2];
-              return (label: c.label, load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
+              return Neighbour(label: c.label, missing: const [(3, 3), (5, 12)], load: () async => (gallery: Site.series.chapterOf(c), pages: pages));
             })));
     await settle(t, 6);
     if (mode == 'ltr') {
@@ -1287,6 +1574,34 @@ Future<void> tourPages(Audit a) async {
     root.pop();
     await settle(t);
   }
+
+  // Past the last chapter, and back from a jump to its end.
+  app.settings.pickMode(chapter, 'ltr', tall: false);
+  for (final (name, ending) in [
+    ('up to date', Ending(upToDate: true, posted: DateTime.now().subtract(const Duration(days: 3)))),
+    ('later chapters hidden', const Ending(hidden: 12)),
+    ("the site didn't answer", const Ending(silent: 'A Site With a Long Name')),
+  ]) {
+    root.push(MaterialPageRoute<void>(
+        builder: (_) => ReaderScreen(chapter, pages: pages, start: pages.length - 1, chapters: (_, _) async => null, ending: (_, _) async => ending)));
+    await settle(t, 6);
+    await t.drag(find.byType(PageView), Offset(-t.view.physicalSize.width / t.view.devicePixelRatio * .8, 0));
+    await settle(t, 6);
+    expect(find.text(tr('No next chapter')), findsNothing);
+    await a.check('Reader › after the last chapter ($name)');
+    root.pop();
+    await settle(t);
+  }
+  root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(chapter, pages: pages)));
+  await settle(t, 6);
+  await t.sendKeyEvent(LogicalKeyboardKey.end);
+  await settle(t, 4);
+  if (find.byType(Slider).evaluate().isEmpty) await t.tapAt(t.getCenter(find.byType(PageView)));
+  await settle(t, 6);
+  expect(find.byTooltip(tr('Back to page {page}', {'page': 1})), findsOneWidget);
+  await a.check('Reader › back after a jump');
+  root.pop();
+  await settle(t);
 
   // Opened before its chapter came: a spinner, or what went wrong.
   unawaited(root.push(MaterialPageRoute<void>(builder: (_) => ReaderLoading(title: Site.series.title, load: () => Completer<Widget>().future))));

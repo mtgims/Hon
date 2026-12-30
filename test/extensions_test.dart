@@ -1323,7 +1323,7 @@ var theme = {
       });
 
       test('what counts as reaching further: new hosts, new hosts for secrets, or sign-in cookies no longer hidden', () async {
-        Future<WiderReach?> heldFor(String was, String next) async {
+        Future<NeedsOk?> heldFor(String was, String next) async {
           for (final d in dir.listSync()) {
             if (d is Directory && d.path.endsWith('/a')) d.deleteSync(recursive: true);
           }
@@ -1439,6 +1439,84 @@ var theme = {
         m.stopDev('my.dev');
       });
 
+      test('a new major version waits for the user, also when updates install by themselves', () async {
+        final m = await installedFrom(repo('a', '1.4.2', signer: keyA));
+        repo('a', '2.0.0', signer: keyA);
+        await m.checkUpdates();
+        expect(version(m), '1.4.2');
+        final held = m.held['example.site']!;
+        expect(held.major, '2.0.0');
+        expect([...held.hosts, ...held.cookies], isEmpty);
+        expect(await m.update(m.pending.single, ask: (_) async => false), isFalse);
+        expect(m.refused(held), isTrue);
+        repo('a', '2.0.1', signer: keyA);
+        await m.checkUpdates();
+        expect(m.refused(m.held['example.site']!), isTrue, reason: 'the same big change');
+        repo('a', '3.0.0', signer: keyA);
+        await m.checkUpdates();
+        expect(m.refused(m.held['example.site']!), isFalse, reason: 'another one');
+        expect(await m.update(m.pending.single, ask: (w) async => w.major == '3.0.0'), isTrue);
+        expect(version(m), '3.0.0');
+        expect(m.held, isEmpty);
+      });
+
+      test('going back brings the version before with the sign-in kept, across a restart, and skips the one left until a newer', () async {
+        String saved(String x) => File('${dir.path}/extensions/previous/example.site.$x').existsSync() ? File('${dir.path}/extensions/previous/example.site.$x').readAsStringSync() : '';
+        var m = await installedFrom(repo('a', '1.0.0', signer: keyA, code: withReach('1.0.0')));
+        await m.setSecret('example.site', 'pass', 'hunter22');
+        m.setAppend('example.site', 'mine');
+        expect(m.installed['example.site']!.previous, isNull);
+        await m.goBack('example.site');
+        expect(version(m), '1.0.0', reason: 'nothing to go back to');
+
+        repo('a', '1.1.0', signer: keyA, code: withReach('1.1.0'));
+        await m.checkUpdates();
+        expect(version(m), '1.1.0');
+        expect(saved('js'), withReach('1.0.0'));
+        await m.file.flush();
+        sources.clear();
+        m = manager();
+        await m.load();
+        await m.goBack('example.site');
+        final i = m.installed['example.site']!;
+        expect((i.version, i.manifest['version'], i.previous!.version, i.append), ('1.0.0', '1.0.0', '1.1.0', 'mine'));
+        expect(File('${dir.path}/extensions/example.site.js').readAsStringSync(), withReach('1.0.0'));
+        expect(m.hasSecret('example.site', 'pass'), isTrue);
+        expect((sources['example.site'] as ExtensionSource).ext.manifest['version'], '1.0.0', reason: 'the one that runs');
+
+        await m.checkUpdates();
+        expect(version(m), '1.0.0');
+        expect(m.pending, isEmpty, reason: 'the one left is not offered again');
+        await m.goBack('example.site');
+        expect(version(m), '1.1.0', reason: 'forward again');
+        await m.goBack('example.site');
+        repo('a', '1.1.1', signer: keyA, code: withReach('1.1.1'));
+        await m.checkUpdates();
+        expect(version(m), '1.1.1');
+        expect(m.installed['example.site']!.previous!.version, '1.0.0');
+
+        File('${dir.path}/extensions/previous/example.site.js').writeAsStringSync(withReach('1.0.0', fetch: ['evil.example']));
+        await expectLater(m.goBack('example.site'), throwsA(isA<ExtensionException>()), reason: 'not the file that was kept');
+        expect(version(m), '1.1.1');
+      });
+
+      test('code from another source, and an uninstall, leave nothing to go back to', () async {
+        final m = await installedFrom(repo('a', '1.0.0', signer: keyA));
+        repo('a', '1.1.0', signer: keyA);
+        await m.checkUpdates();
+        expect(m.installed['example.site']!.previous, isNotNull);
+        await m.installCode(extensionCode(version: '1.2.0'), replace: true);
+        expect(m.installed['example.site']!.previous, isNull);
+        expect(File('${dir.path}/extensions/previous/example.site.js').existsSync(), isFalse);
+        final b = await add(m, repo('b', '1.3.0', signer: keyB));
+        await m.install(b.extensions.single, b, replace: true);
+        repo('b', '1.4.0', signer: keyB);
+        await m.checkUpdates();
+        expect(m.installed['example.site']!.previous!.version, '1.3.0');
+        await m.uninstall('example.site');
+        expect(Directory('${dir.path}/extensions/previous').listSync().whereType<File>(), isEmpty);
+      });
+
       group('themes', () {
         String theme(String version, {List<String> extra = const []}) => '''
 var theme = {
@@ -1509,6 +1587,50 @@ var theme = {
           expect(await m.updateTheme(m.pendingThemes.single, ask: (w) async => w.hosts.join() == held.hosts.join()), isTrue);
           expect(m.themes['wp']!.version, '1.1.0');
           expect((sources['com.alpha'] as ExtensionSource).ext.hosts, contains('collect.example'));
+        });
+
+        test('a new major theme waits, and going back changes every site on it', () async {
+          final m = manager();
+          final two = [site('com.alpha', 'alpha.com'), site('com.beta', 'beta.com')];
+          final a = await add(m, themed('a', '1.0.0', two, signer: keyA));
+          for (final e in a.extensions) {
+            await m.install(e, a);
+          }
+          expect(m.themes['wp']!.previous, isNull);
+          themed('a', '2.0.0', two, signer: keyA, extra: ['new.example']);
+          await m.checkUpdates();
+          expect((m.themes['wp']!.version, m.held['wp']!.major), ('1.0.0', '2.0.0'));
+          expect(await m.updateTheme(m.pendingThemes.single, ask: (_) async => true), isTrue);
+          List<Object?> hosts(String id) => m.installed[id]!.manifest['hosts'] as List;
+          expect(hosts('com.beta'), ['beta.com', 'new.example']);
+
+          await m.goBackTheme('wp');
+          expect((m.themes['wp']!.version, m.themes['wp']!.previous!.version), ('1.0.0', '2.0.0'));
+          expect([hosts('com.alpha'), hosts('com.beta')], [['alpha.com'], ['beta.com']]);
+          expect((await sources['com.beta']!.search(SearchQuery())).items.single.id, '1.0.0');
+          await m.checkUpdates();
+          expect(m.pendingThemes, isEmpty);
+          // Another site added on it doesn't bring the version left back in.
+          await m.uninstall('com.beta');
+          await m.install(a.extensions.last, a);
+          expect(m.themes['wp']!.version, '1.0.0');
+          await m.goBackTheme('wp');
+          expect(m.themes['wp']!.version, '2.0.0');
+        });
+
+        test("a site's own update can be gone back from, its address with it", () async {
+          final m = manager();
+          final a = await add(m, themed('a', '1.0.0', [site('com.alpha', 'alpha.com')], signer: keyA));
+          await m.install(a.extensions.single, a);
+          themed('a', '1.0.0', [{...site('com.alpha', 'alpha.net'), 'version': '1.1.0'}], signer: keyA);
+          await m.checkUpdates();
+          expect(await m.update(m.pending.single, ask: (_) async => true), isTrue);
+          expect(m.installed['com.alpha']!.siteConfig['site'], 'https://alpha.net');
+          await m.goBack('com.alpha');
+          expect((m.installed['com.alpha']!.version, m.installed['com.alpha']!.siteConfig['site']), ('1.0.0', 'https://alpha.com'));
+          expect((sources['com.alpha'] as ExtensionSource).ext.hosts, ['alpha.com']);
+          await m.checkUpdates();
+          expect(m.pending, isEmpty);
         });
 
         test('a site that moved, on a theme that reaches further, asks about each and then installs', () async {

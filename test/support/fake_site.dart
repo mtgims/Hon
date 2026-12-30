@@ -8,6 +8,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:extension_engine/ed25519.dart';
 import 'package:hon/core/catalogue.dart';
 import 'package:hon/core/net.dart';
 import 'package:image/image.dart' as img;
@@ -69,6 +70,21 @@ class FakeSite {
   /// Whether the extension says its site is for adults only.
   bool adult = false;
 
+  /// Whether the extension has a password setting, and a plain one beside it.
+  bool signsIn = false;
+
+  /// The key the repo is signed with; null: unsigned.
+  List<int>? signer;
+
+  /// How many more times each page is sent only by half, as from a server whose own copy broke off.
+  final cut = <String, int>{};
+
+  /// Ends each chapter's id: a new one lists the same chapters under new addresses.
+  String idEnd = '';
+
+  /// Chapters listed after the series' own.
+  int more = 0;
+
   final _images = <String, Uint8List>{};
 
   FakeSite._(this._server) : base = Uri.parse('http://127.0.0.1:${_server.port}');
@@ -93,7 +109,7 @@ class FakeSite {
 var BASE = '$base';
 function toItem(s) {
   return { id: s.id, title: s.title, kind: 'series', tags: s.tags, url: BASE + '/series/' + s.id,
-    thumb: BASE + '/img/' + s.id + '/cover.png', description: s.description };
+    thumb: BASE + '/img/' + s.id + '/cover.png', cover: BASE + '/img/' + s.id + '/large.png', description: s.description };
 }
 async function api(path, query) {
   var r = await host.fetch(BASE + '/api/' + path, { query: query });
@@ -103,7 +119,7 @@ async function api(path, query) {
   return r.json();
 }
 var extension = {
-  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}
+  manifest: { id: '$extensionId', name: '$extensionName', version: '$version', api: 1, languages: ['en'],${adult ? ' adult: true,' : ''}${signsIn ? " hosts: ['127.0.0.1'], settings: [{ key: 'pass', type: 'password', label: 'Password' }, { key: 'size', type: 'text', label: 'Size', default: '' }]," : ''}
     fetchHosts: ['127.0.0.1'],
     links: [{ match: '^https?://127\\\\.0\\\\.0\\\\.1(?::[0-9]+)?/series/([^/?#]+)', id: '\$1' }] },
   async search(query, cursor) {
@@ -121,6 +137,21 @@ var extension = {
   },
 };
 ''';
+
+  Map<String, Object?> get _index => {
+        if (signer case final key?) 'keys': [base64.encode(ed25519PublicKey(key))],
+        'extensions': [
+          {
+            'id': extensionId,
+            'name': extensionName,
+            'version': version,
+            if (adult) 'adult': true,
+            'description': 'Made-up series for tests',
+            'url': 'fakesite.js',
+            'sha256': sha256.convert(utf8.encode(extensionCode)).toString(),
+          }
+        ],
+      };
 
   Future<void> _answer(HttpRequest r) async {
     final path = r.uri.path;
@@ -148,19 +179,9 @@ var extension = {
       }
       switch (path.split('/').where((s) => s.isNotEmpty).toList()) {
         case ['repo', 'index.json']:
-          _json(res, {
-            'extensions': [
-              {
-                'id': extensionId,
-                'name': extensionName,
-                'version': version,
-                if (adult) 'adult': true,
-                'description': 'Made-up series for tests',
-                'url': 'fakesite.js',
-                'sha256': sha256.convert(utf8.encode(extensionCode)).toString(),
-              }
-            ]
-          });
+          _json(res, _index);
+        case ['repo', 'index.json.sig'] when signer != null:
+          res.write(base64.encode(ed25519Sign(signer!, utf8.encode(jsonEncode(_index)))));
         case ['repo', 'fakesite.js']:
           res.headers.contentType = ContentType('application', 'javascript', charset: 'utf-8');
           res.write(extensionCode);
@@ -179,7 +200,7 @@ var extension = {
           _json(res, {
             ..._series(s),
             'chapters': [
-              for (var c = 1; c <= s.chapters; c++) {'id': 'c$c', 'title': 'Chapter $c', 'number': c, 'pages': s.pages}
+              for (var c = 1; c <= s.chapters + more; c++) {'id': 'c$c$idEnd', 'title': 'Chapter $c', 'number': c, 'pages': s.pages}
             ],
           });
         case ['mb', 'v1', 'series', 'search']:
@@ -218,18 +239,29 @@ var extension = {
           }
           res.headers.contentType = ContentType('image', 'jpeg');
           res.add(_images['mb-$width-$id'] ??= img.encodeJpg(_draw(id, 0, cover: true)));
+        case ['img', final id, 'large.png'] when catalogue.any((s) => s.id == id):
+          res.headers.contentType = ContentType('image', 'png');
+          res.add(_images['large-$id'] ??= img.encodePng(img.copyResize(_draw(int.parse(id), 0, cover: true), width: 900)));
         case ['img', final id, 'cover.png']:
           _png(res, 'cover-$id', () => _draw(id.hashCode, 0, cover: true));
         case ['img', final id, final chapter, final file] when file.endsWith('.png'):
           final page = int.tryParse(file.substring(0, file.length - 4));
           final s = catalogue.where((s) => s.id == id).firstOrNull;
           final c = chapter.startsWith('c') ? int.tryParse(chapter.substring(1)) : null;
-          if (s == null || page == null || c == null || c < 1 || c > s.chapters || page < 1 || page > s.pages) {
+          if (s == null || page == null || c == null || c < 1 || c > s.chapters + more || page < 1 || page > s.pages) {
             res.statusCode = 404;
             return;
           }
           if (holdPages case final hold?) await hold.future;
-          _png(res, '$id/$chapter/$page', () => _draw(id.hashCode + c * 7, page));
+          final key = '$id/$chapter/$page', left = cut[path] ?? 0;
+          if (left > 0) {
+            cut[path] = left - 1;
+            final whole = _images[key] ??= img.encodePng(_draw(id.hashCode + c * 7, page));
+            res.headers.contentType = ContentType('image', 'png');
+            res.add(whole.sublist(0, whole.length ~/ 2));
+            return;
+          }
+          _png(res, key, () => _draw(id.hashCode + c * 7, page));
         default:
           res.statusCode = 404;
       }

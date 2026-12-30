@@ -68,7 +68,11 @@ void main() {
           final over = mainList(t)?.maxScrollExtent ?? 0;
           if (over <= extra || over > 2500) continue; // can't be made that short here, or far too long
           // [extra] px too tall: around what the bars and a large title give back when they go.
-          final h = base + over - extra;
+          var h = base + over - extra;
+          t.view.physicalSize = Size(390, h);
+          await t.pumpAndSettle();
+          // A list that builds its rows as they come only guessed its length on the shorter screen.
+          h += mainList(t)!.maxScrollExtent - extra;
           t.view.physicalSize = Size(390, h);
           await t.pumpAndSettle();
           final pos = mainList(t)!;

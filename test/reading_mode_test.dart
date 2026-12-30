@@ -25,7 +25,7 @@ Future<void> start(WidgetTester t) async {
   });
   app.settings
     ..set('ui.layout', 'touch')
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
 }
 
 /// A chapter opened the way Hon opens one: the series' chapter, with its kind and tags.

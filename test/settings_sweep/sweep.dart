@@ -14,7 +14,7 @@ class Sweep extends Audit {
 
   /// Settings that the tour itself depends on (they move its pages around) or that would leave
   /// animations running. The app root watches them.
-  static const skipped = {'ui.layout', 'ui.style', 'ui.language', 'theme.animations'};
+  static const skipped = {'ui.layout', 'ui.style', 'ui.language', 'theme.motion'};
 
   static Object? other(Opt o, Settings s) => switch (o.type) {
         SType.toggle => !s.b(o.key),
@@ -125,7 +125,7 @@ class Sweep extends Audit {
   Future<void> menusHere() async {}
 }
 
-/// [part] of the audit's tour, so a layout's two parts run side by side.
+/// [part] of the audit's tour, so a layout's parts run side by side.
 void sweep(String config, String part, Future<void> Function(Audit) tour) => testWidgets('a setting reaches every widget that shows it: $config, $part', (t) async {
       await boot(t, configs.firstWhere((c) => c.name == config));
       final s = Sweep(t, configs.firstWhere((c) => c.name == config));

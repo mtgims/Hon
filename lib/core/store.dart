@@ -5,6 +5,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 
+import 'disk.dart';
 import 'l10n.dart';
 import 'telemetry.dart';
 
@@ -90,6 +91,10 @@ class JsonFile extends ChangeNotifier implements Saved {
   // A file read as it was is copied to `.bak` before this run first writes over it.
   bool _readOk = false, _backedUp = false;
 
+  /// Whether [read] found the file as it was last written; true for one that isn't kept.
+  bool get whole => !persist || _whole;
+  var _whole = false;
+
   File get _bak => File('${file.path}.bak');
 
   Future<dynamic> read() => readAs(_same);
@@ -102,7 +107,7 @@ class JsonFile extends ChangeNotifier implements Saved {
     final r = await _decode(file, parse);
     switch (r) {
       case _Read(:final value):
-        _readOk = true;
+        _readOk = _whole = true;
         return value;
       case _Missing():
         return null;
@@ -266,7 +271,7 @@ Future<_Result<T>> _decode<T>(File f, T Function(Object? json) parse) async {
   try {
     if (await f.length() > 1 << 20) {
       final path = f.path;
-      return _Read(await Isolate.run(() => parse(jsonDecode(File(path).readAsStringSync()))));
+      return _Read(await Isolate.run(() => parse(jsonDecode(readText(File(path))))));
     }
     return _Read(parse(jsonDecode(await f.readAsString())));
   } on PathNotFoundException {
@@ -284,19 +289,22 @@ String _stamp(DateTime t) {
   return '${t.year}${two(t.month)}${two(t.day)}-${two(t.hour)}${two(t.minute)}${two(t.second)}';
 }
 
+/// ERROR_HANDLE_DISK_FULL and ERROR_DISK_FULL; ENOSPC (the same number on Linux, Android, macOS and iOS).
+bool isDiskFull(Object e) =>
+    e is FileSystemException && (Platform.isWindows ? const {39, 112} : const {28}).contains(e.osError?.errorCode);
+
 /// Why a file couldn't be read or written, as a user would say it.
 String describeFileError(FileSystemException e, {bool reading = false}) {
   final code = e.osError?.errorCode;
+  if (isDiskFull(e)) return tr('the disk is full');
   final denied = reading ? tr("Hon isn't allowed to read it") : tr("Hon isn't allowed to write there");
   if (Platform.isWindows) {
-    // ERROR_ACCESS_DENIED, ERROR_HANDLE_DISK_FULL, ERROR_DISK_FULL, ERROR_WRITE_PROTECT
+    // ERROR_ACCESS_DENIED, ERROR_WRITE_PROTECT
     if (code == 5) return denied;
-    if (code == 39 || code == 112) return tr('the disk is full');
     if (code == 19) return tr('the folder is read-only');
   } else {
-    // EPERM, EACCES, ENOSPC, EROFS (the same numbers on Linux, Android, macOS and iOS)
+    // EPERM, EACCES, EROFS (the same numbers on Linux, Android, macOS and iOS)
     if (code == 1 || code == 13) return denied;
-    if (code == 28) return tr('the disk is full');
     if (code == 30) return tr('the folder is read-only');
   }
   final os = e.osError?.message.trim() ?? '';
@@ -320,31 +328,33 @@ Object? _same(Object? j) => j;
 
 // Big files are written a piece at a time, never as one string or one byte array: allocating
 // tens of megabytes at once makes the collector stop every isolate, the UI one included.
-void _writeInChunks(String path, Object? data) {
-  final f = File(path).openSync(mode: FileMode.write);
+Future<void> _writeInChunks(String path, Object? data) async {
+  final pieces = _Pieces();
+  JsonUtf8Encoder(null, null, _Pieces.size).startChunkedConversion(pieces)
+    ..add(data)
+    ..close();
+  final f = await File(path).open(mode: FileMode.write);
   try {
-    final out = _ChunkSink(f);
-    JsonUtf8Encoder(null, null, _ChunkSink.size).startChunkedConversion(out)
-      ..add(data)
-      ..close();
-    f.flushSync();
+    for (final b in pieces.all) {
+      await f.writeFrom(b);
+    }
+    await f.flush();
   } finally {
-    f.closeSync();
+    await f.close();
   }
 }
 
-class _ChunkSink implements Sink<List<int>> {
+class _Pieces implements Sink<List<int>> {
   static const size = 1 << 16;
-  final RandomAccessFile f;
+  final all = <Uint8List>[];
   final _buf = BytesBuilder(copy: false);
-  _ChunkSink(this.f);
 
   @override
   void add(List<int> bytes) {
     _buf.add(bytes);
-    if (_buf.length >= size) f.writeFromSync(_buf.takeBytes());
+    if (_buf.length >= size) all.add(_buf.takeBytes());
   }
 
   @override
-  void close() => f.writeFromSync(_buf.takeBytes());
+  void close() => all.add(_buf.takeBytes());
 }

@@ -9,6 +9,7 @@ import 'beside.dart';
 import 'gallery_card.dart';
 import 'kit/kit.dart';
 import 'picked_series.dart';
+import 'tokens.dart';
 import 'widgets.dart';
 
 /// "Today", "Yesterday", the weekday this past week, else the date.
@@ -31,6 +32,20 @@ List<Object> byDay<T extends Object>(Iterable<T> items, DateTime Function(T) at)
     out.add(x);
   }
   return out;
+}
+
+/// A list's first line, how things stand, with [more] after it.
+class StatusLine extends StatelessWidget {
+  const StatusLine(this.text, {super.key, this.more, this.style});
+  final String? text;
+  final Widget? more;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) => Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: Gaps.min, children: [
+        if (text case final t?) Text(t, style: style?.copyWith(color: Palette(context).muted)),
+        ?more,
+      ]);
 }
 
 class DayHeading extends StatelessWidget {
@@ -72,7 +87,7 @@ class DayRow {
 /// Updates or History on a desktop window with room for it: a table of [rows] by day, and the
 /// title of the one picked beside it. [page] is given the table, or null where there's no room.
 class DayBeside extends StatelessWidget {
-  const DayBeside({super.key, required this.where, required this.pick, required this.selection, required this.rows, required this.columns, required this.actions, this.status, this.more, required this.page});
+  const DayBeside({super.key, required this.where, required this.pick, required this.selection, required this.rows, required this.columns, required this.actions, this.status, this.statusMore, this.more, required this.page});
 
   /// Which filter setting applies, as for [Settings.verdict].
   final String where;
@@ -84,6 +99,9 @@ class DayBeside extends StatelessWidget {
   /// For the rows selected.
   final List<Widget> Function(BuildContext context, List<DayRow> picked) actions;
   final String? status;
+
+  /// Beside [status].
+  final Widget? statusMore;
 
   /// After the last row, which reads more of them.
   final Widget? more;
@@ -159,10 +177,10 @@ class DayBeside extends StatelessWidget {
       selection: selection,
       actions: (context) => actions(context, [for (final r in rows) if (selection.keys.contains(r.key)) r]),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (status case final s?)
+        if (status != null || statusMore != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(32, 10, 32, 2),
-            child: Text(s, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Palette(context).muted)),
+            child: StatusLine(status, more: statusMore, style: Theme.of(context).textTheme.bodyMedium),
           ),
         table.head(context),
         Expanded(

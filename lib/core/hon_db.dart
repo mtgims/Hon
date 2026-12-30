@@ -22,10 +22,15 @@ import 'models.dart';
 /// worked out with that isn't in this file (the chapter filter, chapters saved on disk). `done` of
 /// `total` is how far the title is read.
 ///
+/// Folders whose titles are read where they are, never written to: `linked_folders`, and in
+/// `linked_titles` a row per title found, by its `place` in the folder. `path` is where it is and
+/// `first` its first chapter, both from the folder on; `print` tells it again when it was moved;
+/// `art` is a cover of its own, `told` is 0 while its chapters' own ids weren't read. One that isn't in `titles` was taken out by the user.
+///
 /// `meta` also notes the history.json and library.json last brought in, what each import from
 /// another app did ([importRecord]), what undoing one took out ([undoneRecord]) and libraries an
 /// import replaced (both gzipped).
-const honSchema = Schema(4, [
+const honSchema = Schema(5, [
   'CREATE TABLE series (key TEXT PRIMARY KEY, details TEXT NOT NULL) WITHOUT ROWID',
   '''CREATE TABLE history (
     series TEXT NOT NULL, chapter TEXT NOT NULL, page INTEGER NOT NULL, at INTEGER NOT NULL,
@@ -35,11 +40,20 @@ const honSchema = Schema(4, [
   'CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT) WITHOUT ROWID',
   ..._library,
   ..._howFar,
+  ..._linked,
 ], upgrade: {
   1: _library,
   2: ['ALTER TABLE history ADD COLUMN spot REAL'],
   3: _howFar,
+  4: _linked,
 });
+
+const _linked = [
+  "CREATE TABLE linked_folders (id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, categories TEXT NOT NULL DEFAULT '')",
+  '''CREATE TABLE linked_titles (folder INTEGER NOT NULL, place TEXT NOT NULL, key TEXT NOT NULL, kind TEXT NOT NULL,
+    path TEXT NOT NULL, first TEXT NOT NULL, print TEXT NOT NULL DEFAULT '', art TEXT NOT NULL DEFAULT '', added INTEGER NOT NULL,
+    told INTEGER NOT NULL DEFAULT 1, lost INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (folder, place)) WITHOUT ROWID''',
+];
 
 const _howFar = [
   'ALTER TABLE summary ADD COLUMN done INTEGER NOT NULL DEFAULT 0',
@@ -70,6 +84,9 @@ const movedRecord = 'mihon.moved/';
 
 /// What undoing an import took out, to bring it back: `<time>/<titles>/titles` and `…/read`.
 const undoneRecord = 'mihon.undone/';
+
+/// Written when the history is cleared: `sync.dart` hears of it by this.
+const clearedMark = 'history.cleared';
 
 /// Clearing the history clears what was read in those too.
 const forgetUndone = "DELETE FROM meta WHERE key LIKE '$undoneRecord%/read' OR key LIKE '$undoneRecord%/0/titles'";

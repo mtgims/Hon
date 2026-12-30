@@ -18,7 +18,7 @@ void main() {
       addTearDown(() => d.existsSync() ? d.deleteSync(recursive: true) : null);
       app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
     });
-    app.settings.set('theme.animations', false);
+    app.settings.set('theme.motion', 'off');
     await t.pumpWidget(const ReaderApp());
     await t.pumpAndSettle();
     t.state<NavigatorState>(find.byType(Navigator).first).push(MaterialPageRoute<void>(

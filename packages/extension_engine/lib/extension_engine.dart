@@ -4,7 +4,7 @@ export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, Extens
 export 'src/package.dart' show ExtensionPackage;
 export 'src/limits.dart' show SiteLimits, SiteWait, SlotDropped;
 export 'src/net.dart' show CookieJar, NetConfig, RateLimit, RoutedTransport, StoredCookie, isBlockPage, netTransport, passCookies, passKept, retryAfter;
-export 'src/transport.dart' show DartTransport, Transport, TransportException, TransportResponse, sendFollowing;
+export 'src/transport.dart' show DartTransport, Transport, TransportException, TransportResponse, openSocket, sendFollowing;
 export 'src/client_hints.dart' show clientHints, withClientHints;
 export 'src/shared_transport.dart' show SharedTransport;
 export 'src/awake.dart' show Awake, AwakeTimer;

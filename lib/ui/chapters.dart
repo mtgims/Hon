@@ -8,15 +8,13 @@ import '../core/app.dart';
 import '../core/chapter_filter.dart';
 import '../core/downloads.dart';
 import '../core/library.dart';
-import '../core/local_pages.dart';
 import '../core/models.dart';
-import '../core/reading.dart' show ChapterPages, Neighbour;
+import '../core/reading_on.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
 import 'kit/kit.dart';
 import 'detail_screen.dart';
-import 'reader_screen.dart' show ReaderProblem;
 import 'gallery_card.dart';
 import 'shelf_ui.dart';
 import 'tokens.dart';
@@ -43,16 +41,11 @@ List<(int, List<(int, int)>)> _gapsBetween(List<ChapterEntry> list, List<(int, i
   return at;
 }
 
-String _missingLabel(List<(int, int)> gaps) {
-  final n = gaps.fold(0, (sum, g) => sum + g.$2 - g.$1 + 1);
-  return '${n == 1 ? 'Missing chapter' : tr('Missing chapters')} ${gapsLabel(gaps)}';
-}
-
 /// For the selection bar.
 List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel) {
   final picked = [for (final e in app.chapters.of(series)) if (sel.keys.contains(e.gallery.key)) e];
   final src = app.sources[series.source];
-  final saved = [for (final e in picked) if (e.item != null) e.item!];
+  final saved = [for (final e in picked) if (e.item case final it? when !it.linked) it];
   final missing = [
     for (final e in picked)
       if (e.item == null && src != null && app.chapters.notQueued(e)) e.gallery,
@@ -122,7 +115,7 @@ Future<void> continueSeries(BuildContext context, Gallery series) {
 /// The reader for the chapter where the series was left off.
 Future<Widget> seriesReader(Gallery series) async {
   var s = await app.shelf.withStoredChapters(series);
-  await app.history.loadSeries(s.seriesKey);
+  await app.openSeries(s.seriesKey);
   final src = app.sources[s.source];
   if (s.chapters.isEmpty && app.chapters.savedSeries(s.key) == null && src != null) {
     s = await app.series.get(src, s);
@@ -130,60 +123,6 @@ Future<Widget> seriesReader(Gallery series) async {
   final at = app.chapters.progress(s).at;
   if (at == null) throw ReaderProblem(tr('No chapter to read'));
   return chapterReader(s, at.entry, at: at.spot);
-}
-
-
-/// The series [chapter] is of, with its chapters: as last seen, the library's, or its site's. Null
-/// when none of them has it.
-Future<Gallery?> seriesOf(Gallery chapter) async {
-  final saved = app.chapters.savedSeries(chapter.key);
-  Gallery? series = app.series.known(chapter.seriesKey) ?? saved?.gallery;
-  if (series == null || series.chapters.isEmpty) {
-    if (app.shelf[chapter.seriesKey] case final e?) {
-      final stored = await app.shelf.withStoredChapters(e.gallery);
-      if (stored.chapters.isNotEmpty) series = stored;
-    }
-  }
-  final src = app.sources[chapter.source];
-  if (chapter.chapter.isNotEmpty && src != null && (series == null || series.chapters.isEmpty)) {
-    try {
-      series = await app.series.get(src, chapter.series);
-    } on Exception {
-      // Offline: only saved chapters.
-    }
-  }
-  return series;
-}
-
-/// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
-Future<Neighbour?> neighbourChapter(Gallery chapter, int direction) async {
-  final series = await seriesOf(chapter);
-  if (series == null) return null;
-  // Position among all chapters: the current one may be filtered out by now.
-  final list = app.chapters.of(series), shown = {for (final e in app.chapters.shown(series)) e.gallery.key};
-  final i = list.indexWhere((e) => e.gallery.key == chapter.key);
-  if (i < 0) return null;
-  final run = direction > 0 ? list.skip(i + 1) : list.take(i).toList().reversed;
-  final next = run.where((e) => app.chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
-  if (next == null) return null;
-  return (label: next.chapter.label, load: () => chapterPages(series, next));
-}
-
-/// A chapter's pages: its saved copy's, or else its source's.
-Future<ChapterPages> chapterPages(Gallery series, ChapterEntry e) async {
-  if (e.item case final item?) {
-    final List<LocalPage> pages;
-    try {
-      pages = await app.library.pages(item);
-    } catch (err) {
-      throw ReaderProblem(tr('Could not open: {error}', {'error': err}));
-    }
-    if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
-    return (gallery: e.gallery, pages: pages);
-  }
-  final src = app.sources[series.source];
-  if (src == null) throw ReaderProblem(tr('Not saved, and {site} is not installed', {'site': series.source}));
-  return (gallery: await src.chapter(series, e.chapter.id), pages: null);
 }
 
 List<ChapterEntry>? _ordered, _orderedFrom;
@@ -281,7 +220,7 @@ class ChapterList extends StatelessWidget {
                       Icon(Icons.warning_amber_rounded, size: 16, color: StatusColors.warn(context)),
                       const SizedBox(width: 6),
                       Expanded(
-                          child: Text(_missingLabel(gaps),
+                          child: Text(missingLabel(gaps),
                               style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
                     ]),
                   ),
@@ -394,7 +333,7 @@ class _ChapterRow extends StatelessWidget {
           ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
           : MenuAct(tr('Mark as read'), () => markChapters(context, [e], read: true), icon: Icons.done_all),
       if (earlier.isNotEmpty) MenuAct(tr('Mark earlier ones as read'), () => markChapters(context, earlier, read: true), icon: Icons.playlist_add_check),
-      if (e.item != null) MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
+      if (e.item case final it? when !it.linked) MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
     ]);
   }
 
@@ -415,7 +354,7 @@ class _ChapterRow extends StatelessWidget {
             if (e.chapter.groups.isNotEmpty) e.chapter.groups.join(', '),
             if (e.chapter.language.isNotEmpty) e.chapter.language.toUpperCase(),
             if (reached == null && pages > 0) plural(pages, '1 page', '{n} pages'),
-            if (e.item != null) tr('Saved'),
+            if (e.item case final it? when !it.linked) tr('Saved'),
           ];
           final picking = sel?.active ?? false, picked = sel?.keys.contains(e.gallery.key) ?? false;
           Widget trailing;
@@ -425,7 +364,7 @@ class _ChapterRow extends StatelessWidget {
                 width: 48,
                 height: 48,
                 child: Icon(picked ? Icons.check_circle : Icons.radio_button_unchecked, color: picked ? p.s.primary : p.muted));
-          } else if (e.item != null) {
+          } else if (e.item case final it? when !it.linked) {
             trailing = RowIconButton(
                 tooltip: tr('Saved'),
                 icon: Icon(Icons.download_done, color: p.s.primary),
@@ -451,7 +390,7 @@ class _ChapterRow extends StatelessWidget {
                   if (app.downloads.add(e.gallery)) downloadedToLibrary(context, [e.gallery], tr('Chapter queued'));
                 });
           } else {
-            trailing = const SizedBox(width: 48);
+            trailing = SizedBox(width: 48, height: PlainRows.of(context) ? null : 48);
           }
           final plain = PlainRows.of(context), here = now == e.gallery.key, started = now == null ? h != null && !done : here;
           final under = reached != null || facts.isNotEmpty
@@ -526,7 +465,7 @@ class _GapRow extends StatelessWidget {
         child: Row(children: [
           Icon(Icons.warning_amber_rounded, size: 18, color: StatusColors.warn(context)),
           const SizedBox(width: 10),
-          Expanded(child: Text(_missingLabel(gaps), maxLines: PlainRows.of(context) ? 1 : null, overflow: PlainRows.of(context) ? TextOverflow.ellipsis : null, style: RowText.help(context))),
+          Expanded(child: Text(missingLabel(gaps), maxLines: PlainRows.of(context) ? 1 : null, overflow: PlainRows.of(context) ? TextOverflow.ellipsis : null, style: RowText.help(context))),
         ]),
       );
 }

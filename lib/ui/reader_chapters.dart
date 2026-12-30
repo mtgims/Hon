@@ -69,8 +69,8 @@ class _ReaderChaptersState extends State<ReaderChapters> {
 
   Future<void> _load() async {
     final of = widget.chapter;
-    final s = await seriesOf(of) ?? of.series;
-    await app.history.loadSeries(of.seriesKey);
+    final s = await app.readingOn.seriesOf(of) ?? of.series;
+    await app.openSeries(of.seriesKey);
     if (mounted && widget.chapter.seriesKey == of.seriesKey) setState(() => _series = s);
   }
 

@@ -19,6 +19,7 @@ import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'linked_ui.dart';
 import 'move_screen.dart' show openLibraryMove;
 import 'gallery_card.dart';
 import 'search_screen.dart';
@@ -65,7 +66,13 @@ class _DetailScreenState extends State<DetailScreen> {
     super.initState();
     nav.refreshSignal.addListener(_onRefresh);
     // What was read in it comes from hon.db beside the chapter list, not after it.
-    unawaited(app.history.loadSeries(widget.gallery.seriesKey));
+    unawaited(app.openSeries(widget.gallery.seriesKey).then((_) async {
+      // Its files are read where they are, and may not be there: the list is the library's.
+      if (item case final it? when it.linked && g.chapters.isEmpty) {
+        final s = await app.shelf.withStoredChapters(it.gallery);
+        if (mounted && g.chapters.isEmpty && s.chapters.isNotEmpty) setState(() => g = s);
+      }
+    }));
     // Saved galleries open offline from their own metadata.
     if (item != null) {
       g = item!.gallery;
@@ -219,7 +226,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-      listenable: Listenable.merge([app.settings, app.library, app.history]), builder: (context, _) => Telemetry.time('detail.build', () => _build(context), () => {'n': g.chapters.length}));
+      listenable: Listenable.merge([app.settings, app.library, app.linked, app.history]), builder: (context, _) => Telemetry.time('detail.build', () => _build(context), () => {'n': g.chapters.length}));
 
   Widget _build(BuildContext context) {
     final p = Palette(context), text = Theme.of(context).textTheme, s = app.settings;
@@ -235,14 +242,14 @@ class _DetailScreenState extends State<DetailScreen> {
     }
     // The card's smaller cover, already loaded, shows until the full one arrives.
     final small = widget.gallery.thumb;
-    Widget cover(BuildContext context, Size box, BoxFit fit) {
+    Widget cover(BuildContext context, Size box, BoxFit fit, {bool blurred = false}) {
       final blank = ColoredBox(
           color: p.raised,
           child: it == null && small.isNotEmpty && small != g.thumb
               ? CoverImage(AppImage.url(small, source: g.source), fit: fit, gaplessPlayback: true)
               : const SizedBox.expand());
       if (art == null) return blank;
-      return CoverImage(BoxImage.of(context, art, box, fit),
+      final usual = CoverImage(BoxImage.of(context, art, box, fit),
           key: ValueKey(_coverTry),
           fit: fit,
           gaplessPlayback: true,
@@ -255,6 +262,7 @@ class _DetailScreenState extends State<DetailScreen> {
             }
             return blank;
           });
+      return blurred ? usual : LargeCover(g, key: ValueKey(_coverTry), item: it, fit: fit, ready: !loading, child: usual);
     }
 
     final look = switch (s.s('detail.cover')) { 'side' => CoverLook.side, 'none' => CoverLook.none, _ => CoverLook.poster };
@@ -300,7 +308,9 @@ class _DetailScreenState extends State<DetailScreen> {
       ],
       Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, ownPage: true, item: it))),
     ];
-    final notice = loading
+    final notice = app.linked.missing(g.seriesKey) != null && !loading && error == null
+        ? MissingNotice(g, padding: const EdgeInsets.only(bottom: 8))
+        : loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())
         : error == null && !_refused
             ? null
@@ -399,7 +409,7 @@ class _DetailScreenState extends State<DetailScreen> {
           final total = t?.gallery.pages ?? 0;
           final kept = app.shelf.contains(g);
           return TitleButtons(
-            blur: floating,
+            floating: floating,
             main: !readable && app.sources.isNotEmpty && (kept || _movedOn != null)
                 ? FilledButton.icon(icon: const Icon(Icons.travel_explore, size: 20), label: ReadLabel(tr('Find a source')), onPressed: _findSource)
                 : FilledButton.icon(
@@ -410,7 +420,7 @@ class _DetailScreenState extends State<DetailScreen> {
             side: [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)
                 TitleButton(const Icon(Icons.download), _downloadLabel, (_) => queueDownloads(context, [g])),
-              if (it != null)
+              if (it != null && !it.linked)
                 TitleButton(const Icon(Icons.download_done), tr('Saved'), (at) => showActions(at, [
                       MenuAct.header(tr('Saved on this device')),
                       MenuAct(tr('Delete from disk…'), _delete, icon: Icons.delete_outline, danger: true),
@@ -427,7 +437,7 @@ class _DetailScreenState extends State<DetailScreen> {
                     : TitleButton(Icon(t?.status == DlStatus.failed ? Icons.replay : Icons.download),
                         t?.status == DlStatus.failed ? tr('Retry download') : _downloadLabel, (_) => queueDownloads(context, [g])),
               TitleButton(Icon(kept ? Icons.bookmark : Icons.bookmark_border), kept ? tr('In library') : tr('Add to library'),
-                  (at) => kept ? _libraryMenu(at) : addToLibrary(context, [g]),
+                  (at) => kept ? _libraryMenu(at) : addToLibrary(context, [g], tell: false),
                   on: kept),
               if (src?.canEditFavorites ?? false)
                 TitleButton(Icon(favorite == true ? Icons.favorite : Icons.favorite_border),
@@ -450,7 +460,7 @@ class _DetailScreenState extends State<DetailScreen> {
     for (final t in sorted) {
       groups.putIfAbsent(t.ns, () => []).add(t);
     }
-    final labels = {'artist': tr('Artist'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
+    final labels = {'artist': tr('Artist'), 'author': tr('Author'), 'genre': tr('Genre'), 'theme': tr('Theme'), 'format': tr('Format'), 'demographic': tr('Demographic'), 'group': tr('Circle'), 'parody': tr('Parody'), 'character': tr('Characters'), 'language': tr('Language'), 'category': tr('Category'), 'female': tr('Female'), 'male': tr('Male'), 'mixed': tr('Mixed'), 'other': tr('Other'), 'tag': tr('Tags')};
     final above = !desk && app.settings.s('detail.tagLabels') == 'above';
     if (groups.isEmpty) return null;
     return LayoutBuilder(builder: (context, box) => FoldChips(
@@ -594,10 +604,8 @@ class TagChip extends StatelessWidget {
   final String source;
   const TagChip(this.tag, this.source, {super.key});
 
-  static Verdict _verdict(Tag tag, String source) => app.settings.b('bl.enabled')
-      ? judge(Gallery(source: source, id: '', title: '', tags: [tag]), [for (final r in app.settings.rules) if (r.field == BlField.tag) r],
-          app.settings.disabledLists)
-      : const Verdict();
+  static Verdict _verdict(Tag tag, String source) =>
+      app.settings.b('bl.enabled') ? app.settings.ruleSet.judgeTag(tag, source) : const Verdict();
 
   /// Whether one of the user's rules matches [tag], which marks it.
   static bool listed(Tag tag, String source) => _verdict(tag, source).action != null;

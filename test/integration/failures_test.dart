@@ -1,6 +1,9 @@
 // What the app does when a site misbehaves, or the user stops work midway, with every part real.
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
@@ -8,6 +11,7 @@ import 'package:hon/core/net.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
+import 'package:path/path.dart' as p;
 
 import '../support/fake_site.dart';
 import '../support/harness.dart';
@@ -30,6 +34,29 @@ class _Failing extends Source {
   String get name => 'Other';
   @override
   dynamic noSuchMethod(Invocation i) => throw SourceException('reached');
+}
+
+/// While [full], the disk takes no page: each write fails as Linux fails it.
+final class _Disk extends IOOverrides {
+  bool full = false;
+
+  @override
+  File createFile(String path) => full && path.endsWith('.part') ? _NoRoom(super.createFile(path)) : super.createFile(path);
+}
+
+class _NoRoom extends Fake implements File {
+  _NoRoom(this._file);
+  final File _file;
+  @override
+  String get path => _file.path;
+  @override
+  Future<File> writeAsBytes(List<int> bytes, {FileMode mode = FileMode.write, bool flush = false}) async {
+    await _file.writeAsBytes(bytes.sublist(0, 10));
+    throw FileSystemException('writeFrom failed', path, const OSError('No space left on device', 28));
+  }
+
+  @override
+  Future<FileSystemEntity> delete({bool recursive = false}) => _file.delete(recursive: recursive);
 }
 
 void main() {
@@ -58,6 +85,72 @@ void main() {
     await settled(app.downloads);
     expect(t.status, DlStatus.done);
     expect(h.libraryFiles(), contains('${FakeSite.extensionId}/Paper Lanterns [3]/001 Chapter 1.cbz'));
+  });
+
+  test('a page that arrives cut off is fetched again, and the chapter holds the whole one', () async {
+    final (h, app, _, series) = await ready('3');
+    app.downloads.retryWait = (_) => Duration.zero;
+    h.site.cut['/img/3/c1/2.png'] = 1;
+    app.downloads.add(series);
+    await settled(app.downloads);
+    final t = app.downloads.tasks.single;
+    expect(t.status, DlStatus.done, reason: t.error);
+    expect(t.cutPages, isEmpty);
+    expect(h.site.hits.where((p) => p == '/img/3/c1/2.png'), hasLength(2));
+    final cbz = File(p.join(h.libraryDir, FakeSite.extensionId, 'Paper Lanterns [3]', '001 Chapter 1.cbz'));
+    final pages = [for (final f in ZipDecoder().decodeBytes(cbz.readAsBytesSync()).files) if (f.name.endsWith('.png')) f];
+    expect(pages[1].content, h.site.served('3/c1/2'));
+  });
+
+  test("a page the site itself has cut off is kept once every try got the same, and the download says which", () async {
+    final (h, app, _, series) = await ready('3');
+    app.downloads.retryWait = (_) => Duration.zero;
+    h.site.cut['/img/3/c1/2.png'] = 100;
+    app.downloads.add(series);
+    await settled(app.downloads);
+    final t = app.downloads.tasks.single;
+    expect(t.status, DlStatus.done, reason: t.error);
+    expect(t.cutPages, {2});
+    expect(h.site.hits.where((p) => p == '/img/3/c1/2.png'), hasLength(4));
+  });
+
+  test('a page that arrives cut off is shown but not kept, so opening it again asks for the whole one', () async {
+    final (h, app, src, series) = await ready('3');
+    h.site.cut['/img/3/c1/2.png'] = 1;
+    Future<Uint8List> page() => app.images.get('k', (attempt) => src.pageUrl(series.chapterOf(series.chapters.first), 1, attempt: attempt), source: src.id);
+    final first = await page();
+    expect(await page(), h.site.served('3/c1/2'));
+    expect(first.length, lessThan(h.site.served('3/c1/2')!.length));
+  });
+
+  test('a full disk stops the queue once, says so, and goes on with the pages it has', () async {
+    final disk = _Disk();
+    await IOOverrides.runWithIOOverrides(() async {
+      final (h, app, _, series) = await ready('1');
+      final Downloads d = app.downloads;
+      d
+        ..retryWait = ((_) => Duration.zero)
+        ..pagesAtOnce = 1;
+      app.settings.set('dl.galleries', 1);
+      final hold = h.site.holdPages = Completer<void>();
+      d.add(series);
+      await poll(() => h.site.hits.contains('/img/1/c1/1.png'));
+      final before = h.site.hits.length;
+      disk.full = true;
+      hold.complete();
+      await until(d, () => d.diskFull, within: const Duration(seconds: 20));
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(d.paused, isTrue);
+      expect({for (final t in d.tasks) t.status}, {DlStatus.queued});
+      expect(h.site.hits.length, before, reason: 'no page is asked for again');
+      expect(Directory(d.workRoot!).listSync(recursive: true).where((f) => f.path.endsWith('.part')), isEmpty);
+
+      disk.full = false;
+      d.setPaused(false);
+      await settled(d);
+      expect(d.diskFull, isFalse);
+      expect({for (final t in d.tasks) t.status}, {DlStatus.done});
+    }, disk);
   });
 
   test('a page of a site that refuses this network is asked for once, and the download says why', () async {

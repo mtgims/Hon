@@ -178,6 +178,7 @@ Gallery itemToGallery(Object? raw, String source) {
     category: _s(raw['category']),
     uploader: _s(raw['uploader']),
     thumb: ImageRef.parse(raw['thumb'])?.url.toString() ?? '',
+    cover: ImageRef.parse(raw['cover'])?.url.toString() ?? '',
     url: _s(raw['url']),
     description: _s(raw['description']).trim(),
     pages: (raw['pages'] as num?)?.toInt() ?? 0,

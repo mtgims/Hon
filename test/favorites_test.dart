@@ -69,7 +69,7 @@ Future<void> start(WidgetTester t, {String layout = 'desktop', Size size = const
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
 }
 
 void main() {

@@ -15,7 +15,7 @@ void main() {
   for (final extra in [20.0, 60.0, 120.0, 160.0, 200.0, 260.0, 400.0]) {
     testWidgets('the bottom bar is never left half folded and the end is reached (+$extra)', (t) async {
       await start(t, layout: 'touch', size: const Size(436, 600), style: 'material');
-      app.settings.set('theme.animations', true);
+      app.settings.set('theme.motion', 'on');
       t.view.padding = const FakeViewPadding(top: 40, bottom: 48);
       t.view.viewPadding = const FakeViewPadding(top: 40, bottom: 48);
       for (final n in ['MangaDot', 'Comix', 'E-Hentai', 'ExHentai', 'MangaDex', 'nHentai', 'A', 'B', 'C', 'D']) {

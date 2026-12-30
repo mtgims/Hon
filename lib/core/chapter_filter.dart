@@ -61,6 +61,39 @@ class ChapterFilter {
   static String _json(ChapterFilter f) => f.toJson().toString();
 }
 
+/// Chapters of the list [old] that [now] has under another id, by the old id: the same number and
+/// language from the same groups, or with only one of each left, whichever groups they name. One
+/// without a number goes by its title. Where several could be the same one, none is.
+Map<String, Chapter> relisted(List<Chapter> old, List<Chapter> now) {
+  final before = {for (final c in old) c.id}, after = {for (final c in now) c.id};
+  final gone = [for (final c in old) if (!after.contains(c.id)) c], come = [for (final c in now) if (!before.contains(c.id)) c];
+  final out = <String, Chapter>{};
+  void pair(Object? Function(Chapter) by) {
+    if (gone.isEmpty || come.isEmpty) return;
+    Map<Object, List<Chapter>> sorted(List<Chapter> l) {
+      final m = <Object, List<Chapter>>{};
+      for (final c in l) {
+        if (by(c) case final k?) (m[k] ??= []).add(c);
+      }
+      return m;
+    }
+
+    final there = sorted(come);
+    for (final MapEntry(:key, :value) in sorted(gone).entries) {
+      if ((value, there[key]) case ([final from], [final to])) {
+        out[from.id] = to;
+        gone.remove(from);
+        come.remove(to);
+      }
+    }
+  }
+
+  Object? named(Chapter c) => c.number ?? (c.title.isEmpty ? null : c.title);
+  pair((c) => switch (named(c)) { null => null, final n => (n, c.language, groupKey(c)) });
+  pair((c) => switch (named(c)) { null => null, final n => (n, c.language) });
+  return out;
+}
+
 /// As shown in lists and stored in [ChapterFilter.hiddenGroups].
 String groupKey(Chapter c) => c.groups.join(', ');
 
@@ -163,14 +196,34 @@ bool _eachNumberOnce<T>(List<T> l, Chapter Function(T) chapter) {
 bool _shown(Chapter c, ChapterFilter f) =>
     (f.languages.isEmpty || c.language.isEmpty || f.languages.contains(c.language)) && (f.hiddenGroups.isEmpty || !f.hiddenGroups.contains(groupKey(c)));
 
+/// The first of the numbers at the end of [numbers] that a site got wrong: "6235" after 1 to 640.
+/// One is wrong when it jumps further than there are chapters before it and hardly any follow (a
+/// new season that starts at 101 soon has more). Null when none is.
+double? strayFrom(Iterable<double> numbers) {
+  final l = numbers.toSet().toList()..sort();
+  double? stray;
+  for (var i = l.length - 1; i > 0 && (l.length - i) * 50 <= i; i--) {
+    if (l[i] - l[i - 1] > i) stray = l[i];
+  }
+  return stray;
+}
+
 /// Whole chapter numbers absent between the first and last, as ranges: 1, 2, 5, 5.5, 9 →
-/// (3, 4), (6, 8). Half chapters fill nothing and need nothing.
+/// (3, 4), (6, 8). Half chapters fill nothing and need nothing, and neither do wrong numbers
+/// ([strayFrom]).
 List<(int, int)> chapterGaps(Iterable<double?> numbers) {
-  final whole = {for (final n in numbers) if (n != null && n >= 0 && n.isFinite) n.floor()}.toList()..sort();
+  final all = [for (final n in numbers) if (n != null && n >= 0 && n.isFinite) n], stray = strayFrom(all) ?? double.infinity;
+  final whole = {for (final n in all) if (n < stray) n.floor()}.toList()..sort();
   return [
     for (var i = 1; i < whole.length; i++)
       if (whole[i] - whole[i - 1] > 1) (whole[i - 1] + 1, whole[i] - 1)
   ];
+}
+
+/// "Missing chapters 3, 7–9".
+String missingLabel(List<(int, int)> gaps) {
+  final n = gaps.fold(0, (sum, g) => sum + g.$2 - g.$1 + 1);
+  return '${n == 1 ? tr('Missing chapter') : tr('Missing chapters')} ${gapsLabel(gaps)}';
 }
 
 /// "3, 7–9 and 4 more".

@@ -35,12 +35,88 @@ class LibraryIndex {
   /// The items it holds in [roots]; a root that isn't there now (a drive taken out) has none.
   Future<List<LibraryItem>> load(List<String> roots) async => await _turn(() => _loadAway(path, roots)) ?? const [];
 
+  // What was read in folders Hon only reads. The rest of a title is in hon.db.
+
+  /// Each folder's digest the last time, and the places of the titles in it.
+  Future<Map<String, (String, List<String>)>> linkedDirs(int folder) async => await _turn(() => _dirsAway(path, folder)) ?? const {};
+  Future<List<LinkedPart>> linkedParts(String key) async => await _turn(() => _partsAway(path, key)) ?? const [];
+
+  Future<void> saveLinked(int folder, {Map<String, (String, List<String>)> dirs = const {}, Map<String, List<LinkedPart>> parts = const {}, Iterable<String> gone = const []}) async {
+    if (dirs.isNotEmpty || parts.isNotEmpty || gone.isNotEmpty) await _turn(() => _saveLinkedAway(path, folder, dirs, parts, [...gone]));
+  }
+
+  /// Everything of [folder], whose titles are [keys].
+  Future<void> dropLinked(int folder, Iterable<String> keys) => _turn(() => _dropLinkedAway(path, folder, [...keys]));
+
   Future<void> save(List<Fact> read, Set<String> lost) async {
     if (read.isNotEmpty || lost.isNotEmpty) await _turn(() => _saveAway(path, read, lost));
   }
 }
 
+/// A chapter of a title in a folder Hon only reads, or the title itself, as its file says.
+class LinkedPart {
+  final String name;
+
+  /// From the folder on.
+  final String path;
+  final bool folder;
+  final int pages;
+
+  /// What the file looked like when it was read; empty when only its name is known.
+  final String stamp;
+
+  /// What it says of itself, as a chapter's JSON; empty when it says nothing.
+  final String about;
+  const LinkedPart(this.name, this.path, {required this.folder, this.pages = 0, this.stamp = '', this.about = ''});
+}
+
 // Top level, so the closures sent to the isolate capture nothing else.
+Future<Map<String, (String, List<String>)>> _dirsAway(String path, int folder) => Isolate.run(() => _with(path, (db) => {
+      for (final r in db.select('SELECT dir, digest, places FROM linked_dirs WHERE folder = ?', [folder]))
+        r['dir'] as String: (r['digest'] as String, [for (final x in jsonDecode(r['places'] as String) as List) '$x']),
+    }));
+
+Future<List<LinkedPart>> _partsAway(String path, String key) => Isolate.run(() => _with(path, (db) => [
+      for (final r in db.select('SELECT name, path, folder, pages, stamp, about FROM linked_parts WHERE key = ? ORDER BY pos', [key]))
+        LinkedPart(r['name'] as String, r['path'] as String, folder: r['folder'] != 0, pages: r['pages'] as int, stamp: r['stamp'] as String, about: r['about'] as String),
+    ]));
+
+Future<void> _saveLinkedAway(String path, int folder, Map<String, (String, List<String>)> dirs, Map<String, List<LinkedPart>> parts, List<String> gone) =>
+    Isolate.run(() => _with(path, (db) {
+          db.execute('BEGIN IMMEDIATE');
+          final dir = db.prepare('INSERT OR REPLACE INTO linked_dirs (folder, dir, digest, places) VALUES (?, ?, ?, ?)');
+          final drop = db.prepare('DELETE FROM linked_parts WHERE key = ?');
+          final put = db.prepare('INSERT OR REPLACE INTO linked_parts (key, pos, name, path, folder, pages, stamp, about) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+          for (final MapEntry(:key, :value) in dirs.entries) {
+            dir.execute([folder, key, value.$1, jsonEncode(value.$2)]);
+          }
+          for (final key in gone) {
+            drop.execute([key]);
+          }
+          for (final MapEntry(:key, :value) in parts.entries) {
+            drop.execute([key]);
+            for (final (i, x) in value.indexed) {
+              put.execute([key, i, x.name, x.path, x.folder ? 1 : 0, x.pages, x.stamp, x.about]);
+            }
+          }
+          for (final st in [dir, drop, put]) {
+            st.close();
+          }
+          db.execute('COMMIT');
+        }));
+
+Future<void> _dropLinkedAway(String path, int folder, List<String> keys) => Isolate.run(() => _with(path, (db) {
+      db
+        ..execute('BEGIN IMMEDIATE')
+        ..execute('DELETE FROM linked_dirs WHERE folder = ?', [folder]);
+      final drop = db.prepare('DELETE FROM linked_parts WHERE key = ?');
+      for (final key in keys) {
+        drop.execute([key]);
+      }
+      drop.close();
+      db.execute('COMMIT');
+    }));
+
 Future<List<LibraryItem>> _loadAway(String path, List<String> roots) => Isolate.run(() => _with(path, (db) => _load(db, roots)));
 Future<void> _saveAway(String path, List<Fact> read, Set<String> lost) => Isolate.run(() => _with(path, (db) => _save(db, read, lost)));
 
@@ -75,6 +151,10 @@ T _open<T>(String path, T Function(Database) f) {
         ..execute('PRAGMA user_version = $_version')
         ..execute('COMMIT');
     }
+    db
+      ..execute('CREATE TABLE IF NOT EXISTS linked_dirs (folder INTEGER NOT NULL, dir TEXT NOT NULL, digest TEXT NOT NULL, places TEXT NOT NULL, PRIMARY KEY (folder, dir)) WITHOUT ROWID')
+      ..execute('''CREATE TABLE IF NOT EXISTS linked_parts (key TEXT NOT NULL, pos INTEGER NOT NULL, name TEXT NOT NULL, path TEXT NOT NULL,
+          folder INTEGER NOT NULL, pages INTEGER NOT NULL, stamp TEXT NOT NULL, about TEXT NOT NULL, PRIMARY KEY (key, pos)) WITHOUT ROWID''');
     return f(db);
   } finally {
     db.close();

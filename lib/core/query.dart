@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'fold.dart';
 import 'models.dart';
 
 /// Source-independent, as saved, pinned or exported.
@@ -75,12 +76,12 @@ bool matchesLocal(Gallery g, String query) {
         'pages' => _num(g.pages, v),
         'rating' => _num(g.rating, v),
         'source' => g.source == v,
-        'uploader' => g.uploader.toLowerCase().contains(v),
-        'category' => g.category.toLowerCase().contains(v) ||
-            g.tagsIn('category').any((c) => c.contains(v)),
+        'uploader' => fold(g.uploader).contains(v),
+        'category' => fold(g.category).contains(v) ||
+            g.tagsIn('category').any((c) => fold(c).contains(v)),
         'title' => _title(g, v),
         _ => g.tags.any((t) =>
-            (ns == 'tag' || t.ns == ns) && t.name.toLowerCase().contains(v)),
+            (ns == 'tag' || t.ns == ns) && fold(t.name).contains(v)),
       };
     } else {
       hit = _title(g, term) ||
@@ -92,38 +93,38 @@ bool matchesLocal(Gallery g, String query) {
 }
 
 // The library filters every title per keystroke: the query is split once, and each title's
-// text lowered once while it stays the same.
+// text folded ([fold]) once while it stays the same.
 var _lastQuery = ('', const <String>[]);
 List<String> _terms(String query) =>
-    (_lastQuery.$1 == query ? _lastQuery : _lastQuery = (query, splitTerms(query.toLowerCase()))).$2;
+    (_lastQuery.$1 == query ? _lastQuery : _lastQuery = (query, splitTerms(fold(query)))).$2;
 
-final _lowTitles = Expando<(String, String, String, String)>();
-final _lowTags = Expando<(List<Tag>, int, List<String>)>();
+final _foldedTitles = Expando<(String, String, String, String)>();
+final _tags = Expando<(List<Tag>, int, List<String>)>();
 
-/// How often a title was lowered, for tests.
-int titlesLowered = 0;
+/// How often a title was folded, for tests.
+int titlesFolded = 0;
 
-(String, String, String, String) _low(Gallery g) {
-  final low = _lowTitles[g];
-  if (low != null && identical(low.$1, g.title) && identical(low.$2, g.titleAlt)) return low;
-  titlesLowered++;
-  return _lowTitles[g] = (g.title, g.titleAlt, g.title.toLowerCase(), g.titleAlt.toLowerCase());
+(String, String, String, String) _folded(Gallery g) {
+  final f = _foldedTitles[g];
+  if (f != null && identical(f.$1, g.title) && identical(f.$2, g.titleAlt)) return f;
+  titlesFolded++;
+  return _foldedTitles[g] = (g.title, g.titleAlt, fold(g.title), fold(g.titleAlt));
 }
 
-/// The title in lower case, kept with the gallery.
-String lowTitle(Gallery g) => _low(g).$3;
+/// The title as [fold] has it, kept with the gallery.
+String foldedTitle(Gallery g) => _folded(g).$3;
 
 bool _title(Gallery g, String v) {
-  final low = _low(g);
-  return low.$3.contains(v) || low.$4.contains(v);
+  final f = _folded(g);
+  return f.$3.contains(v) || f.$4.contains(v);
 }
 
 List<String> _tagNames(Gallery g) {
-  var low = _lowTags[g];
-  if (low == null || !identical(low.$1, g.tags) || low.$2 != g.tags.length) {
-    low = _lowTags[g] = (g.tags, g.tags.length, [for (final t in g.tags) t.name.toLowerCase()]);
+  var f = _tags[g];
+  if (f == null || !identical(f.$1, g.tags) || f.$2 != g.tags.length) {
+    f = _tags[g] = (g.tags, g.tags.length, [for (final t in g.tags) fold(t.name)]);
   }
-  return low.$3;
+  return f.$3;
 }
 
 bool _num(num a, String expr) => compareNum(a, expr) ?? false;

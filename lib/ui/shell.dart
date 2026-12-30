@@ -122,7 +122,7 @@ class _ShellState extends State<Shell> {
   final _searchText = TextEditingController();
   final _inner = <String>{}; // sections with something to go back to
   late final _notices = UpdateNotices(app.updates);
-  late final _extNotices = ExtensionUpdateNotices(app.extensions, ask: askReach(context));
+  late final _extNotices = ExtensionUpdateNotices(app.extensions, ask: askOk(context));
   late final AppLifecycleListener _life;
 
   @override
@@ -132,17 +132,19 @@ class _ShellState extends State<Shell> {
     HardwareKeyboard.instance.addHandler(_key);
     nav.searched.addListener(_showSearched);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (app.persist && !app.settings.languageAsked && mounted) await askLanguage(context);
+      final link = app.persist && !app.settings.languageAsked && mounted && await askLanguage(context);
       // Only a new install: `about.seen` is set at the end of every first start.
       if (app.persist && app.settings.raw('about.seen') == null && !app.settings.adultAsked && mounted) await askAdult(context);
       if (app.persist && mounted) await checkLibraryFolder(context);
       if (mounted) await checkWhatsNew(context);
+      if (link) openSettings('Sync');
     });
     app.updates.addListener(_tellUpdate);
     app.extensions.addListener(_tellExtensions);
     _life = AppLifecycleListener(onResume: () {
       unawaited(app.updates.resumed());
       unawaited(app.extensions.checkIfDue());
+      unawaited(app.linked.look());
     }, onHide: app.updates.hidden);
     // After the first frame and What's new, so it never slows startup.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -150,8 +152,9 @@ class _ShellState extends State<Shell> {
         unawaited(Future<void>.delayed(
             const Duration(seconds: 5), () => mounted ? app.extensions.checkIfDue(every: const Duration(minutes: 10)) : null));
       }
-      if (!app.updates.supported) return;
       final info = await AppInfo.get();
+      app.updates.current = info.version;
+      if (!app.updates.supported) return;
       await Future<void>.delayed(const Duration(seconds: 3));
       if (mounted) await app.updates.start(info.version);
     });
@@ -474,12 +477,7 @@ class _ShellState extends State<Shell> {
                           selectedIcon: icon(_filled[n]!, [n]),
                           label: sections[n]!.$1)),
                 if (rest.isNotEmpty)
-                  slot(
-                      idx < 0 ? sections[nav.current]!.$1 : tr('More'),
-                      NavigationDestination(
-                          icon: icon(Icons.more_horiz, rest),
-                          selectedIcon: icon(_filled[nav.current] ?? Icons.more_horiz, rest),
-                          label: idx < 0 ? sections[nav.current]!.$1 : tr('More'))),
+                  slot(tr('More'), NavigationDestination(icon: icon(Icons.more_horiz, rest), label: tr('More'))),
               ],
             );
           },
@@ -512,7 +510,7 @@ List<MenuAct> sectionMenu(String n, List<String> order) {
   return [
     MenuAct.header(sections[n]!.$1),
     if (n == 'home' && feedsInBrowse || n == 'feeds') MenuAct(tr('Customize feeds…'), () => openSettings('Feeds'), icon: Icons.tab),
-    if (n == 'library') MenuAct(tr('Rescan folder'), app.library.rescan, icon: Icons.refresh),
+    if (n == 'library') MenuAct(tr('Rescan folder'), app.rescan, icon: Icons.refresh),
     if (n == 'downloads')
       MenuAct(app.downloads.paused ? tr('Resume all') : tr('Pause all'), () => app.downloads.setPaused(!app.downloads.paused),
           icon: app.downloads.paused ? Icons.play_arrow : Icons.pause),
@@ -621,11 +619,11 @@ class Sidebar extends StatelessWidget {
                       MenuAct(tr('Open'), () => searchFor(t), icon: Icons.open_in_new),
                       MenuAct(tr('Edit…'), () async {
                         final r = await editQuery(context, t, withName: true);
-                        if (r != null) s.saved = [...s.saved]..[i] = r;
+                        if (r != null) s.editSaved(saved, [...saved]..[i] = r);
                       }, icon: Icons.edit_outlined),
                       MenuAct(feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds'), () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
                       const MenuAct.divider(),
-                      MenuAct(tr('Delete'), () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
+                      MenuAct(tr('Delete'), () => forgetSearch(context, saved, i), icon: Icons.delete_outline, danger: true),
                     ]),
                   ),
               ],
@@ -1051,7 +1049,7 @@ class _TouchSidebar extends StatelessWidget {
                         menu: () => [
                           MenuAct.header(t.name),
                           MenuAct(feedsInBrowse ? tr('Pin to Browse') : tr('Add to Feeds'), () => keepAsFeed(context, t), icon: Icons.dynamic_feed_outlined),
-                          MenuAct(tr('Delete'), () => forgetSearch(context, i), icon: Icons.delete_outline, danger: true),
+                          MenuAct(tr('Delete'), () => forgetSearch(context, s.saved, i), icon: Icons.delete_outline, danger: true),
                         ],
                       ),
                   ],
@@ -1145,14 +1143,13 @@ class _IosTabBar extends StatelessWidget {
         final height = _height(context, flat);
         final room = box.maxWidth - 28 - 8 - (search ? height + 10 : 0);
         double sum(Iterable<String> l) => l.fold(0, (a, n) => a + width(sections[n]!.$1));
-        // More shows the name of the page opened from it, so it keeps room for the longest.
-        double moreFor(Iterable<String> rest) => rest.fold(width(tr('More')), (a, n) => math.max(a, width(sections[n]!.$1)));
+        final more = width(tr('More'));
         var bar = tabs;
         if (sum(tabs) > room || (!flat && tabs.length > 5)) {
           bar = [];
           for (final n in tabs) {
             if (bar.length >= 4 && !flat) break;
-            if (sum([...bar, n]) + moreFor(tabs.skip(bar.length + 1)) > room) break;
+            if (sum([...bar, n]) + more > room) break;
             bar.add(n);
           }
           if (bar.isEmpty) bar = [tabs.first];
@@ -1204,8 +1201,8 @@ class _IosTabBar extends StatelessWidget {
 
         final moreTab = Builder(
           builder: (c) => item(
-            inRest ? sections[current]!.$1 : tr('More'),
-            inRest ? _filled[current]! : Icons.more_horiz,
+            tr('More'),
+            Icons.more_horiz,
             inRest,
             () => showActions(c, [
               for (final n in rest)
@@ -1235,7 +1232,7 @@ class _IosTabBar extends StatelessWidget {
                     padding: const EdgeInsets.all(4),
                     child: Row(mainAxisSize: flat ? MainAxisSize.min : MainAxisSize.max, children: [
                       for (final n in bar) flat ? tab(n) : Expanded(flex: share(width(sections[n]!.$1)), child: tab(n)),
-                      if (rest.isNotEmpty) flat ? moreTab : Expanded(flex: share(moreFor(rest)), child: moreTab),
+                      if (rest.isNotEmpty) flat ? moreTab : Expanded(flex: share(more), child: moreTab),
                     ]),
                   ),
                 ),
@@ -1269,14 +1266,14 @@ class _IosTabBar extends StatelessWidget {
 }
 
 /// Gone at once, with Undo.
-void removeFeed(BuildContext context, int i) {
-  final before = app.settings.tabs;
-  app.settings.tabs = [...before]..removeAt(i);
-  toast(context, tr('Feed removed'), undo: () => app.settings.tabs = before);
+void removeFeed(BuildContext context, List<FeedTab> before, int i) {
+  final after = [...before]..removeAt(i);
+  app.settings.editTabs(before, after);
+  toast(context, tr('Feed removed'), undo: () => app.settings.editTabs(after, before));
 }
 
-void forgetSearch(BuildContext context, int i) {
-  final before = app.settings.saved;
-  app.settings.saved = [...before]..removeAt(i);
-  toast(context, tr('Search deleted'), undo: () => app.settings.saved = before);
+void forgetSearch(BuildContext context, List<FeedTab> before, int i) {
+  final after = [...before]..removeAt(i);
+  app.settings.editSaved(before, after);
+  toast(context, tr('Search deleted'), undo: () => app.settings.editSaved(after, before));
 }

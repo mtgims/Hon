@@ -13,9 +13,11 @@ import 'package:hon/core/work.dart';
 import 'package:hon/ui/navigation.dart';
 
 class SeriesSource extends Source {
+  SeriesSource([this.id = 'site']);
   var count = 3;
+  Exception? error;
   @override
-  String get id => 'site';
+  final String id;
   @override
   String get name => 'Site';
   @override
@@ -23,7 +25,10 @@ class SeriesSource extends Source {
   @override
   bool get hasFavorites => false;
   @override
-  Future<Gallery> detail(Gallery g, {Stop? stop}) async => series(g.id, g.title, count);
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    if (error case final e?) throw e;
+    return id == 'site' ? series(g.id, g.title, count) : Gallery(source: id, id: g.id, title: g.title, kind: 'series');
+  }
   @override
   dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
 }
@@ -47,7 +52,7 @@ Future<SeriesSource> start(WidgetTester t, {String layout = 'touch', Size size =
   app.settings
     ..set('ui.layout', layout)
     ..set('ui.style', style)
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   return app.sources['site'] = SeriesSource();
 }
 
@@ -86,6 +91,53 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  for (final (layout, size) in const [('desktop', Size(1400, 860)), ('touch', Size(390, 844))]) {
+    testWidgets('titles that failed are a tap away in Updates, and Try again takes those that answer off ($layout)', (t) async {
+      final src = await start(t, layout: layout, size: size), other = SeriesSource('other');
+      app.sources['other'] = other;
+      other.error = SourceException('Connection refused');
+      app.shelf
+        ..add(series('1', 'Alpha', 3))
+        ..add(Gallery(source: 'other', id: '1', title: 'Beta', kind: 'series'))
+        ..add(Gallery(source: 'other', id: '2', title: 'Gamma', kind: 'series'));
+      await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
+      await t.pumpAndSettle();
+      expect(find.textContaining("couldn't be checked"), findsNothing);
+      src.count = 4;
+      await t.tap(find.text('Check now').first);
+      await t.pumpAndSettle();
+      expect(find.text('Chapter 4').hitTestable(), findsWidgets);
+      await t.tap(find.text("2 titles couldn't be checked"));
+      await t.pumpAndSettle();
+      expect(find.text('Beta'), findsOneWidget);
+      expect(find.text('Gamma'), findsOneWidget);
+      expect(find.text('Alpha'), findsNothing);
+      expect(find.textContaining('Not answering · since '), findsNWidgets(2));
+
+      other.error = null;
+      await t.tap(find.text('Try again').last);
+      await t.pumpAndSettle();
+      expect(find.text('Every title was checked'), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('titles that failed are told before the library was ever checked as a whole', (t) async {
+    final src = await start(t);
+    app.sources['other'] = SeriesSource('other')..error = SourceException('Connection refused');
+    app.shelf
+      ..add(series('1', 'Alpha', 3))
+      ..add(Gallery(source: 'other', id: '1', title: 'Beta', kind: 'series'));
+    src.count = 4;
+    await app.checkUpdates(keys: {'site:1', 'other:1'});
+    await t.pumpWidget(const MaterialApp(home: NewChaptersScreen()));
+    await t.pumpAndSettle();
+    expect(find.text('Chapter 4'), findsOneWidget);
+    expect(find.text("1 title couldn't be checked"), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('filters reach Updates once turned on there: hidden titles leave the list and the badge, blurred ones show on a tap', (t) async {
     await start(t);

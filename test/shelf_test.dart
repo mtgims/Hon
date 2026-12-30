@@ -99,6 +99,21 @@ class HeldFavSource extends FavSource {
   }
 }
 
+/// Fails every title with [error], or only those in [broken]; null answers.
+class FailingSource extends SeriesSource {
+  @override
+  final String id;
+  Exception? error = SourceException('Connection refused');
+  Set<String>? broken;
+  FailingSource(this.id);
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    asked.add(g.id);
+    if (error case final e? when broken?.contains(g.id) ?? true) throw e;
+    return Gallery(source: id, id: g.id, title: g.title, kind: 'series');
+  }
+}
+
 /// A source of its own name whose details take a while; [busy] counts calls in flight.
 class SlowSource extends SeriesSource {
   @override
@@ -257,6 +272,7 @@ void main() {
         {'id': 'b', 'name': 'B'},
       ],
       'leftOut': ['k1'],
+      'deleted': ['d1', 'd2'],
     };
     final mine = {
       'all': {'id': 'all', 'name': 'All', 'sort': 'title'},
@@ -266,6 +282,7 @@ void main() {
       ],
       'lastCheck': '2026-01-02T00:00:00.000',
       'leftOut': ['k2'],
+      'deleted': ['d2', 'd3'],
     };
     final theirs = {
       'all': {'id': 'all', 'name': 'All'},
@@ -277,6 +294,7 @@ void main() {
       ],
       'lastCheck': '2026-01-01T00:00:00.000',
       'leftOut': ['k1', 'k3'],
+      'deleted': ['d1', 'd2', 'd4'],
     };
     expect(mergeHead(base, mine, theirs), {
       'all': {'id': 'all', 'name': 'All', 'sort': 'title'},
@@ -288,6 +306,7 @@ void main() {
       ],
       'lastCheck': '2026-01-02T00:00:00.000',
       'leftOut': unorderedEquals(['k3', 'k2']),
+      'deleted': unorderedEquals(['d2', 'd3', 'd4']),
     });
   });
 
@@ -347,8 +366,11 @@ void main() {
     final s = Shelf();
     s.add(single('1'));
     final other = Shelf()..add(single('2'));
+    other.noteDeleted(['fav:1']);
+    s.noteDeleted(['fav:2']);
     await s.import(await other.exportJson());
     expect(s.entries.keys, ['site:2']);
+    expect(s.deleted, {'fav:1'});
     await expectLater(s.import({'theme.mode': 'dark'}), throwsFormatException);
     await expectLater(s.import({'entries': [{'gallery': 3}, 'x']}), throwsFormatException);
     expect(s.entries.keys, ['site:2']);
@@ -712,6 +734,131 @@ void main() {
       expect(s.autoDownloads(s['site:2']!), isTrue);
     });
 
+    test('a check no source answered does not count, and is due again', () async {
+      final s = Shelf(), a = FailingSource('a'), b = FailingSource('b');
+      s.add(Gallery(source: 'a', id: '1', title: 'One', kind: 'series'));
+      s.add(Gallery(source: 'b', id: '1', title: 'Two', kind: 'series'));
+      expect(await s.checkUpdates({'a': a, 'b': b}), 0);
+      expect(s.lastCheck, isNull);
+      expect(s.unanswered, isTrue);
+      expect(s.checkDue('24'), isTrue);
+      expect(s.checkDue('start'), isTrue, reason: 'the check at the start is still to do');
+      expect(s.checkDue('off'), isFalse);
+
+      b.error = null;
+      await s.checkUpdates({'a': a, 'b': b});
+      expect(s.lastCheck, isNotNull);
+      expect(s.unanswered, isFalse);
+      expect(s.checkDue('start'), isFalse);
+    });
+
+    test('a site that says a title is gone did answer', () async {
+      final s = Shelf(), a = FailingSource('a')..error = SourceException('gone', code: 'notFound');
+      s.add(Gallery(source: 'a', id: '1', title: 'One', kind: 'series'));
+      await s.checkUpdates({'a': a});
+      expect(s.lastCheck, isNotNull);
+      expect(s.unanswered, isFalse);
+    });
+
+    group('a source that fails', () {
+      late Shelf s;
+      late FailingSource a;
+      late Map<String, Source> sources;
+      setUp(() {
+        s = Shelf();
+        a = FailingSource('a');
+        sources = {'a': a, 'b': FailingSource('b')..error = null};
+        for (var i = 1; i <= 6; i++) {
+          s.add(Gallery(source: 'a', id: '$i', title: 'A $i', kind: 'series'));
+        }
+        s.add(Gallery(source: 'b', id: '1', title: 'B 1', kind: 'series'));
+      });
+
+      test('three titles in a row is asked for no more, and the others are checked', () async {
+        final seen = <int>[];
+        s.checkProgress.addListener(() => seen.add(s.checking?.done ?? -1));
+        await s.checkUpdates(sources);
+        expect(a.asked, ['1', '2', '3']);
+        expect((sources['b']! as FailingSource).asked, ['1']);
+        expect(seen, contains(7), reason: 'the ones left count as done');
+        expect(s.lastCheck, isNotNull);
+      });
+
+      test('is asked next time for the titles it never got to, so a few broken ones hold up none', () async {
+        a.broken = {'1', '2', '3'};
+        await s.checkUpdates(sources);
+        a.asked.clear();
+        await s.checkUpdates(sources);
+        expect(a.asked, ['4', '5', '6', '1', '2', '3']);
+      });
+
+      test('is told with the titles left out, since when they failed, until they answer', () async {
+        a.broken = {'1', '2', '3'};
+        final before = DateTime.now();
+        await s.checkUpdates(sources);
+        expect(s.unchecked.keys, unorderedEquals(['a:1', 'a:2', 'a:3', 'a:4', 'a:5', 'a:6']));
+        final since = s.unchecked['a:1']!.since;
+        expect(since.isBefore(before), isFalse);
+
+        await s.checkUpdates(sources);
+        expect(s.unchecked.keys, unorderedEquals(['a:1', 'a:2', 'a:3']));
+        expect(s.unchecked['a:1']!.since, since, reason: 'since the first time');
+
+        s.remove('a:1');
+        await s.refresh(Gallery(source: 'a', id: '2', title: 'A 2', kind: 'series'));
+        expect(s.unchecked.keys, ['a:3'], reason: 'one left the library, one was opened and answered');
+        s.all.check = false;
+        expect(s.unchecked, isEmpty);
+      });
+
+      test('is asked again for some titles only, which is not a check of the library', () async {
+        await s.checkUpdates(sources);
+        final at = s.lastCheck;
+        a
+          ..asked.clear()
+          ..error = null;
+        await s.checkUpdates(sources, keys: {'a:2', 'a:5'});
+        expect(a.asked, ['5', '2']);
+        expect(s.unchecked.keys, unorderedEquals(['a:1', 'a:3', 'a:4', 'a:6']));
+        expect(s.lastCheck, at);
+      });
+
+      test('with every other one tells nothing: the connection is down', () async {
+        (sources['b']! as FailingSource).error = SourceException('Connection refused');
+        await s.checkUpdates(sources);
+        expect(s.unchecked, isEmpty);
+      });
+
+      test('now and then, or for titles gone from it, is still asked for all', () async {
+        a.broken = {'1', '2', '4', '5'};
+        await s.checkUpdates(sources);
+        expect(a.asked, hasLength(6), reason: 'the third answered in between');
+        a
+          ..asked.clear()
+          ..broken = null
+          ..error = SourceException('gone', code: 'notFound');
+        await s.checkUpdates(sources);
+        expect(a.asked, hasLength(6));
+      });
+    });
+
+    test('checking one category is not a check of the library', () async {
+      final s = Shelf(), src = SeriesSource();
+      final c = s.addCategory('A');
+      s.add(series('1', chapters: ['a']), categories: [c.id]);
+      s.add(series('2', chapters: ['a']));
+      src.chapters.addAll({'1': ['a'], '2': ['a']});
+      await s.checkUpdates({'site': src}, only: c);
+      expect(src.asked, ['1']);
+      expect(s.lastCheck, isNull);
+      await s.checkUpdates({'site': src}, only: s.all);
+      expect(s.lastCheck, isNotNull);
+
+      await s.checkUpdates({'site': FailingSource('site')}, only: c);
+      expect(s.unanswered, isTrue);
+      expect(s.checkDue('start'), isFalse);
+    });
+
     test('when a check is due', () {
       final s = Shelf();
       expect(s.checkDue('off', starting: true), isFalse);
@@ -723,6 +870,22 @@ void main() {
       expect(s.checkDue('6', starting: true), isFalse);
       s.lastCheck = DateTime.now().subtract(const Duration(hours: 7));
       expect(s.checkDue('6'), isTrue);
+    });
+
+    test('titles that could not be checked survive a restart', () async {
+      final s = await opened(), a = FailingSource('a')..error = SourceException('gone', code: 'notFound');
+      await s.load();
+      s.add(Gallery(source: 'a', id: '1', title: 'One', kind: 'series'));
+      await s.checkUpdates({'a': a});
+      final was = s.unchecked['a:1']!;
+      await s.db.flush();
+      final t = await restarted(), now = t.unchecked['a:1']!;
+      expect((now.code, now.asked), ('notFound', true));
+      expect(now.since.difference(was.since).inSeconds, 0);
+      a.error = null;
+      await t.checkUpdates({'a': a});
+      await t.db.flush();
+      expect((await restarted()).unchecked, isEmpty);
     });
 
     test('updates and category choices survive a restart', () async {

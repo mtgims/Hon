@@ -7,8 +7,8 @@ import 'extensions.dart';
 class ExtensionUpdateNotices {
   final Extensions extensions;
 
-  /// Asks about updates that would reach further, for the notice's "Update all".
-  final AskReach? ask;
+  /// Asks about updates that need an OK, for the notice's "Update all".
+  final AskOk? ask;
   ExtensionUpdateNotices(this.extensions, {this.ask});
   final _told = <String>{}, _toldHeld = <String>{};
 

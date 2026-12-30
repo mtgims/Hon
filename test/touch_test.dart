@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math show pow;
 import 'dart:math' show max;
-import 'dart:ui' show PointerDeviceKind;
+import 'dart:ui' show PointerDeviceKind, Tristate;
 
 import 'package:extension_engine/extension_engine.dart' show SiteWait;
 import 'package:flutter/rendering.dart' show RenderParagraph;
@@ -50,7 +50,7 @@ Future<void> start(WidgetTester t, {Size size = const Size(375, 834)}) async {
   });
   app.settings
     ..set('ui.layout', 'touch')
-    ..set('theme.animations', false);
+    ..set('theme.motion', 'off');
   app.settings.tabs = [];
 }
 
@@ -463,7 +463,7 @@ void main() {
   // went back with it and you landed in the library.
   testWidgets("back swipe from a chapter's reader opened in the library returns to the series' page", (t) async {
     await start(t);
-    app.settings.set('theme.animations', true); // predictive back needs the page transitions
+    app.settings.set('theme.motion', 'on'); // predictive back needs the page transitions
     app.sources['ch'] = ChapterSource();
     app.shelf.add(ChapterSource.series);
     await t.pumpWidget(const ReaderApp());
@@ -850,7 +850,7 @@ void main() {
 
   testWidgets('leaving the reader brings the system bars back before the page under it shows', (t) async {
     await start(t);
-    app.settings.set('theme.animations', true); // predictive back and the closing slide
+    app.settings.set('theme.motion', 'on'); // predictive back and the closing slide
     app.settings.set('theme.predictiveBack', true);
     // A gesture-navigation phone.
     t.view.padding = const FakeViewPadding(top: 40, bottom: 48);
@@ -913,7 +913,7 @@ void main() {
   testWidgets('reader: quick taps on the edge turn a page each, even mid-slide', (t) async {
     await start(t);
     app.settings
-      ..set('theme.animations', true)
+      ..set('theme.motion', 'on')
       ..set('reader.pageNumber', true);
     await t.pumpWidget(MaterialApp(
         home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 30),
@@ -979,7 +979,8 @@ void main() {
     expect((await app.history.everything()).values.single.page, 1); // not yet
     await drag.up();
     await settle(t);
-    expect((await app.history.everything()).values.single.page, 5);
+    expect(find.bySemanticsLabel('Page 6 of 6'), findsOneWidget);
+    expect((await app.history.everything()).values.single.page, 1, reason: 'a look at the end is not the place');
 
     app.settings.set('reader.orientation', 'landscape');
     await t.pump();
@@ -1131,7 +1132,7 @@ void main() {
     await start(t, size: const Size(1180, 820));
     app.settings
       ..set('ui.style', 'ios')
-      ..set('theme.animations', true)
+      ..set('theme.motion', 'on')
       ..nav = ['history', 'library', 'settings'];
     for (var i = 0; i < 3; i++) {
       app.history.record(g(i), 2);
@@ -1509,7 +1510,8 @@ void main() {
       await t.tap(find.text('Filters'));
       await t.pumpAndSettle();
       expect(nav.current, 'blacklist');
-      expect(find.text('More'), findsNothing); // the tab names where you are
+      expect(find.text('More'), findsOneWidget, reason: 'the tab keeps its name on a page opened from it');
+      expect(t.getSemantics(find.text('More')).flagsCollection.isSelected, Tristate.isTrue);
       // Search isn't in the default bar: the button searches from Browse.
       await t.tap(find.byTooltip('Search'));
       await t.pumpAndSettle();
@@ -1525,6 +1527,11 @@ void main() {
       t.view.physicalSize = const Size(393, 852);
       await t.pumpAndSettle();
       expect(find.byType(NavigationBar), findsOneWidget);
+      nav.go('settings');
+      await t.pumpAndSettle();
+      expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('More')), findsOneWidget);
+      expect(find.descendant(of: find.byType(NavigationBar), matching: find.text('Settings')), findsNothing);
+      expect(t.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex, 4);
       await t.pumpWidget(const SizedBox());
     });
 
@@ -1971,7 +1978,7 @@ void main() {
       var loads = 0;
       Future<Neighbour?> neighbours(Gallery g, int d) async => d < 0 || g.id == '2'
           ? null
-          : (
+          : Neighbour(
               label: 'Chapter 2',
               load: () async {
                 loads++;

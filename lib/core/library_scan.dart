@@ -5,6 +5,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'disk.dart';
 import 'library_item.dart';
 import 'local_pages.dart';
 import 'models.dart';
@@ -49,7 +50,7 @@ LibraryItem itemOf(Fact f, String root, {Gallery? g}) {
           pages: f.pages);
   // It holds pages, whatever its info.json says.
   if (g.isSeries) g.kind = 'gallery';
-  return LibraryItem(g, f.path, f.added, first: f.first, stamp: f.stamp);
+  return LibraryItem(g, f.path, f.added, first: f.first, stamp: f.stamp, isArchive: f.kind == FactKind.archive);
 }
 
 /// The series [f] is, dated by its [chapters], so saving the cover later doesn't make it look
@@ -58,7 +59,7 @@ LibraryItem seriesOf(Fact f, List<LibraryItem> chapters, {Gallery? g}) {
   g ??= _details(f) ?? Gallery(source: 'local', id: p.basename(f.path), title: p.basename(f.path), kind: 'series');
   if (!chapters.any((c) => c.unchanged)) sortChapters(chapters, g);
   return LibraryItem(g, f.path, chapters.map((c) => c.added).reduce((a, b) => a.isAfter(b) ? a : b),
-      art: f.art == null ? null : File(f.art!), chapters: chapters, stamp: f.stamp);
+      art: f.art == null ? null : File(f.art!), chapters: chapters, stamp: f.stamp, isArchive: false);
 }
 
 /// What the library already knows about a path: [chapters] is how many a series has, -1 for
@@ -277,7 +278,7 @@ bool _settled(Iterable<FileStat> all) {
 
 String? _text(File f) {
   try {
-    return f.readAsStringSync();
+    return readText(f);
   } on FileSystemException {
     return null;
   }
@@ -373,11 +374,11 @@ void _tidy(String src, Gallery inside, ZipPage? first) {
   try {
     final json = File('$src.json');
     if (json.existsSync()) {
-      if (Gallery.decode(json.readAsStringSync())?.key == inside.key) json.deleteSync();
+      if (Gallery.decode(readText(json))?.key == inside.key) json.deleteSync();
     }
     final cover = File('$src.cover');
     if (first != null && cover.existsSync() && cover.lengthSync() == first.size) {
-      if (listEquals(readZipPage(first), cover.readAsBytesSync())) cover.deleteSync();
+      if (listEquals(readZipPage(first), readFile(cover))) cover.deleteSync();
     }
   } on Object {
     // Leave anything that can't be checked.

@@ -94,6 +94,8 @@ class Net {
     return _transport ??= make == null || proxy.isNotEmpty ? dart : RoutedTransport(make(), dart);
   }
 
+  Future<WebSocket> socket(Uri uri) => openSocket(uri, proxy: proxy);
+
   /// Drops pooled connections after the proxy or the client changes.
   void reset() {
     _transport?.close();

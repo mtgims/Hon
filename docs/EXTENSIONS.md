@@ -76,7 +76,12 @@ when a repo has a higher one, in SemVer order, so raise it with every change you
   a feed, a setting, sign-in.
 - **Major** (`1.2.3` → `2.0.0`): something users had stops working as before: item ids change
   (their library and history lose track), a setting or filter is removed or means something
-  else, or the extension now needs a newer `api`.
+  else, or the extension now needs a newer `api`. Hon asks before installing one, even when
+  updates install by themselves.
+
+Hon keeps the version before the last update, so a user can go back to it; the one they left isn't
+offered again, only a higher one. `host.storage` isn't rolled back, so older code may find what
+newer code wrote there.
 
 ## Items
 
@@ -90,7 +95,9 @@ Everything Hon shows is an item:
   // Every other name the site lists, each a string or { title, lang }; Hon searches other
   // sources with them to find the same title there.
   altTitles: [{ title: '나 혼자만 레벨업', lang: 'ko' }, { title: 'Solo Leveling', lang: 'en' }],
-  thumb: 'https://…',           // or { url, headers }
+  thumb: 'https://…',           // or { url, headers }; small, for lists
+  // The same picture larger, if the site has one; Hon loads it only where the cover is large (Hon 1.5).
+  cover: 'https://…',
   url: 'https://example.com/g/123/abc/',   // the item's page on the site
   kind: 'gallery',              // 'gallery' (default), 'series' or 'image'
   pages: 24,

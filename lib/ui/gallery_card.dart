@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -14,10 +15,12 @@ import '../core/models.dart';
 import '../core/l10n.dart';
 import '../core/settings.dart' show Settings;
 import '../core/summaries.dart' show TitleSummary;
+import '../core/work.dart' show Stop;
 import '../sources/source.dart';
 import 'rule_editor.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
+import 'linked_ui.dart';
 import 'beside.dart' show Pick;
 import 'detail_screen.dart';
 import 'reader_screen.dart';
@@ -58,18 +61,10 @@ Future<void> openReader(BuildContext context, Gallery g, {LibraryItem? item, Spo
 /// The reader for [g], once its pages are known.
 Future<Widget> readerFor(Gallery g, {LibraryItem? item, Spot? at}) async {
   if (g.isSeries) return seriesReader(item?.gallery ?? g);
-  List<LocalPage>? pages;
-  if (item != null) {
-    try {
-      pages = await app.library.pages(item);
-    } catch (e) {
-      throw ReaderProblem(tr('Could not open: {error}', {'error': e}));
-    }
-    if (pages.isEmpty) throw ReaderProblem(tr('No images found in this gallery'));
-  }
-  await app.history.loadSeries(g.seriesKey);
+  final pages = item == null ? null : await app.readingOn.saved(item);
+  await app.openSeries(g.seriesKey);
   final spot = at ?? leftAt(g), saved = app.chapters.savedSeries(g.key);
-  return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? neighbourChapter : null);
+  return ReaderScreen(g, pages: pages, start: spot.page, within: spot.within, chapters: g.chapter.isNotEmpty || saved != null ? app.readingOn.find : null, ending: app.readingOn.ending);
 }
 
 /// Where [g] opens: where it was left, unless the user wants the start.
@@ -86,20 +81,20 @@ void queueDownloads(BuildContext context, Iterable<Gallery> gs) {
 
 void hideGalleries(BuildContext context, Iterable<Gallery> gs) {
   final before = app.settings.rules;
-  app.settings.rules = [
+  final after = app.settings.rules = [
     ...before,
     for (final g in gs) BlRule(field: BlField.id, pattern: g.id, sources: {g.source}, list: tr('Hidden galleries')),
   ];
   toast(context, plural(gs.length, 'Gallery hidden', '{n} galleries hidden'),
-      undo: () => app.settings.rules = before);
+      undo: () => app.settings.editRules(after, before));
 }
 
 /// Search it, or add it to a blacklist.
 Future<void> showTagMenu(BuildContext context, Tag t, String source, {Offset? at}) {
   void quick(BlAction a) {
     final before = app.settings.rules;
-    app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
-    toast(context, tr('“{tag}” added to your filters ({action})', {'tag': t.key, 'action': tr(a.name, const {}, 'action')}), undo: () => app.settings.rules = before);
+    final after = app.settings.rules = [...before, BlRule(pattern: t.key, action: a)];
+    toast(context, tr('“{tag}” added to your filters ({action})', {'tag': t.key, 'action': tr(a.name, const {}, 'action')}), undo: () => app.settings.editRules(after, before));
   }
 
   return showActions(context, at: at, [
@@ -207,7 +202,7 @@ Future<void> showGalleryMenu(BuildContext context, Gallery g,
       const MenuAct.divider(),
       if (!Platform.isAndroid && !Platform.isIOS)
         MenuAct(tr('Open folder'), () => launchUrl(Uri.directory(it.isArchive ? File(it.path).parent.path : it.path)), icon: Icons.folder_open),
-      MenuAct(tr('Delete from disk…'), () async {
+      if (!it.linked) MenuAct(tr('Delete from disk…'), () async {
         await deleteItem(context, it);
         if (ownPage && context.mounted && it.gallery.source == 'local' && !app.shelf.contains(it.gallery)) await Navigator.of(context).maybePop();
       }, icon: Icons.delete_outline, danger: true),
@@ -292,7 +287,10 @@ class GalleryCover extends StatelessWidget {
   final LibraryItem? item;
   final double width; // when the box doesn't give one
   final BoxFit fit;
-  const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover});
+
+  /// Drawn large: with the source's larger picture once it's in.
+  final bool large;
+  const GalleryCover(this.g, {super.key, this.item, required this.width, this.fit = BoxFit.cover, this.large = false});
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +306,7 @@ class GalleryCover extends StatelessWidget {
               filterQuality: FilterQuality.medium,
               errorBuilder: (_, _, _) => const NoCover());
         });
-    return ColoredBox(
+    final cover = ColoredBox(
       color: p.raised,
       child: it != null
           ? FutureBuilder<LocalPage?>(
@@ -316,10 +314,120 @@ class GalleryCover extends StatelessWidget {
               initialData: app.library.lastCover(it),
               builder: (_, f) => f.data != null
                   ? img(pageImage(f.data!))
-                  : f.connectionState == ConnectionState.done ? const NoCover() : const SizedBox())
+                  : f.connectionState != ConnectionState.done ? const SizedBox()
+                  : it.linked && g.thumb.isNotEmpty ? img(AppImage.url(g.thumb, source: g.source)) : const NoCover())
           : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
+    return large ? LargeCover(g, item: it, fit: fit, find: true, child: cover) : cover;
   }
+}
+
+/// [child], the cover [g] has, until its source's larger picture is in and may be shown.
+class LargeCover extends StatefulWidget {
+  const LargeCover(this.g, {super.key, this.item, required this.fit, this.find = false, this.ready = true, required this.child});
+  final Gallery g;
+  final LibraryItem? item;
+  final BoxFit fit;
+
+  /// Asks the source for the larger picture's address when the library doesn't have it.
+  final bool find;
+
+  /// Whether [g] is all there is to know of the title, enough to look for it elsewhere.
+  final bool ready;
+  final Widget child;
+
+  @override
+  State<LargeCover> createState() => _LargeCoverState();
+}
+
+class _LargeCoverState extends State<LargeCover> {
+  var _may = false;
+  var _stop = Stop();
+  Timer? _finding;
+
+  @override
+  void initState() {
+    super.initState();
+    _ask();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _find();
+  }
+
+  /// Once it has been on screen a moment: not for covers only swiped past.
+  void _find() {
+    _finding?.cancel();
+    if (!widget.ready || !TickerMode.valuesOf(context).enabled) return;
+    _finding = Timer(const Duration(milliseconds: 600), () async {
+      final stop = _stop;
+      if (widget.find && widget.g.cover.isEmpty) await app.largeCovers.find(widget.g, stop: stop);
+      if (!mounted || stop.stopped || context.size == null) return;
+      final px = context.size!.width * MediaQuery.devicePixelRatioOf(context);
+      await app.catalogueCovers.find(app.shelf[widget.g.seriesKey]?.gallery ?? widget.g, widget.item, px, stop: stop);
+    });
+  }
+
+  @override
+  void didUpdateWidget(LargeCover old) {
+    super.didUpdateWidget(old);
+    final a = old.g, b = widget.g;
+    if (old.ready != widget.ready) _find();
+    if (a.key == b.key && a.cover == b.cover && a.thumb == b.thumb && old.item?.art?.path == widget.item?.art?.path && (old.item == null) == (widget.item == null)) return;
+    _stop.stop();
+    _stop = Stop();
+    _ask();
+    _find();
+  }
+
+  void _ask() {
+    final stop = _stop;
+    switch (app.largeCovers.mayReplace(widget.g, widget.item, stop: stop)) {
+      case final bool may:
+        _may = may;
+      case final Future<bool> later:
+        _may = false;
+        later.then((may) {
+          if (mounted && !stop.stopped && may) setState(() => _may = true);
+        });
+    }
+  }
+
+  @override
+  void dispose() {
+    _finding?.cancel();
+    _stop.stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final g = widget.g;
+    if (!_may) return widget.child;
+    final sources = g.cover.isEmpty || g.cover == g.thumb
+        ? widget.child
+        : _over(widget.child, AppImage.url(g.cover, source: g.source), colorKey: coverKey(g, widget.item));
+    return ListenableBuilder(
+      listenable: Listenable.merge([app.catalogueCovers, app.settings.part('detail.largePicture'), app.settings.part('catalogue.on')]),
+      builder: (_, _) => switch (app.catalogueCovers.of(g)) {
+        final url? => _over(sources, AppImage.url(url)),
+        null => sources,
+      },
+    );
+  }
+
+  /// [image] once it's in; [below] until then, and when it can't be had.
+  Widget _over(Widget below, AppImage image, {String? colorKey}) => LayoutBuilder(
+      builder: (context, box) => CoverImage(
+            BoxImage.of(context, image, box.biggest, widget.fit),
+            fit: widget.fit,
+            colorKey: colorKey,
+            gaplessPlayback: true,
+            frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : below,
+            errorBuilder: (_, _, _) => below,
+          ));
 }
 
 /// "36 left", or what there is of one not started.
@@ -510,15 +618,17 @@ class _GalleryCardState extends State<GalleryCard> {
     // Over the cover there's room to say it under the title.
     final line = layout == 'overlay' && s.b('grid.badgeUnread') && widget.summary != null && !blurred ? howFar(g, widget.summary!) : '';
     final counts = line.isNotEmpty;
-    final ribbon = s.b('grid.ribbon') ? widget.summary?.part ?? 0 : 0.0;
-    if (ribbon > 0 && widget.row == null) cover = CustomPaint(foregroundPainter: RibbonPainter(ribbon, p.s.primary), child: cover);
     final unread = !counts && s.b('grid.badgeUnread') && g.isSeries && (left ?? 0) > 0;
     final done = g.isSeries && left == 0 && !s.b('grid.badgeDone');
     final badges = <Widget>[
+      if (widget.item?.linked ?? false)
+        ListenableBuilder(
+            listenable: app.linked,
+            builder: (_, _) => switch (app.linked.missing(g.seriesKey)) { final gone? => _badge('', icon: missingIcon(gone)), null => const SizedBox.shrink() }),
       if (unread) _badge('$left', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
         _InLibrary(g, child: _badge('', icon: Icons.bookmark)),
-      if (s.b('grid.badgeSaved') && saved) _badge('', icon: Icons.download_done),
+      if (s.b('grid.badgeSaved') && saved && !(widget.item?.linked ?? false)) _badge('', icon: Icons.download_done),
       // One chapter count: what's left to read, else the total.
       if (s.b('grid.badgePages') && g.isSeries && (!counts || left == 0) && !unread && !done) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && !g.isSeries && !counts && g.pages > 0) _badge('${g.pages}p'),
@@ -594,7 +704,7 @@ class _GalleryCardState extends State<GalleryCard> {
           )
         else
           cover,
-        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: widget.summary != null && s.b('grid.ribbon') ? WrapAlignment.start : WrapAlignment.end, children: badges)),
+        Positioned(top: 2, right: 6, left: 2, child: Wrap(alignment: WrapAlignment.end, children: badges)),
         if (widget.note != null) Positioned(left: 2, bottom: 6, child: _badge(widget.note!)),
         if (quick != null) Positioned(right: 6, bottom: 6, child: quick),
       ]);
@@ -654,35 +764,6 @@ class _GalleryCardState extends State<GalleryCard> {
       const SingleActivator(LogicalKeyboardKey.numpadEnter): _read,
     }, child: card);
   }
-}
-
-/// A bookmark ribbon hanging down a cover as far as its title is read.
-class RibbonPainter extends CustomPainter {
-  const RibbonPainter(this.part, this.color, {this.width = 12, this.right = 10});
-
-  /// 0 to 1; nothing at 0.
-  final double part;
-  final Color color;
-  final double width, right;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (part <= 0) return;
-    final least = width * 1.5;
-    final h = part >= 1 ? size.height : least + part * (size.height * .7 - least), l = size.width - right - width;
-    canvas.drawPath(
-        Path()
-          ..moveTo(l, 0)
-          ..lineTo(l + width, 0)
-          ..lineTo(l + width, h)
-          ..lineTo(l + width / 2, h - width * .38)
-          ..lineTo(l, h)
-          ..close(),
-        Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(RibbonPainter old) => old.part != part || old.color != color || old.width != width || old.right != right;
 }
 
 /// [child] while [g] is in the library. Rebuilt only when that flips: the shelf changes for

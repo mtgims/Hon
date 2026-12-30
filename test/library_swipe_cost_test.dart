@@ -34,7 +34,7 @@ Future<({int builds, Map<String, int> layouts})> measure(WidgetTester t, Future<
 void main() {
   testWidgets('a swipe that starts while the last one is still sliding moves on from the category it slid to', (t) async {
     await l.start(t);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     final a = app.shelf.addCategory('A'), b = app.shelf.addCategory('B'), c = app.shelf.addCategory('C');
     for (var i = 0; i < 9; i++) {
       app.shelf.add(l.single('x$i', 'Title $i'), categories: [[a, b, c][i % 3].id]);
@@ -80,7 +80,7 @@ void main() {
 
   testWidgets('a category swipe moves the lists without laying out or rebuilding the page', (t) async {
     await l.start(t);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     final fmc = app.shelf.addCategory('FMC');
     for (var i = 0; i < 6; i++) {
       app.shelf.add(l.single('x$i', 'Title $i'), categories: [if (i < 2) fmc.id]);
@@ -119,7 +119,7 @@ void main() {
 
   testWidgets('a swipe finds both categories ready, and reading counts only its own series again', (t) async {
     await l.start(t);
-    app.settings.set('theme.animations', true);
+    app.settings.set('theme.motion', 'on');
     final fmc = app.shelf.addCategory('FMC'), manhwa = app.shelf.addCategory('Manhwa');
     final added = [for (var i = 0; i < 60; i++) l.series('s$i', 'Title $i', chapters: 150)];
     for (final (i, g) in added.indexed) {

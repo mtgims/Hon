@@ -47,7 +47,7 @@ void main() {
     testWidgets('a double-tap zooms in and out over several frames, the spot under the finger still ($mode)', (t) async {
       await start(t);
       app.settings
-        ..set('theme.animations', true)
+        ..set('theme.motion', 'on')
         ..set('reader.mode', mode);
       await t.pumpWidget(reader());
       await calm(t);
@@ -78,7 +78,7 @@ void main() {
     testWidgets('a finger that lands while it zooms finds it done, and animations off zoom at once ($mode)', (t) async {
       await start(t);
       app.settings
-        ..set('theme.animations', true)
+        ..set('theme.motion', 'on')
         ..set('reader.mode', mode);
       await t.pumpWidget(reader());
       await calm(t);
@@ -90,7 +90,7 @@ void main() {
       expect(drawn(t, mode).scale, closeTo(2.5, .001));
       await finger.cancel();
       await t.pump(const Duration(seconds: 1));
-      app.settings.set('theme.animations', false);
+      app.settings.set('theme.motion', 'off');
       await t.pump();
       await doubleTap(t, middle);
       expect(drawn(t, mode).scale, closeTo(1, .001));
@@ -102,7 +102,7 @@ void main() {
     late List<String> modes;
     Future<void> open(WidgetTester t) async {
       await start(t);
-      app.settings.set('theme.animations', true);
+      app.settings.set('theme.motion', 'on');
       modes = [];
       final m = t.binding.defaultBinaryMessenger;
       m.setMockMethodCallHandler(SystemChannels.platform, (c) async {
@@ -260,7 +260,7 @@ void main() {
     await start(t);
     final files = await end.pages(t);
     Future<Neighbour?> neighbours(Gallery g, int d) async =>
-        d < 0 || g.key == end.second.key ? null : (label: 'Chapter 0', load: () async => (gallery: end.second, pages: files));
+        d < 0 || g.key == end.second.key ? null : Neighbour(label: 'Chapter 0', load: () async => (gallery: end.second, pages: files));
     app.settings.pickMode(end.first, 'webtoon', tall: true);
     await t.pumpWidget(MaterialApp(home: ReaderScreen(end.first, pages: files, chapters: neighbours)));
     await end.load(t);

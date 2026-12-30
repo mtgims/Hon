@@ -39,7 +39,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 Versions (semver.org): MAJOR.MINOR.PATCH. What Hon promises to keep working, its public API:
 the library on disk (folders, CBZ, info.json), the extension protocol (`api` in docs/EXTENSIONS.md),
-and the files it exports and imports (settings, rules, backups).
+and the files it exports and imports (settings, rules, the library, and full backups:
+`.honbackup`, whose format is in lib/core/backup.dart with a version of its own).
 - MAJOR: one of those stops working as before: an old library, extension or export needs
   converting or is refused. Also bump `api` if it's the extension protocol.
 - MINOR: something new that leaves those working (new features, settings, protocol additions an
@@ -64,21 +65,34 @@ and the files it exports and imports (settings, rules, backups).
 - **Extensions on computers.** In a wide window, repos and updates are beside your installed extensions, which can be searched.
 - **Keyboard on computers.** Page Up, Page Down, Home and End scroll any page, Escape goes back, the menu key opens an item's menu, and Tab moves between the sidebar and the page.
 - **Window size.** On computers Hon opens at the size you left it, maximized or not.
-- **Reading progress on covers.** A ribbon shows how far you've read, and the line under the title how many chapters are left.
+- **Sharper large covers.** The Library's big covers and the title page use a larger picture when the source has one, or else MangaBaka's. Settings › Title page › Large cover pictures keeps to the source's.
+- **Reading progress on covers.** The line under a title says how many chapters are left.
+- **Sync between devices.** Link them in Settings › Sync with a QR code, no account needed. Your library, reading progress, filters, searches and extensions stay the same on all, encrypted. Sign-ins stay on each. On the same Wi-Fi it needs no internet.
+- **Full backup.** Settings › Backup and reset saves your library, history, settings, filters and extensions in one file, without sign-ins. Import it on another device: add it to what's there, or replace it and go back if you change your mind.
+- **Automatic backups.** Hon can save a full backup every day or week to a folder you pick, and keeps the last five. It's off until you turn it on in Settings › Backup and reset.
 - **Import your library from Mihon.** Settings › Backup and reset › Import from Mihon reads a backup made there: titles, categories and read chapters. Hon then finds each title on your sources. For 7 days, Undo takes it all back.
 - **Earlier versions.** Importing a library or settings, undoing an import, or resetting everything keeps what you had. Go back to it in Settings › Backup and reset.
 - **Migrate library.** Library › More › Migrate library finds a better copy of each title, or another source when the old one is gone. You compare both copies before anything moves, and Undo puts everything back.
 - **Catalogue in Browse.** Find manga, manhwa and manhua by what's trending, top rated, recently updated or new. Tap a title and Hon finds its best copy on your sources.
 - **Catalogue tabs.** Filter by genre, tag, author or year and keep the result as a tab. The data comes from [MangaBaka](https://mangabaka.org) and [MangaUpdates](https://www.mangaupdates.com).
 - **Import your own comics.** Library › More › Import files… or Import a folder… reads CBZ, ZIP and folders of images, and groups chapters into series. Your files aren't changed.
+- **Read a folder without copying it.** Import a folder… can leave your files where they are, for a big collection on another drive or an SD card. New chapters join by themselves, and nothing is lost while it's unplugged. Hon never changes those files.
 - **The next chapter follows the last page.** Keep scrolling or turning pages to go on reading. The colors of one page flow into the next, and the chapter's name shows for a moment. Settings › Reader turns either off.
 - **Chapters reopen where you left off.** In continuous scroll that's the exact spot, even halfway down a long page.
 - **Library folder on Android.** Keep it in a Hon folder that file apps can open, in a folder you pick (also on an SD card), or inside the app. Moving it shows the titles done and the time left.
 - **Adult content: Show, Blur or Hide.** New installs ask. Change it in Filters › Adult content.
 - **Filters in Updates and History.** Your filters can hide, blur or dim titles there too. Turn it on in Filters.
 - **Search by other names.** Best versions also looks for a title under its English, romanized and local names.
+- **Go back after an extension update.** Hon keeps the version you had before. If an update breaks something, go back on the extension's page. Hon asks before a big update, even when updates install by themselves.
+- **Turn the page while zoomed in.** At the edge of a zoomed page, one more swipe turns it, and the next page keeps the zoom. Settings › Reader › Keep the zoom on the next page turns that off.
+- **Back to where you were.** After you drag the page slider, a button beside it returns to the page you left. A look at the last page no longer marks the chapter as read.
+- **New chapters at the end.** Near the end of the last chapter, Hon asks its site for a new one and reads on into it. If there is none, it says you're up to date. Settings › Reader › Look for new chapters at the end turns this off.
+- **Missing chapters while reading.** When you read on from chapter 12 into 15, the reader says that 13 and 14 are missing.
+- **Titles that couldn't be checked.** Updates says when a check for new chapters got no answer for some titles. Tap it to see which, why and since when, to try again, or to find another source for them.
+- **Quitting during downloads.** On computers, Hon asks before it closes while downloads aren't finished. Settings › Downloads › Ask before quitting during downloads turns this off.
 
 ### Changed
+- **Animations follow the system.** When your system is set to reduce motion, Hon does too. Settings › Appearance › Animations can still turn them on or off; if you had them off, they stay off.
 - **Cover size.** Three covers across on a phone, four to seven on a tablet or PC. On a phone you can pick 2, 3 or 4 in Settings › Cover grid.
 - **New title pages.** A large cover on top, colors taken from it, and tabs for chapters, details and similar titles.
 - **Read and unread chapters look different.** Unread ones have a dot, read ones are dimmer, and the page you reached is in color.
@@ -95,12 +109,35 @@ and the files it exports and imports (settings, rules, backups).
 - **Font on Linux.** Hon uses your desktop's font.
 - **Menus on computers open at once.** Right-click menus and the ones on buttons no longer unfold.
 - **Selecting on computers.** What you can do with the titles or chapters selected is in a small bar over the bottom of the list, so the list no longer moves down.
+- **New installs follow your device's theme.** Light or dark, as the rest of your phone or computer. If you already use Hon, it stays as it is; Settings › Appearance › Theme changes it.
+- **The More tab keeps its name.** It no longer turns into Settings or Downloads while you're there.
+- **Browse from an empty Library.** With nothing in it yet, a button leads to Browse, above the ones for importing.
 
 ### Removed
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- When Hon can't start, it says why instead of staying blank, with buttons to try again, open its data folder or copy the details.
+- A favorite whose files you deleted no longer comes back by itself with “Download new favorites on start”. To get those again, turn on Download deleted favorites again in Settings › Downloads.
+- Searches in the Library, History, Settings, Filters and your lists of sources and extensions no longer need accents: “pagina” finds “Página”. The Library sorts “Águila” under A.
+- A saved chapter that its site no longer lists stays at its number, instead of going after the last chapter.
+- One chapter with a wrong number, like 6235 after 640, no longer makes Hon report thousands of missing chapters.
+- A source that is down no longer keeps the check for new chapters running: after three titles in a row fail, Hon leaves its others for the next check.
+- A check for new chapters without internet no longer counts as done: Updates says that no source answered, and Hon tries again within half an hour. Checking one category no longer puts off the check of the whole library.
+- With thousands of filter rules, Browse, searches and the Library no longer freeze while titles are checked against them, and on phones the Filters page no longer freezes either.
+- On Android, volume buttons set to turn pages do so right away, and still do after leaving Hon and coming back: before, they changed the volume until something was typed. Keyboards had the same problem.
+- Holding a key or a volume button to turn pages stops at the chapter's end instead of running through the next chapter and marking it read.
+- On a computer, turning the page while zoomed in no longer leaves the mouse wheel and swipes without effect.
+- Turning back quickly in the reader no longer flashes black: the pages before are kept ready too, not only the ones ahead.
 - One slow site no longer holds up a whole search: the others go on, and its results join when they come.
+- Downloads fetch a page again when it arrives cut off, instead of saving half a picture. If the site itself only has half, the download says which page.
+- When the disk is full, downloads pause once and say so, instead of failing one after another. The pages already saved stay.
+- Reading right to left, a tap on the left side goes on and one on the right goes back. Sides you had swapped yourself stay as they are, and Settings › Reader turns this off.
+- When a page is bigger than the screen, Next and the mouse wheel show the rest of it before turning it. Settings › Reader turns this off.
+- With two pages side by side, a drawing across two pages is shown alone and whole, and the pages after it pair up correctly.
+- A look back at a chapter you had already read no longer changes where Continue goes.
+- Comics you import that are marked right to left in their file open that way.
+- Chapters you read stay read when a site lists them again under new addresses, and they no longer count as new.
 - Loading a very thin page no longer squeezes text over the pages around it.
 - Searching all sources no longer stutters as results come in.
 - Hon opens much sooner with many extensions installed.
@@ -136,9 +173,11 @@ and the files it exports and imports (settings, rules, backups).
 - After moving a title to another source, Continue no longer opens a chapter you had finished.
 - On Android, files another app has just saved can be imported; some were read as empty.
 - Choosing the wrong file in Import settings no longer resets your settings.
+- Hon no longer freezes while it waits for a slow drive, such as an external one that has to wake up first.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.
+- In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
 - The library and the reading history are in `hon.db` instead of `library.json` and `history.json`. Both are brought in once and left as they were, so an older Hon still opens them; changes it makes come in again at the next start. New categories get ids that can't clash with an older Hon's.
@@ -168,11 +207,13 @@ and the files it exports and imports (settings, rules, backups).
 - `Extension` takes its code as `load`, called when its engine first starts; `Extensions.load` builds each source from its saved manifest and checks the files with one listing.
 - The Linux runner passes the desktop font's family (`--hon-ui-font=`), and the theme asks for it alone, with no fallback families. `--dart-define=HON_STARTUP=true` logs startup to the first frame.
 - `Db` (`lib/core/db.dart`): SQLite 3.55.0, built from the amalgamation in `third_party/sqlite` through the `sqlite3` package's build hook, on its own isolate. Writes are batched in one transaction, fail and retry like `JsonFile`, and a damaged file is set aside for the daily `.bak`. History keeps only each series' last reading in memory; a series' readings are read from `hon.db` when something needs them (its page, the reader, Updates, automatic downloads), and every title's unread count, downloads outside the library included, is worked out there (`Summaries`). `Db.change` and `Db.flush` keep their order in the database isolate's zone, so writes no longer wait behind a change.
+- `LinkedFolders` (`lib/core/linked_folders.dart`) reads titles where they are: `walkFolder` lists folders on four isolates and opens only a title's first archive; what was read is kept in `library-index.db`, which titles there are in `hon.db` (`linked_folders`, `linked_titles`: schema 5). A later look skips folders whose file names are the same.
 - The library's chapter lists live in hon.db (`chapters`); each title's unread count, chapter count and languages are worked out on the database's isolate and kept (`summary`), marked stale in the same transaction as a reading or chapter list that changes them. `RawJson` is gone.
 - A Retry-After is kept as sent, a day at most. `SiteLimits.patience` (5 min) is the longest one a request waits out: past it the request fails with `SiteWait` without being sent (`AskedToWait` from `Net`, code `limit` for an extension's `host.fetch`), and `Source.asksToWaitUntil` says until when.
 - `Source.heldBack` tells how long a source's own rate limits held Hon's requests back, and `Stop.within(held:)` leaves that out of a limit, up to as long again: Hon's queue isn't the site's slowness. Checkup reports mark a checkup that isn't over as `unfinished`.
 - `MihonBackup` (`lib/core/mihon_backup.dart`) reads a `.tachibk`, and `App.importMihon` adds it in one transaction with a record in `hon.db`'s `meta` that its undo reads, also after a restart or once titles moved on. The schema stays at 4.
 - `pickFile` (`lib/platform/pick_files.dart`) is the one way to pick a single file: on Android it reads to the end, since the size other apps state can be 0.
+- Files are read and written through `lib/core/disk.dart` or async calls: `readIntoSync`, `writeFromSync` and what is built on them stop every isolate while they wait for the disk. `test/architecture_test.dart` refuses them.
 
 ## [1.4.1] - 2026-12-17
 

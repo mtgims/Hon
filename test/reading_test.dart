@@ -28,7 +28,7 @@ class _Series {
     final i = numberOf(from) + d;
     finds.add((numberOf(from), d));
     if (i < 1 || i > n) return null;
-    return (
+    return Neighbour(
       label: 'Chapter $i',
       load: () async {
         loads.add(i);
@@ -45,8 +45,8 @@ class _Series {
     spots.add((page, within));
   }
 
-  Reading open(int i, {int start = 0, bool Function()? runOn}) =>
-      Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn);
+  Reading open(int i, {int start = 0, bool Function()? runOn, FindEnding? ending}) =>
+      Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn, ending: ending);
 }
 
 Future<void> idle() => Future<void>.delayed(Duration.zero);
@@ -101,6 +101,106 @@ void main() {
     r.show(r.slotOf(r.chapter, 3));
     expect(s.recorded, [(1, 1), (1, 4)]);
     expect(r.page, 3);
+  });
+
+  test("a jump to the chapter's end is a look: not the place, nor read, until the reader goes on", () async {
+    final s = _Series(2), r = s.open(1, start: 1);
+    r.arrange(paged: true);
+    await idle();
+    s.recorded.clear();
+    r.jumpTo(4);
+    r.recordWithin();
+    expect(r.page, 4);
+    expect(s.recorded, isEmpty);
+    r.jumpBack();
+    expect((r.page, r.jumpedFrom), (1, null));
+    expect(s.recorded, [(1, 1)]);
+
+    r.jumpTo(4);
+    await idle();
+    await idle();
+    s.recorded.clear();
+    r.show(r.at + 1);
+    expect(s.recorded, [(1, 4), (2, 0)], reason: 'read on into the next chapter from there');
+    expect(r.jumpedFrom, isNull);
+  });
+
+  test('a jump elsewhere is the place, and goes back to where the first one left from', () async {
+    final s = _Series(1, pages: 20), r = s.open(1, start: 3);
+    r.arrange(paged: true);
+    s.recorded.clear();
+    r.jumpTo(9);
+    r.show(r.at + 1);
+    expect(s.recorded, [(1, 9), (1, 10)]);
+    r.jumpTo(15);
+    expect(r.jumpedFrom?.page, 3, reason: 'pages turned and a second jump keep it');
+    r.jumpBack();
+    expect(r.page, 3);
+    r.show(r.at + 1);
+    expect(r.jumpedFrom, isNull, reason: 'turning pages never brings it up');
+    r.jumpTo(5);
+    r.show(r.at - 1);
+    expect(r.jumpedFrom, isNull, reason: 'back on page 4 by itself');
+  });
+
+  test('on the strip, a look at a short last page stays one when it scrolls a little', () async {
+    final s = _Series(1), r = s.open(1, start: 1);
+    r.arrange(paged: false);
+    await idle();
+    s.recorded.clear();
+    r.jumpTo(4);
+    r.show(r.at, within: .6);
+    r.show(r.slots.length - 1, within: .2);
+    r.recordWithin();
+    expect(s.recorded, isEmpty);
+    r.show(r.slotOf(r.chapter, 3), within: .5);
+    expect(s.recorded, [(1, 3)]);
+    r.show(r.slotOf(r.chapter, 4), within: .5);
+    expect(s.recorded.last, (1, 4), reason: 'scrolled to, it is read');
+  });
+
+  test('near the end of the last chapter its site is asked once, and a new chapter is read on into', () async {
+    final s = _Series(2), asked = <int>[];
+    final answer = Completer<Ending>();
+    final r = s.open(1, start: 4, ending: (g, _) {
+      asked.add(s.numberOf(g));
+      return answer.future;
+    });
+    r.arrange(paged: true);
+    await idle();
+    await idle();
+    expect(asked, isEmpty, reason: 'chapter 2 comes after');
+    r.show(r.slotOf(r.chapters.last, 0));
+    await idle();
+    expect(asked, isEmpty, reason: 'four more pages');
+    r.show(r.slotOf(r.chapters.last, 2));
+    r.show(r.slots.length - 1);
+    expect(asked, [2]);
+    expect(r.edge(1).state, EdgeState.finding, reason: 'at the end, it waits for the answer');
+    final third = Gallery(source: 'none', id: 's', title: 'S', kind: 'series', chapter: 'c3', pages: 5);
+    answer.complete(Ending(next: Neighbour(label: 'Chapter 3', load: () async => (gallery: third, pages: null))));
+    await idle();
+    await idle();
+    await idle();
+    expect((r.chapter.label, r.page), ('Chapter 3', 0));
+  });
+
+  test("with nothing newer the end says so, and Retry asks again a site that didn't answer", () async {
+    final s = _Series(1);
+    var answers = [const Ending(silent: 'Site'), const Ending(upToDate: true)];
+    final r = s.open(1, start: 3, ending: (_, _) async => answers.removeAt(0));
+    r.arrange(paged: true);
+    await idle();
+    await idle();
+    expect((r.edge(1).state, r.edge(1).ending?.silent), (EdgeState.none, 'Site'));
+    r.retry(1);
+    await idle();
+    expect(r.edge(1).ending?.upToDate, isTrue);
+    r.show(r.slots.length - 1);
+    r.show(r.slotOf(r.chapter, 0));
+    r.show(r.slots.length - 1);
+    await idle();
+    expect(answers, isEmpty, reason: 'asked no more');
   });
 
   test('a gap counts as the end of the chapter before it', () async {
@@ -190,7 +290,7 @@ void main() {
         start: 1,
         find: (g, d) async => d < 0
             ? null
-            : (label: 'B', load: () async => fail ? throw Exception('offline') : (gallery: Gallery(source: 'none', id: 'b', title: 'B', pages: 2), pages: null)),
+            : Neighbour(label: 'B', load: () async => fail ? throw Exception('offline') : (gallery: Gallery(source: 'none', id: 'b', title: 'B', pages: 2), pages: null)),
         record: (_, _, {within, quiet = false}) {});
     r.arrange(paged: false);
     await idle();
@@ -245,5 +345,27 @@ void main() {
     r.show(r.slotOf(r.chapter, 1));
     await idle();
     expect([for (final (c, p) in r.ahead(3)) '${c.label}:$p'], ['Chapter 1:2', 'Chapter 2:0', 'Chapter 2:1']);
+  });
+
+  test('where pages turn, whole turns load the way the reader goes, and the one turned from stays', () async {
+    final s = _Series(1, pages: 12), r = s.open(1, start: 4);
+    // Each odd one is the strip of the page before it.
+    for (var i = 0; i < 12; i++) {
+      r.measured(r.chapter, i, Size(100, i.isOdd ? 10 : 150));
+    }
+    r.arrange(paged: true, joinStrips: true);
+    await idle();
+    List<int> near(int n) => [for (final (_, p) in r.near(n)) p];
+    expect(near(3), [4, 5, 6, 7, 8, 9, 2, 3]);
+    r.show(r.at - 1);
+    expect(r.page, 2);
+    expect(near(3), [2, 3, 0, 1, 4, 5], reason: 'there is one turn before it');
+    r.show(r.at + 1);
+    expect(near(1), [4, 5, 6, 7, 2, 3]);
+    r
+      ..turnTo(10)
+      ..turnTo(0);
+    expect(near(3), [0, 1, 2, 3, 4, 5], reason: 'a jump to the start is read on from');
+    expect(near(0), isEmpty);
   });
 }

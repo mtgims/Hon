@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'change.dart';
+import 'library_folder.dart' show FolderGone;
 import 'library_index.dart';
 import 'library_item.dart';
 import 'library_scan.dart';
@@ -43,6 +44,7 @@ class Library extends ChangeNotifier with Store {
   /// How anything is written in [root].
   final LibraryWrites writes;
   final LibraryIndex? _index;
+  LibraryIndex? get index => _index;
 
   /// Completes once the index has what the scans so far read.
   Future<void> get indexed => _index?.idle ?? Future.value();
@@ -63,12 +65,49 @@ class Library extends ChangeNotifier with Store {
     if (_holdingAt != at) {
       _holdingAt = at;
       _holding = {
-        for (final s in items)
+        for (final s in [..._linked.values, ...items])
           if (s.isSeries)
             for (final c in s.chapters) c.gallery.key: s,
       };
     }
     return _holding[key];
+  }
+
+  /// Titles in the folders Hon only reads, by key, and the chapters of those opened. They're in
+  /// [byKey] beside what the library's own folder has, which comes first; never in [items].
+  final _linked = <String, LibraryItem>{};
+  LibraryItem? linked(String key) => _linked[key];
+
+  /// Loads a linked series' chapters; set by whoever keeps those folders.
+  Future<void> Function(String seriesKey)? onOpen;
+
+  /// The small cover kept of a linked title.
+  Future<LocalPage?> Function(LibraryItem it)? linkedCover;
+
+  /// Done when [seriesKey]'s saved chapters are in [byKey]: those of a linked series are read when
+  /// it's opened.
+  Future<void> open(String seriesKey) => _linked.containsKey(seriesKey) ? onOpen?.call(seriesKey) ?? Future.value() : Future.value();
+
+  /// Puts linked titles in by key, in the place of those there; null takes one out.
+  void link(Map<String, LibraryItem?> titles) {
+    if (titles.isEmpty) return;
+    final parts = <String>{};
+    for (final MapEntry(:key, value: it) in titles.entries) {
+      final was = it == null ? _linked.remove(key) : _linked[key];
+      if (it != null) _linked[key] = it;
+      parts.add(key);
+      for (final c in was?.chapters ?? const <LibraryItem>[]) {
+        if (identical(_linked[c.gallery.key], c)) _linked.remove(c.gallery.key);
+        if (identical(byKey[c.gallery.key], c)) byKey.remove(c.gallery.key);
+      }
+      if (was != null && identical(byKey[key], was)) byKey.remove(key);
+      for (final c in it?.chapters ?? const <LibraryItem>[]) {
+        _linked[c.gallery.key] = c;
+        byKey.putIfAbsent(c.gallery.key, () => c);
+      }
+      if (it != null) byKey.putIfAbsent(key, () => it);
+    }
+    changed(parts);
   }
 
   Object? _holdingAt;
@@ -212,12 +251,30 @@ class Library extends ChangeNotifier with Store {
         i.gallery.key: i,
       },
     };
+    _linked.forEach((key, it) => byKey.putIfAbsent(key, () => it));
     Telemetry.time('scan.notify', () => changed(moved), () => {'items': now.length, 'parts': moved.length});
   }
 
   /// In reading order, read in place.
   Future<List<LocalPage>> pages(LibraryItem it) async {
     if (it.isSeries) return const [];
+    try {
+      return await _pages(it);
+    } on FileSystemException catch (e) {
+      throw await whyUnread(it.gallery.seriesKey, e);
+    }
+  }
+
+  /// What to say when a file of [seriesKey] failed with [e].
+  Future<Exception> whyUnread(String seriesKey, FileSystemException e) async {
+    if (await linkedAway?.call(seriesKey) case final why?) return why;
+    return e is PathNotFoundException ? FolderGone(e.path ?? '') : e;
+  }
+
+  /// Why the folder a title is read in can't be reached now, if it can't.
+  Future<Exception?> Function(String seriesKey)? linkedAway;
+
+  Future<List<LocalPage>> _pages(LibraryItem it) async {
     if (it.isArchive) return _inIsolate(archivePages, it.path);
     final files = [
       await for (final e in Directory(it.path).list()) if (e is File && isImage(e.path)) e
@@ -235,6 +292,7 @@ class Library extends ChangeNotifier with Store {
   Future<LocalPage?> cover(LibraryItem it) async => _lastCover[it.path] = await _cover(it);
 
   Future<LocalPage?> _cover(LibraryItem it) async {
+    if (it.linked) return linkedCover?.call(it);
     if (it.art case final art?) return FilePage(art);
     if (it.isSeries) return it.chapters.isEmpty ? null : cover(it.chapters.first);
     if (!it.isArchive) return (await pages(it)).firstOrNull;
@@ -256,17 +314,20 @@ class Library extends ChangeNotifier with Store {
   Future<bool> saveArt(String folder, List<int> bytes, String url, {TitleWrite? w}) async {
     if (w == null) return writes.title((w) => saveArt(folder, bytes, url, w: w));
     final ext = imageExt(bytes, url);
-    if (ext.isEmpty || !await Directory(folder).exists() || await hasArt(folder)) return false;
+    if (ext.isEmpty || !_own(folder) || !await Directory(folder).exists() || await hasArt(folder)) return false;
     final tmp = File(p.join(folder, 'cover.part'));
     await tmp.writeAsBytes(bytes, flush: true);
     await tmp.rename(p.join(folder, 'cover.$ext'));
     return true;
   }
 
+  /// Whether [path] is in the library's folder, the only place anything is written or deleted.
+  bool _own(String path) => _roots.any((r) => p.isWithin(r, path));
+
   Future<void> delete(LibraryItem it) => writes.title((_) async {
         // It may have moved, or its series got chapters, while this waited its turn.
         final now = _at(it.path) ?? byKey[it.gallery.key];
-        if (now != null) await _delete(now);
+        if (now != null && !now.linked && _own(now.path)) await _delete(now);
       }, series: it.gallery.seriesKey);
 
   LibraryItem? _at(String path) {
@@ -293,9 +354,9 @@ class Library extends ChangeNotifier with Store {
       byKey[parent.gallery.key] = now;
     }
     items.remove(it);
-    byKey.remove(it.gallery.key);
-    for (final c in it.chapters) {
-      byKey.remove(c.gallery.key);
+    for (final key in [it.gallery.key, for (final c in it.chapters) c.gallery.key]) {
+      byKey.remove(key);
+      if (_linked[key] case final other?) byKey[key] = other;
     }
     unawaited(_index?.save(const [], {it.path, for (final c in it.chapters) c.path}));
     changed({...partsOf(it), if (parent != null) ...partsOf(parent)});
