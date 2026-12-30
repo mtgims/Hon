@@ -435,7 +435,7 @@ class App {
     downloads.chaptersToGet = (s) async {
       await a.openSeries(s.seriesKey);
       return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
-          isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
+          isRead: (c) => history.finished(s.chapterOf(c)), isOpened: (c) => history.of(s.chapterOf(c)) != null, isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key));
     };
     final exe = Platform.resolvedExecutable, image = Platform.environment['APPIMAGE'] ?? '';
     List<String> keep() => [a.root, data, cache];

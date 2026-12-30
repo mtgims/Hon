@@ -128,6 +128,25 @@ void main() {
       expect(ids(en.copyWith(hiddenGroups: {'B'})), ['a1', 'a2', 'o']);
     });
 
+    test('one copy of each chapter: the one read, then the one opened, stays when better copies come', () {
+      const en = ChapterFilter(languages: {'en'}, onePerNumber: true, preferred: {'B'});
+      List<String> opened(Set<String> read, Set<String> open) =>
+          [for (final c in pickChapters(all, en, (c) => c, isRead: (c) => read.contains(c.id), isOpened: (c) => open.contains(c.id), isSaved: (c) => c.id == 'x1')) c.id];
+      expect(opened({}, {}), ['a2', 'x1', 'o']);
+      expect(opened({'a1'}, {}), ['a1', 'a2', 'o']);
+      expect(opened({}, {'a1'}), ['a1', 'a2', 'o']);
+      expect(opened({'b1'}, {'a1', 'b1'}), ['b1', 'a2', 'o']);
+    });
+
+    test('one copy of each chapter: read or downloaded in one copy, the others are not unread or missing', () {
+      const one = ChapterFilter(languages: {'en'}, onePerNumber: true, preferred: {'B'});
+      expect(ids(one.copyWith(read: 'unread'), read: {'a1'}), ['a2', 'o']);
+      expect(ids(one.copyWith(read: 'read'), read: {'a1'}), ['a1']);
+      expect(ids(one.copyWith(saved: 'missing'), saved: {'a1'}), ['a2', 'o']);
+      expect(ids(one.copyWith(saved: 'missing'), saved: {'b1'}, read: {'a1'}), ['a2', 'o'], reason: 'whichever copy it is');
+      expect(ids(one.copyWith(saved: 'saved'), saved: {'a1'}, read: {'b1'}), ['a1'], reason: 'the file, not the copy read online');
+    });
+
     test('defaults come from Settings; a series keeps its own until reset', () {
       final s = app.settings;
       expect(s.chapterFilterFor('x:1').active, isFalse);

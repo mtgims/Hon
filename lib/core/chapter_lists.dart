@@ -94,18 +94,26 @@ class ChapterLists {
   }
 
   final _shown = Expando<({Object settings, Object? read, List<ChapterEntry> list})>();
+  final _copies = Expando<bool>();
 
   /// [of] through the chapter filter. The page, downloads and reading all use this.
   List<ChapterEntry> shown(Gallery series) {
     final all = of(series), f = settings.chapterFilterFor(series.key), last = _shown[all];
-    // Only the read filter looks at the reading, and only at this series'.
-    final read = f.read == 'all' ? null : history.versionOf(series.seriesKey);
+    // Only the read filter and the choice between copies look at the reading, and only at this series'.
+    final byReading = f.read != 'all' || f.onePerNumber && (_copies[all] ??= hasCopies(all, (e) => e.chapter));
+    final read = byReading ? history.standingOf(series.seriesKey) : null;
     if (last != null && last.settings == settings.versionOf(Settings.chapterPart) && last.read == read) return last.list;
     shownWorkedOut++;
-    final list = Telemetry.time('chapters.shown', () => pickChapters(all, f, (e) => e.chapter, isRead: finished, isSaved: (e) => e.item != null), () => {'n': all.length});
+    final list = Telemetry.time('chapters.shown', () => pickChapters(all, f, (e) => e.chapter, isRead: finished, isOpened: (e) => history.of(e.gallery) != null, isSaved: (e) => e.item != null), () => {'n': all.length});
     final shown = identical(list, all) ? all : List<ChapterEntry>.unmodifiable(list);
     _shown[all] = (settings: settings.versionOf(Settings.chapterPart), read: read, list: shown);
     return shown;
+  }
+
+  /// Marks chapters of [series] unread, with the other copies of each: one read would keep it read.
+  void markUnread(Gallery series, Iterable<ChapterEntry> chapters) {
+    final f = settings.chapterFilterFor(series.key), others = otherCopies(of(series), [for (final e in chapters) e.chapter], f, (e) => e.chapter);
+    history.markUnread([for (final e in chapters) e.gallery, for (final e in others) e.gallery]);
   }
 
   final _gaps = Expando<({Object settings, List<(int, int)> gaps})>();

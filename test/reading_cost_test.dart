@@ -161,7 +161,7 @@ void main() {
         source: 'plain', id: id, title: id, kind: 'series',
         chapters: [for (final (cid, n, lang) in chapters) Chapter(id: cid, title: '', number: n, pages: 4, language: lang)]);
     final plain = series('plain', [for (var i = 1; i <= 6; i++) ('$i', i.toDouble(), '')]);
-    // Two uploads of chapter 2, listed out of order.
+    // Two uploads of chapter 2, listed out of order; one is read, so the chapter is.
     final twice = series('twice', [('a', 3, ''), ('b', 2, ''), ('c', 1, ''), ('d', 2, ''), ('e', null, '')]);
     final langs = series('langs', [('1', 1, 'en'), ('2', 1, 'es'), ('3', 2, 'en'), ('4', 2, 'es')]);
     // The reading recorded no page count: the chapter's own says when it's finished.
@@ -197,6 +197,6 @@ void main() {
       final want = g.isSeries ? countUnread(lists[g.seriesKey]!, f, const {}, byKey) : (byKey('', g.pages) ? 0 : 1);
       expect(app.libraryRows.unreadOf(x), want, reason: g.id);
     }
-    expect([for (final x in titles) app.libraryRows.unreadOf(x)], [4, 3, 1, 1, 0, 1]);
+    expect([for (final x in titles) app.libraryRows.unreadOf(x)], [4, 2, 1, 1, 0, 1]);
   });
 }

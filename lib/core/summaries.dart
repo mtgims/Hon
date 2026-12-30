@@ -44,7 +44,7 @@ class Summaries extends ChangeNotifier with Store {
   final Library library;
 
   // Bump when what a summary says, or how it's worked out, changes: every stored one is redone.
-  static const _algorithm = 2;
+  static const _algorithm = 3;
 
   // By series: the summary, and the inputs it was worked out with, or for one read from hon.db
   // (null) what it was worked out with there and whether a write since made it stale.

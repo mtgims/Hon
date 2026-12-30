@@ -618,16 +618,18 @@ class History extends ChangeNotifier with Store {
   void record(Gallery g, int page, {double? within, bool quiet = false}) {
     if (!settings.b('priv.history')) return;
     final at = DateTime.now();
-    var known = false;
+    var known = false, turned = false;
     final now = _edit(g.seriesKey, (m) {
       final old = m[g.chapter];
       known = old != null;
       final e = HistoryEntry(g, page, at, within: within);
       final p = Progress.of(e);
       p.read = e.read = old != null && _finished(old, g.pages) && !_atEnd(p, g.pages);
+      turned = known && _finished(old, g.pages) == _finished(p, g.pages);
       _putFresh(m, e, p);
     });
     if (!now) return;
+    if (turned) _turns.update(g.seriesKey, (n) => n + 1, ifAbsent: () => 1);
     if (quiet && known) {
       _quiet = true;
       db.schedule(after: _whileReading);
@@ -638,6 +640,15 @@ class History extends ChangeNotifier with Store {
   }
 
   bool _quiet = false;
+
+  // Page turns that opened no chapter and finished none, by series.
+  final _turns = <String, int>{};
+
+  /// Moves when the series' readings do, but for page turns within a chapter.
+  Object standingOf(String series) {
+    final (every, changes) = versionOf(series) as (int, int);
+    return (every, changes - (_turns[series] ?? 0));
+  }
 
   void _putFresh(Map<String, Progress> m, HistoryEntry e, Progress p) {
     _fresh[(p.seriesKey, p.chapter)] = e;

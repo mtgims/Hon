@@ -202,6 +202,56 @@ void main() {
     expect(history.versionOf(y.seriesKey), isNot(yv), reason: 'history cleared');
   });
 
+  group('another copy of chapters the user has read', () {
+    Chapter copy(String id, double n, String group, int day, {String lang = 'en'}) =>
+        Chapter(id: id, title: '', number: n, pages: 10, language: lang, groups: [group], posted: DateTime(2026, 1, day));
+    final first = [for (var i = 1; i <= 3; i++) copy('a$i', i.toDouble(), 'A', i)];
+    final before = Gallery(source: 'site', id: 'a', title: 'a', kind: 'series', chapters: first);
+    final after = Gallery(source: 'site', id: 'a', title: 'a', kind: 'series', chapters: [...first, for (var i = 1; i <= 4; i++) copy('b$i', i.toDouble(), 'B', 20 + i)]);
+    List<String> ids(Gallery s) => [for (final e in chapters.shown(s)) e.chapter.id];
+
+    test('leaves them read and Continue where it was; the new ones go by the usual choice', () {
+      history
+        ..record(before.chapterOf(first[0]), 9)
+        ..record(before.chapterOf(first[1]), 4);
+      expect(ids(after), ['a1', 'a2', 'b3', 'b4']);
+      expect(chapters.finishedCount(after), 1);
+      expect((chapters.progress(after).at?.entry.chapter.id, chapters.progress(after).at?.spot.page), ('a2', 4));
+    });
+
+    test('is chosen again when a chapter is opened, finished or marked, and not at each page', () {
+      Gallery c(String id) => after.chapterOf(after.chapters.firstWhere((c) => c.id == id));
+      expect(ids(after), ['b1', 'b2', 'b3', 'b4']);
+      history.record(c('a2'), 0);
+      expect(ids(after), ['b1', 'a2', 'b3', 'b4'], reason: 'opened');
+      final n = chapters.shownWorkedOut;
+      for (var page = 1; page < 9; page++) {
+        history.record(c('a2'), page, quiet: true);
+        chapters.shown(after);
+      }
+      history.settle();
+      chapters.shown(after);
+      expect(chapters.shownWorkedOut, n);
+      history.record(c('b2'), 9);
+      expect(ids(after), ['b1', 'b2', 'b3', 'b4'], reason: 'the other one finished');
+      history
+        ..record(c('a1'), 0)
+        ..record(c('b1'), 0);
+      expect(ids(after).first, 'b1', reason: 'both opened');
+      history.record(c('a1'), 9, quiet: true);
+      expect(ids(after).first, 'a1', reason: 'finished by turning its last page');
+    });
+
+    test('a chapter marked unread is unread, though several copies were read', () {
+      history.markRead([for (final c in after.chapters) after.chapterOf(c)]);
+      chapters.markUnread(after, [chapters.shown(after).first]);
+      expect([for (final e in chapters.shown(after)) chapters.finished(e)], [false, true, true, true]);
+      settings.set('chapters.onePerNumber', false);
+      chapters.markUnread(after, [chapters.of(after).firstWhere((e) => e.chapter.id == 'a2')]);
+      expect([for (final e in chapters.shown(after)) if (e.chapter.number == 2) chapters.finished(e)], [false, true], reason: 'each copy on its own');
+    });
+  });
+
   test('gaps are the numbers the site skips, in the languages the filter shows', () {
     final s = series('a', [ch('c1', 1, lang: 'en'), ch('c2', 2, lang: 'es'), ch('c5', 5, lang: 'en')]);
     expect(chapters.gaps(s), [(3, 4)]);

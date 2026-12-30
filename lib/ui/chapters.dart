@@ -51,8 +51,8 @@ List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel)
       if (e.item == null && src != null && app.chapters.notQueued(e)) e.gallery,
   ];
   return [
-    BarAction(Icons.done_all, tr('Mark as read'), () => markChapters(context, picked, read: true, sel: sel)),
-    BarAction(Icons.remove_done, tr('Mark as unread'), () => markChapters(context, picked, read: false, sel: sel)),
+    BarAction(Icons.done_all, tr('Mark as read'), () => markChapters(context, series, picked, read: true, sel: sel)),
+    BarAction(Icons.remove_done, tr('Mark as unread'), () => markChapters(context, series, picked, read: false, sel: sel)),
     if (missing.isNotEmpty)
       BarAction(Icons.download, tr('Download'), () {
         missing.forEach(app.downloads.add);
@@ -63,11 +63,11 @@ List<Widget> chapterActions(BuildContext context, Gallery series, Selection sel)
   ];
 }
 
-void markChapters(BuildContext context, List<ChapterEntry> list, {required bool read, Selection? sel}) {
+void markChapters(BuildContext context, Gallery series, List<ChapterEntry> list, {required bool read, Selection? sel}) {
   if (read && !app.settings.b('priv.history')) {
     return toast(context, tr('History is off in Settings › Privacy, so Hon keeps nothing as read'));
   }
-  read ? app.history.markRead([for (final e in list) e.gallery]) : app.history.markUnread([for (final e in list) e.gallery]);
+  read ? app.history.markRead([for (final e in list) e.gallery]) : app.chapters.markUnread(series, list);
   sel?.clear();
 }
 
@@ -325,9 +325,9 @@ class _ChapterRow extends StatelessWidget {
       if (app.chapters.readable(e)) MenuAct(tr('Read'), () => _read(context, chapterStart), icon: Icons.menu_book, quick: true),
       if (sel != null) MenuAct(tr('Select'), () => sel!.toggle(e.gallery.key), icon: Icons.check_circle_outline, quick: true),
       done
-          ? MenuAct(tr('Mark as unread'), () => markChapters(context, [e], read: false), icon: Icons.remove_done)
-          : MenuAct(tr('Mark as read'), () => markChapters(context, [e], read: true), icon: Icons.done_all),
-      if (earlier.isNotEmpty) MenuAct(tr('Mark earlier ones as read'), () => markChapters(context, earlier, read: true), icon: Icons.playlist_add_check),
+          ? MenuAct(tr('Mark as unread'), () => markChapters(context, series, [e], read: false), icon: Icons.remove_done)
+          : MenuAct(tr('Mark as read'), () => markChapters(context, series, [e], read: true), icon: Icons.done_all),
+      if (earlier.isNotEmpty) MenuAct(tr('Mark earlier ones as read'), () => markChapters(context, series, earlier, read: true), icon: Icons.playlist_add_check),
       if (e.item case final it? when !it.linked) MenuAct(tr('Delete from disk…'), () => deleteItem(context, e.item!), icon: Icons.delete_outline, danger: true),
     ]);
   }

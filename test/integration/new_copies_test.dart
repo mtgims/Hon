@@ -1,6 +1,7 @@
 // A site that lists other uploads and languages of chapters it already had.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/background.dart';
+import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/shelf.dart';
 
@@ -33,6 +34,32 @@ void main() {
     await until(a.downloads, () => a.downloads.tasks.isNotEmpty);
     await settled(a.downloads);
     expect([for (final t in a.downloads.tasks) t.gallery.chapter], ['c4']);
+  });
+
+  test('chapters read stay read in the library, on the title and for downloads when the site adds newer copies', () async {
+    final h = await Harness.start();
+    final a = await h.open();
+    final src = await h.install(a);
+    var s = await src.detail((await src.search(SearchQuery(text: 'Moonlit'))).items.single);
+    a.shelf.add(s);
+    a.history.markRead([s.chapterOf(s.chapters[0]), s.chapterOf(s.chapters[1])]);
+    a.downloads.add(s.chapterOf(s.chapters[0]));
+    await settled(a.downloads);
+    Future<int?> unread() async {
+      a.summaries.of(LibraryTitle(s.key, entry: a.shelf[s.key], item: a.library.byKey[s.key]));
+      await a.summaries.settled();
+      return a.summaries.of(LibraryTitle(s.key, entry: a.shelf[s.key], item: a.library.byKey[s.key]))?.unread;
+    }
+
+    expect(await unread(), 1);
+    h.site.uploads['-second'] = (language: 'en', group: 'Second Scans');
+    await a.shelf.checkUpdates(a.sources);
+    s = await a.shelf.withStoredChapters(a.shelf[s.key]!.gallery);
+    expect(s.chapters, hasLength(6));
+    expect(await unread(), 1);
+    expect([for (final e in a.chapters.shown(s)) a.chapters.finished(e)], [true, true, false]);
+    a.settings.setChapterFilter(s.key, a.settings.chapterFilterFor(s.key).copyWith(saved: 'missing'));
+    expect([for (final c in await a.downloads.chaptersToGet(s)) c.number], [2, 3], reason: 'chapter 1 is on disk');
   });
 
   test('a chapter in Updates goes along to its new address, also after a restart', () async {

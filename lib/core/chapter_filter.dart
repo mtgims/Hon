@@ -152,48 +152,58 @@ extension ChapterFilters on Settings {
 }
 
 /// Keeps order. Chapters without a language are kept whatever the languages: nothing says
-/// they're in another one. One per number keeps a preferred group's, then a saved one, then the
-/// group with the most chapters left, then the newest.
+/// they're in another one. One per number takes a chapter's copies as one: read or saved when any
+/// of them is, and shown as the one read to its end, then one opened, a preferred group's, a saved
+/// one, the group's with the most chapters, the newest. A copy that comes later never makes a
+/// chapter unread.
 List<T> pickChapters<T>(List<T> all, ChapterFilter f, Chapter Function(T) chapter,
-    {required bool Function(T) isRead, required bool Function(T) isSaved}) {
+    {required bool Function(T) isRead, bool Function(T)? isOpened, required bool Function(T) isSaved}) {
   if (!f.active) return all;
-  var out = [
-    for (final e in all)
-      if (_shown(chapter(e), f) &&
-          switch (f.read) { 'unread' => !isRead(e), 'read' => isRead(e), _ => true } &&
-          switch (f.saved) { 'saved' => isSaved(e), 'missing' => !isSaved(e), _ => true })
-        e
-  ];
-  if (!f.onePerNumber) return out;
-  // Most series have one upload per number: nothing to choose between.
-  if (_eachNumberOnce(out, chapter)) return out;
-  final count = <String, int>{};
-  for (final e in out) {
-    count.update(groupKey(chapter(e)), (n) => n + 1, ifAbsent: () => 1);
+  bool wanted(Iterable<T> copies) =>
+      switch (f.read) { 'unread' => !copies.any(isRead), 'read' => copies.any(isRead), _ => true } &&
+      switch (f.saved) { 'saved' => copies.any(isSaved), 'missing' => !copies.any(isSaved), _ => true };
+  final out = [for (final e in all) if (_shown(chapter(e), f)) e];
+  if (!f.onePerNumber || !hasCopies(out, chapter)) return [for (final e in out) if (wanted([e])) e];
+
+  final byNumber = <double, List<int>>{}, inGroup = <String, int>{};
+  for (final (i, e) in out.indexed) {
+    final c = chapter(e);
+    inGroup.update(groupKey(c), (n) => n + 1, ifAbsent: () => 1);
+    if (c.number case final n?) (byNumber[n] ??= []).add(i);
   }
-  final best = <double, int>{}; // number → index in out
-  bool better(int a, int b) {
-    final ca = chapter(out[a]), cb = chapter(out[b]);
-    final pa = f.preferred.contains(groupKey(ca)), pb = f.preferred.contains(groupKey(cb));
-    if (pa != pb) return pa;
-    final sa = isSaved(out[a]), sb = isSaved(out[b]);
-    if (sa != sb) return sa;
-    final na = count[groupKey(ca)]!, nb = count[groupKey(cb)]!;
-    if (na != nb) return na > nb;
-    final ta = ca.posted, tb = cb.posted;
-    if (ta != null && tb != null && ta != tb) return ta.isAfter(tb);
-    return a > b;
+  int first(bool a, bool b) => a == b ? 0 : a ? -1 : 1;
+  int better(int i, int j) {
+    final a = out[i], b = out[j], ca = chapter(a), cb = chapter(b), ga = groupKey(ca), gb = groupKey(cb);
+    int r;
+    // Of those on disk, the one on disk.
+    if (f.saved == 'saved' && (r = first(isSaved(a), isSaved(b))) != 0) return r;
+    if ((r = first(isRead(a), isRead(b))) != 0) return r;
+    if (isOpened != null && (r = first(isOpened(a), isOpened(b))) != 0) return r;
+    if ((r = first(f.preferred.contains(ga), f.preferred.contains(gb))) != 0) return r;
+    if ((r = first(isSaved(a), isSaved(b))) != 0) return r;
+    if ((r = inGroup[gb]!.compareTo(inGroup[ga]!)) != 0) return r;
+    if ((ca.posted, cb.posted) case (final ta?, final tb?) when (r = tb.compareTo(ta)) != 0) return r;
+    return j - i;
   }
 
-  for (var i = 0; i < out.length; i++) {
-    final n = chapter(out[i]).number;
-    if (n == null) continue;
-    final at = best[n];
-    if (at == null || better(i, at)) best[n] = i;
-  }
-  final keep = best.values.toSet();
-  out = [for (var i = 0; i < out.length; i++) if (chapter(out[i]).number == null || keep.contains(i)) out[i]];
-  return out;
+  final keep = <int>{
+    for (final copies in byNumber.values)
+      if (wanted(copies.map((i) => out[i]))) copies.length == 1 ? copies.single : copies.reduce((a, b) => better(b, a) < 0 ? b : a),
+  };
+  return [
+    for (final (i, e) in out.indexed)
+      if (chapter(e).number == null ? wanted([e]) : keep.contains(i)) e,
+  ];
+}
+
+/// Whether [all] has several chapters of one number.
+bool hasCopies<T>(List<T> all, Chapter Function(T) chapter) => !_eachNumberOnce(all, chapter);
+
+/// Of [all], the other copies of those in [these], as [pickChapters] takes them for one.
+List<T> otherCopies<T>(List<T> all, Iterable<Chapter> these, ChapterFilter f, Chapter Function(T) chapter) {
+  if (!f.onePerNumber) return const [];
+  final ids = {for (final c in these) c.id}, numbers = {for (final c in these) ?c.number};
+  return [for (final e in all) if (chapter(e) case final c when numbers.contains(c.number) && !ids.contains(c.id) && _shown(c, f)) e];
 }
 
 // Sites list chapters in order, and numbers that only go one way can't repeat: no set needed.
