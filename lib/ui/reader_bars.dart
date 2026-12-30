@@ -292,6 +292,7 @@ mixin _ReaderBars on _ReaderBase {
                 tooltip: auto ? tr('Stop auto-advance') : tr('Start auto-advance'),
                 icon: Icon(auto ? Icons.pause : Icons.play_arrow),
                 onPressed: _toggleAuto),
+            IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
             if (isDesktop(context))
               IconButton(tooltip: tr('Full screen (F)'), icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
             const SizedBox(width: 8),

@@ -1541,6 +1541,11 @@ Future<void> tourPages(Audit a) async {
   await t.tapAt(t.getCenter(find.byType(ReaderScreen)));
   await settle(t, 4);
   await a.check('Reader › controls');
+  await t.tap(find.byTooltip(tr('Reader settings')).hitTestable().first);
+  await settle(t, 6);
+  await a.check('Reader › settings');
+  root.pop();
+  await settle(t);
   await a.menusHere();
   root.pop();
   await settle(t);

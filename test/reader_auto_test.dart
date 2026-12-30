@@ -1,4 +1,4 @@
-// Auto-advance in continuous mode.
+// Auto-advance in continuous mode, and the reader's settings on computers.
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -136,6 +136,27 @@ void main() {
       expect(strip(t).pixels, 0);
       await frames(t, 1.5);
       expect(strip(t).pixels, 680);
+      await close(t);
+    });
+  }
+
+  for (final width in [640.0, 1400.0]) {
+    testWidgets("the reader's settings open from its bar on computers, $width px wide", (t) async {
+      await start(t);
+      t.view.physicalSize = Size(width, 900);
+      t.view.devicePixelRatio = 1;
+      app.settings
+        ..set('ui.layout', 'desktop')
+        ..set('reader.mode', 'webtoon');
+      await t.pumpWidget(reader());
+      await calm(t);
+      await t.tapAt(Offset(width / 2, 450));
+      await calm(t);
+      await t.tap(find.byTooltip('Reader settings'));
+      await calm(t);
+      expect(t.takeException(), isNull);
+      expect(find.text('Reader settings'), findsOneWidget);
+      expect(find.text('Page fit'), findsOneWidget);
       await close(t);
     });
   }
