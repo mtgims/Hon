@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
+import 'package:page_codec/page_codec.dart' show PageCodecException;
 
 import '../core/image_size.dart';
 import '../core/models.dart';
@@ -28,7 +30,7 @@ class ExtensionSource extends Source {
   final _fixes = <String, ImageRef>{};
 
   /// Per gallery key, newest last.
-  final _pageLists = <String, List<ImageRef>>{};
+  final _pageLists = <String, List<PageRef>>{};
   Future<Set<String>>? _methods;
 
   ExtensionSource(this.ext)
@@ -236,14 +238,14 @@ class ExtensionSource extends Source {
         throw SourceException(tr('{site} failed to start: {error}', {'site': name, 'error': e}));
       });
 
-  Future<List<ImageRef>> _pageList(Gallery g, {bool fresh = false}) async {
+  Future<List<PageRef>> _pageList(Gallery g, {bool fresh = false}) async {
     if (fresh) _pageLists.remove(g.key);
     var list = _pageLists.remove(g.key);
     if (list == null) {
       final r = await _call('pages', [
         {'id': g.id, 'chapter': g.chapter.isEmpty ? null : g.chapter},
       ]);
-      list = [for (final p in r is List ? r : const []) ?ImageRef.parse(p)];
+      list = [for (final p in r is List ? r : const []) ?PageRef.parse(p)];
     }
     _pageLists[g.key] = list;
     while (_pageLists.length > 20) {
@@ -264,14 +266,18 @@ class ExtensionSource extends Source {
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async {
     final methods = await _methodSet;
+    Future<ImageRef?> page([Object? later]) async => ImageRef.parse(await _call('page', [
+          {'id': g.id, 'chapter': g.chapter.isEmpty ? null : g.chapter, 'index': index, 'attempt': attempt, 'original': original, 'later': ?later},
+        ]));
     final ImageRef? img;
     if (methods.contains('pages')) {
       final list = await _pageList(g, fresh: attempt > 0);
-      img = index < list.length ? list[index] : null;
+      img = switch (index < list.length ? list[index] : null) {
+        PageLater(:final later) => await page(later),
+        final ImageRef? given => given,
+      };
     } else if (methods.contains('page')) {
-      img = ImageRef.parse(await _call('page', [
-        {'id': g.id, 'chapter': g.chapter.isEmpty ? null : g.chapter, 'index': index, 'attempt': attempt, 'original': original},
-      ]));
+      img = await page();
     } else {
       throw SourceException(tr('{site} cannot show pages', {'site': name}));
     }
@@ -284,16 +290,27 @@ class ExtensionSource extends Source {
   Future<Uri?> listedPageUrl(Gallery g, int index) async {
     if (!(await _methodSet).contains('pages')) return null;
     final list = await _pageList(g);
-    return index < list.length ? list[index].url : null;
+    return switch (index < list.length ? list[index] : null) {
+      ImageRef(:final url) => url,
+      _ => null,
+    };
   }
 
   @override
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async {
     final f = _fixes[url.toString()];
     if (f == null) return bytes;
-    final b = f.xor == null ? bytes : xorBytes(bytes, f.xor!);
-    if (f.scramble == null) return b;
-    final plan = await _plan(url, f, imageSize(b) ?? (throw SourceException(tr('{site} sent a page that is not a picture', {'site': name}))));
+    var (b, scramble, xor) = (bytes, f.scramble, f.xor);
+    try {
+      if (f.key != null) b = await openPage(b, key: f.key);
+      int? length;
+      if (f.tail > 0) (length, xor, scramble) = await _tail(url, f, b);
+      if (xor != null || length != null) b = await openPage(b, length: length, xor: xor);
+    } on PageCodecException catch (e) {
+      throw SourceException(tr('{site} could not put the page together: {error}', {'site': name, 'error': e.message}));
+    }
+    if (scramble == null) return b;
+    final plan = await _plan(url, scramble, imageSize(b) ?? (throw SourceException(tr('{site} sent a page that is not a picture', {'site': name}))));
     try {
       return await unscramble(b, plan);
     } on FormatException catch (e) {
@@ -304,18 +321,35 @@ class ExtensionSource extends Source {
   @override
   Future<PageSize?> pageSize(Uri url, Uint8List start) async {
     final f = _fixes[url.toString()];
+    if (f?.size case final said?) return said;
+    if (f?.key != null || (f?.tail ?? 0) > 0) return null;
     final size = imageSize(f?.xor == null ? start : xorBytes(start, f!.xor!));
     if (size == null || f?.scramble == null) return size;
-    final plan = await _plan(url, f!, size);
+    final plan = await _plan(url, f!.scramble!, size);
     return (width: plan.width, height: plan.height);
   }
 
+  /// What the end of [file] says about the rest of it: how long the picture is, its XOR key and how
+  /// it's scrambled.
+  Future<(int?, Uint8List?, Object?)> _tail(Uri url, ImageRef f, Uint8List file) async {
+    final end = Uint8List.fromList(Uint8List.sublistView(file, max(0, file.length - f.tail)));
+    final r = await _call('tail', [
+      {'bytes': end, 'length': file.length, 'url': url.toString(), 'scramble': f.scramble},
+    ]);
+    if (r is! Map) return (null, f.xor, f.scramble);
+    final length = r['length'];
+    if (length != null && (length is! num || length < 1 || length > file.length)) {
+      throw SourceException(tr('{site} could not put the page together: {error}', {'site': name, 'error': 'length must be 1 to ${file.length}'}));
+    }
+    return ((length as num?)?.toInt(), ImageRef.keyBytes(r['xor']) ?? f.xor, r['scramble'] ?? f.scramble);
+  }
+
   /// How the page at [url], [size] as downloaded, is put together.
-  Future<Unscramble> _plan(Uri url, ImageRef f, PageSize size) async {
+  Future<Unscramble> _plan(Uri url, Object scramble, PageSize size) async {
     try {
       return Unscramble.parse(
           await _call('unscramble', [
-            {'scramble': f.scramble, 'width': size.width, 'height': size.height, 'url': url.toString()},
+            {'scramble': scramble, 'width': size.width, 'height': size.height, 'url': url.toString()},
           ]),
           size.width,
           size.height);

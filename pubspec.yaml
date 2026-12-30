@@ -44,6 +44,8 @@ dependencies:
     path: packages/extension_engine
   avif:
     path: packages/avif
+  page_codec:
+    path: packages/page_codec
   file_selector: ^1.1.0
   ffi: ^2.2.0
   flutter_secure_storage: ^11.2.0

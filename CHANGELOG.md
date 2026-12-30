@@ -197,6 +197,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
+- Extensions can give pages that are encrypted (`seal`), described at the end of their own file (`tail`), mirrored in pieces, or addressed right before the download (`later`). `packages/page_codec` (Rust, libwebp) opens them; WebP pages are put together while they're decoded.
 - GitHub runs the tests on several machines at once, so its checks finish sooner.
 - The library and the reading history are in `hon.db` instead of `library.json` and `history.json`. Both are brought in once and left as they were, so an older Hon still opens them; changes it makes come in again at the next start. New categories get ids that can't clash with an older Hon's.
 - When each site's browser check passed is saved in `browser-checks.json` instead of `extensions.json`. The times in an older `extensions.json` move over; an older Hon just doesn't show them.

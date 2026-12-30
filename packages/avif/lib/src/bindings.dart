@@ -24,3 +24,6 @@ external int honAvifDecodeFile(Pointer<Uint8> data, int size, int maxPixels, int
 
 @Native<Void Function(IntPtr)>(symbol: 'hon_avif_close')
 external void honAvifClose(int file);
+
+@Native<Int32 Function(Pointer<Utf8>, Pointer<IntPtr>, Pointer<Utf8>, Size)>(symbol: 'hon_avif_file')
+external int honAvifFile(Pointer<Utf8> dir, Pointer<IntPtr> file, Pointer<Utf8> path, int pathSize);

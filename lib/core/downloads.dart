@@ -21,6 +21,7 @@ import 'naming.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'store.dart';
+import 'unscramble.dart';
 import 'work.dart';
 import 'change.dart';
 import 'l10n.dart';
@@ -514,7 +515,7 @@ class Downloads extends ChangeNotifier with Store {
       if (r.status >= 400 || r.bytes.isEmpty) {
         throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
       }
-      final bytes = await src.fixPage(u, r.bytes);
+      final bytes = await wholePage(await src.fixPage(u, r.bytes));
       final ext = imageExt(bytes, u.path);
       if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
       final part = cutOff(bytes);

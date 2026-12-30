@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
 
+import '../core/image_size.dart';
 import '../core/models.dart';
 import '../sources/source.dart';
 
@@ -12,7 +13,7 @@ const honApi = 1;
 const honCapabilities = {'favorites', 'favoriteFolders', 'editFavorites', 'suggest', 'blacklist'};
 
 /// What an extension may list in `requires`: parts of the protocol added after api 1 shipped.
-const honFeatures = {'updates', 'chapterPages', 'uint8array', 'themes', 'selectors4', 'imageLimits'};
+const honFeatures = {'updates', 'chapterPages', 'uint8array', 'themes', 'selectors4', 'imageLimits', 'sealedPages'};
 
 /// The engine's checks plus Hon's. Throws [ExtensionException] (`load`).
 Map<String, Object?> checkHonManifest(Map<String, Object?> m) {
@@ -127,8 +128,20 @@ Uri? siteOf(Map<String, Object?> m) {
 
 List<Object?> _list(Object? v) => v is List ? v : const [];
 
+/// What `pages` gives for one: an [ImageRef], or a [PageLater].
+sealed class PageRef {
+  static PageRef? parse(Object? v) => v is Map && v['url'] == null && v['later'] != null ? PageLater(v['later']!) : ImageRef.parse(v);
+}
+
+/// A page whose address holds only for a moment: `page` is asked for it, with [later], right
+/// before it's downloaded.
+class PageLater extends PageRef {
+  final Object later;
+  PageLater(this.later);
+}
+
 /// A URL, or `{url, headers}`.
-class ImageRef {
+class ImageRef extends PageRef {
   final Uri url;
   final Map<String, String> headers;
 
@@ -137,9 +150,27 @@ class ImageRef {
 
   /// Whatever the extension's `unscramble` needs to put the page back together; null when it's whole.
   final Object? scramble;
-  const ImageRef(this.url, [this.headers = const {}, this.xor, this.scramble]);
 
-  bool get needsFix => xor != null || scramble != null;
+  /// Opens the file, encrypted with `aes128gcm`.
+  final Uint8List? key;
+
+  /// How many bytes from the file's end the extension's `tail` reads the rest from; 0 for none.
+  final int tail;
+
+  /// The page's own, when the site says it.
+  final PageSize? size;
+  ImageRef(this.url, {this.headers = const {}, this.xor, this.scramble, this.key, this.tail = 0, this.size});
+
+  bool get needsFix => xor != null || scramble != null || key != null || tail > 0 || size != null;
+
+  static const _maxTail = 1 << 16;
+
+  static Uint8List? keyBytes(Object? v) => switch (v) {
+        String s when RegExp(r'^([0-9a-fA-F]{2})+$').hasMatch(s) =>
+          Uint8List.fromList([for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)]),
+        List l when l.isNotEmpty && l.every((b) => b is int && b >= 0 && b < 256) => Uint8List.fromList(l.cast<int>()),
+        _ => null,
+      };
 
   static ImageRef? parse(Object? v, {Uri? base}) {
     final (String? raw, Object? h) = switch (v) {
@@ -152,13 +183,18 @@ class ImageRef {
     if (u == null) return null;
     if (base != null) u = base.resolveUri(u);
     if (!u.isScheme('http') && !u.isScheme('https')) return null;
-    final x = v is Map ? v['xor'] : null;
-    return ImageRef(u, {if (h is Map) for (final e in h.entries) '${e.key}': '${e.value}'}, switch (x) {
-      String s when RegExp(r'^([0-9a-fA-F]{2})+$').hasMatch(s) =>
-        Uint8List.fromList([for (var i = 0; i < s.length; i += 2) int.parse(s.substring(i, i + 2), radix: 16)]),
-      List l when l.isNotEmpty && l.every((b) => b is int && b >= 0 && b < 256) => Uint8List.fromList(l.cast<int>()),
-      _ => null,
-    }, v is Map ? v['scramble'] : null);
+    final headers = {if (h is Map) for (final e in h.entries) '${e.key}': '${e.value}'};
+    if (v is! Map) return ImageRef(u, headers: headers);
+    final seal = v['seal'], w = v['width'], height = v['height'], tail = v['tail'];
+    final key = seal is Map ? keyBytes(seal['aes128gcm']) : null;
+    if (seal != null && key == null) return null;
+    return ImageRef(u,
+        headers: headers,
+        xor: keyBytes(v['xor']),
+        scramble: v['scramble'],
+        key: key,
+        tail: tail is num ? tail.toInt().clamp(0, _maxTail) : 0,
+        size: w is num && height is num && w >= 1 && height >= 1 ? (width: w.toInt(), height: height.toInt()) : null);
   }
 }
 

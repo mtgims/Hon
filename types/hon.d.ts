@@ -11,7 +11,23 @@ declare namespace Hon {
         xor?: string | number[];
         /** Given back to `unscramble` to put the picture together. */
         scramble?: ExtensionHost.Json;
+        /** The file is encrypted: RFC 8188's aes128gcm, with this key (hex, or bytes). Needs `sealedPages`. */
+        seal?: { aes128gcm: string | number[] };
+        /** Give `tail` this many bytes from the file's end, up to 65536. Needs `sealedPages`. */
+        tail?: number;
+        /** The page's size, when the site says it. */
+        width?: number;
+        height?: number;
       };
+
+  interface TailRequest {
+    /** The file's last bytes, after any `seal` is undone. */
+    bytes: number[];
+    /** Of the whole file. */
+    length: number;
+    url: string;
+    scramble: ExtensionHost.Json | null;
+  }
 
   interface UnscrambleRequest {
     scramble: ExtensionHost.Json;
@@ -25,8 +41,11 @@ declare namespace Hon {
     /** Of the finished page; defaults to the picture's. */
     width?: number;
     height?: number;
-    /** [sourceX, sourceY, width, height, destinationX, destinationY], copied in order. */
-    pieces: Array<[number, number, number, number, number, number]>;
+    /**
+     * [sourceX, sourceY, width, height, destinationX, destinationY], copied in order. A seventh
+     * number mirrors the piece (needs `sealedPages`): 1 left to right, 2 top to bottom, 3 both.
+     */
+    pieces: Array<[number, number, number, number, number, number] | [number, number, number, number, number, number, number]>;
   }
 
   /** `namespace:name` */
@@ -112,6 +131,8 @@ declare namespace Hon {
     index: number;
     attempt: number;
     original: boolean;
+    /** What `pages` gave for this page instead of an address. */
+    later?: ExtensionHost.Json;
   }
 
   type Capability = 'favorites' | 'favoriteFolders' | 'editFavorites' | 'suggest' | 'blacklist';
@@ -137,7 +158,7 @@ declare namespace Hon {
     /** Hon ignores capabilities it doesn't know, so an extension can name newer ones and still run. */
     capabilities?: Capability[];
     /** Features it can't run without; an older Hon refuses it with "needs a newer Hon". */
-    requires?: Array<'updates' | 'chapterPages' | 'uint8array' | 'themes' | 'selectors4' | 'imageLimits'>;
+    requires?: Array<'updates' | 'chapterPages' | 'uint8array' | 'themes' | 'selectors4' | 'imageLimits' | 'sealedPages'>;
     /** The site always checks browsers first (Cloudflare): show that section on the extension's page. */
     browserCheck?: boolean;
   }
@@ -147,9 +168,11 @@ declare namespace Hon {
     search(query: Query, cursor: C | null): Promise<Page<C>>;
     item(id: string): Promise<Item>;
     page?(request: PageRequest): Promise<Image>;
-    pages?(request: { id: string; chapter: string | null }): Promise<Image[]>;
+    pages?(request: { id: string; chapter: string | null }): Promise<Array<Image | { later: ExtensionHost.Json }>>;
     /** For images with `scramble`. */
     unscramble?(request: UnscrambleRequest): Unscrambled | Promise<Unscrambled>;
+    /** For images with `tail`: how long the picture in the file is, its `xor` key and its `scramble`. */
+    tail?(request: TailRequest): { length?: number; xor?: string | number[]; scramble?: ExtensionHost.Json };
     favorites?(query: { text: string; folder: string }, cursor: C | null): Promise<Page<C>>;
     favoriteFolders?(): Promise<Array<{ id: string; name: string; count?: number }>>;
     setFavorite?(request: { id: string; on: boolean; folder: string }): Promise<void>;

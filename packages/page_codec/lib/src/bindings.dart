@@ -1,0 +1,23 @@
+@DefaultAsset('package:page_codec/src/bindings.dart')
+library;
+
+import 'dart:ffi';
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Uint8>, Size, Pointer<Uint8>, Pointer<Size>)>(symbol: 'hon_page_unseal')
+external int honPageUnseal(Pointer<Uint8> data, int len, Pointer<Uint8> key, int keyLen, Pointer<Uint8> out, Pointer<Size> outLen);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Int32>, Size, Uint32, Uint32, Pointer<Uint8>, Size)>(symbol: 'hon_page_decode')
+external int honPageDecode(
+    Pointer<Uint8> data, int len, Pointer<Int32> pieces, int piecesLen, int width, int height, Pointer<Uint8> out, int outLen);
+
+@Native<Int32 Function(Pointer<Uint8>, Size, Pointer<Int32>, Size, Uint32, Uint32, IntPtr)>(symbol: 'hon_page_decode_file')
+external int honPageDecodeFile(Pointer<Uint8> data, int len, Pointer<Int32> pieces, int piecesLen, int width, int height, int file);
+
+@Native<
+    Int32 Function(Pointer<Uint8>, Size, Pointer<Int32>, Size, Uint32, Uint32, Float, Pointer<Pointer<Uint8>>,
+        Pointer<Size>)>(symbol: 'hon_page_save')
+external int honPageSave(Pointer<Uint8> data, int len, Pointer<Int32> pieces, int piecesLen, int width, int height, double quality,
+    Pointer<Pointer<Uint8>> file, Pointer<Size> fileLen);
+
+@Native<Void Function(Pointer<Uint8>, Size)>(symbol: 'hon_page_free')
+external void honPageFree(Pointer<Uint8> file, int len);

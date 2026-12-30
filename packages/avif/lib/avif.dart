@@ -84,3 +84,20 @@ AvifFile? decodeAvifToFile(Uint8List bytes, {int maxPixels = 0, int threads = 0,
     return AvifFile._(w.value, h.value, file.value, path.toDartString());
   });
 }
+
+/// Pixels another decoder makes, in an [AvifFile]: [write] puts width × height × 4 bytes in the file
+/// it's given (a descriptor, or a HANDLE on Windows). Null when no such file can be made here; what
+/// [write] throws passes on.
+AvifFile? pixelFile(int width, int height, void Function(int file) write, {String? dir}) => using((arena) {
+      const pathSize = 1024;
+      final file = arena<IntPtr>(), path = arena<Uint8>(pathSize).cast<Utf8>();
+      if (honAvifFile((dir ?? Directory.systemTemp.path).toNativeUtf8(allocator: arena), file, path, pathSize) != 0) return null;
+      final made = AvifFile._(width, height, file.value, path.toDartString());
+      try {
+        write(file.value);
+      } catch (_) {
+        made.close();
+        rethrow;
+      }
+      return made;
+    });

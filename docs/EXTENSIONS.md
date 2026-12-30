@@ -205,7 +205,9 @@ Implement one of these:
   `attempt` counts retries: on 1 or more, try another server if the site has one. `original`
   asks for the full-size file when the site offers one.
 - `pages({ id, chapter })`: every page at once, as an array, when the site gives the list in
-  one go. Hon calls it once per work and keeps the result.
+  one go. Hon calls it once per work and keeps the result. Where an address or its headers hold
+  only for a moment (a signature with the time in it), put `{ later: … }` in the page's place:
+  Hon calls `page({ …, later })` right before each download (needs `sealedPages`).
 
 An image is a URL string, or `{ url, headers, xor, scramble }`. Hon downloads images itself (not through the
 script), adding `headers`, the manifest's `images` headers, and the extension's cookies for
@@ -213,8 +215,12 @@ that host (sign-in cookies only over HTTPS).
 
 ### Scrambled pages
 
-Some sites hide their pages. Hon puts them back together itself, before it shows, caches or
-saves them; the picture never goes through the script.
+Some sites hide their pages. Hon puts them back together itself, away from the screen's thread;
+the picture never goes through the script. In this order:
+- `seal: { aes128gcm: key }`: the file is encrypted as RFC 8188 says, with this key (hex or bytes).
+- `tail`: the file ends with what it takes to read it. Hon calls `tail({ bytes, length, url, scramble })`
+  with that many of its last bytes (at most 65,536) and the file's length, and it returns
+  `{ length, xor, scramble }`: how long the picture is, and the two below. All three are optional.
 - `xor`: the bytes of the file are XORed with this key, repeated. A hex string (`'a53c'`) or an
   array of bytes.
 - `scramble`: the picture is cut into pieces and shuffled. Put whatever the extension needs to
@@ -231,8 +237,12 @@ unscramble({ scramble, width, height, url }) {
 }
 ```
 
-Pieces are copied as they are (no scaling or turning); later pieces cover earlier ones. Hon
-keeps PNG pages as PNG and saves the rest as high-quality JPEG. `unscramble` can use
+Pieces are copied as they are (no scaling or turning); later pieces cover earlier ones. A seventh
+number mirrors one: 1 left to right, 2 top to bottom, 3 both. A WebP page shows as fast as any
+other, since Hon puts it together while decoding it, and is saved as WebP; PNG pages stay PNG and
+the rest become high-quality JPEG, which takes longer. Give `width` and `height` with the image
+when the site says them: Hon can't read an encrypted page's size from the start of its file.
+`seal`, `tail` and mirrored pieces need `sealedPages` in `requires`. `unscramble` can use
 `host.crypto` for the seeds and hashes these schemes rely on.
 
 ## Links
@@ -263,8 +273,8 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 Hon ignores capability names it doesn't know (older Hon refused them), so an extension can name
 newer ones and still run on older Hon. What it can't run without goes in `manifest.requires`:
 `updates`, `chapterPages`, `uint8array`, `themes`, `selectors4` (selectors such as `:has()`,
-see the engine README) or `imageLimits` (rate limits marked `images`, which older Hon doesn't
-apply to page images). A Hon without one of them won't install it
+see the engine README) `imageLimits` (rate limits marked `images`, which older Hon doesn't
+apply to page images) or `sealedPages` (encrypted pages, `tail`, `later` and mirrored pieces). A Hon without one of them won't install it
 and says to update Hon. Most extensions need none: Hon finds `updates` by the method, and older
 Hon just doesn't call it.
 
