@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/gestures.dart' show kSecondaryButton;
 import 'package:material_ui/material_ui.dart' show Axis, FilledButton, NavigationBar, NavigationDestination, PageView, ScrollPosition, Scrollable, ScrollableState, SizedBox, Slider, StatefulElement, Text, TextField, Tooltip;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -22,6 +23,7 @@ import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/beside.dart' show PickedBody;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
+import 'package:hon/ui/kit/kit.dart' show isDesktop;
 import 'package:hon/ui/reader_screen.dart' show ReaderScreen;
 import 'package:hon/ui/shell.dart' show Sidebar;
 import 'package:integration_test/integration_test.dart';
@@ -265,6 +267,14 @@ void main() {
 
     await tapOn(t, find.text('Chapter 2'));
     await until(t, () => 'read chapter 2', () => a.history.of(a.library.byKey['${FakeSite.extensionId}:1#c2']!.gallery) != null);
+
+    // Another chapter from inside the reader: beside the page on a wide window, else in a panel.
+    if (find.text('Chapter 3').hitTestable().evaluate().isEmpty) {
+      await t.tapAt(t.getCenter(find.byType(ReaderScreen)));
+      await tapOn(t, find.byTooltip(tr('Chapters')));
+    }
+    await tapOn(t, find.text('Chapter 3'));
+    await until(t, () => 'read chapter 3', () => a.history.of(a.library.byKey['${FakeSite.extensionId}:1#c3']!.gallery) != null);
     await quit(t, a);
 
     // Opened again with the site gone: the reading and the download are still there.
@@ -273,6 +283,34 @@ void main() {
     await section(t, tr('History'));
     await seen(t, find.text('Moonlit Garden'));
     expect(a.library.byKey.keys, contains('${FakeSite.extensionId}:1#c2'));
+    await quit(t, a);
+  });
+
+  testWidgets('waiting downloads are put in order in Downloads, and come in that order after a restart', (t) async {
+    var a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    a.settings.set('dl.galleries', 1.0);
+
+    await section(t, tr('Downloads'));
+    await tapOn(t, find.text(tr('Queue')));
+    await tapOn(t, labelled(RegExp('^${RegExp.escape(tr('Pause all'))}')));
+    final src = a.sources[FakeSite.extensionId]!;
+    final garden = await src.detail((await src.search(SearchQuery(text: 'garden'))).items.single);
+    [for (final c in garden.chapters) garden.chapterOf(c)].forEach(a.downloads.add);
+    final last = await seen(t, find.textContaining('Chapter 3'));
+    isDesktop(t.element(last)) ? await t.tap(last, buttons: kSecondaryButton) : await t.longPress(last);
+    await tapOn(t, find.text(tr('Download first')));
+    expect([for (final x in a.downloads.tasks) x.gallery.chapter], ['c3', 'c1', 'c2']);
+    await quit(t, a);
+
+    site.hits.clear();
+    a = await launch(t);
+    await until(t, () => 'downloaded', () => a.downloads.tasks.length == 3 && a.downloads.tasks.every((x) => x.status == DlStatus.done));
+    final order = [for (final h in site.hits) ?RegExp(r'^/img/1/(c\d)/').firstMatch(h)?[1]];
+    expect({...order}.toList(), ['c3', 'c1', 'c2']);
     await quit(t, a);
   });
 
