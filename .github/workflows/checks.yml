@@ -53,9 +53,14 @@ jobs:
         run: |
           for p in qjs extension_engine avif hon_html; do (cd "packages/$p" && dart analyze --fatal-infos); done
 
-  test:
+  # The suite takes one machine over 20 minutes, so each of these runs a share of its files.
+  test-share:
     runs-on: ubuntu-24.04
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -71,10 +76,25 @@ jobs:
           echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
       - run: flutter --disable-analytics && flutter pub get
       # Nothing here may reach a keyring or a desktop session.
-      - run: flutter test
+      - name: Tests
+        run: |
+          dart tool/test_share.dart ${{ matrix.share }} ${{ strategy.job-total }} > "$RUNNER_TEMP/files"
+          mapfile -t files < "$RUNNER_TEMP/files"
+          flutter test "${files[@]}"
         env:
           HON_NO_KEYRING: '1'
           DBUS_SESSION_BUS_ADDRESS: unix:path=/nonexistent
+
+  # The check main requires. It has to run when a share failed: a skipped one would count as passed.
+  test:
+    needs: test-share
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: '[ "$RESULT" = success ]'
+        env:
+          RESULT: ${{ needs.test-share.result }}
 
   e2e:
     runs-on: ubuntu-24.04

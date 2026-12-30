@@ -1,6 +1,6 @@
 # Hon built for Android and driven through its screens (integration_test/) on an emulator, as
-# tool/e2e.sh --android runs it on a PC. It runs beside checks.yml, which takes longer, and main
-# requires it before a pull request merges.
+# tool/e2e.sh --android runs it on a PC. It runs beside checks.yml, and main requires it before a
+# pull request merges.
 name: E2E Android
 
 on:
@@ -21,9 +21,20 @@ env:
   FLUTTER_VERSION: 3.50.2
 
 jobs:
-  e2e-android:
+  # Two emulators: the test with the screen off waits out a time limit of Android's, about as long
+  # as the others take together.
+  emulator:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: screens
+            tests: integration_test/journey_test.dart integration_test/hidden_pages_android_test.dart integration_test/buttons_android_test.dart
+          - name: screen off
+            tests: integration_test/screen_off_android_test.dart
+    name: emulator (${{ matrix.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -56,4 +67,16 @@ jobs:
           target: google_apis
           disable-animations: true
           emulator-options: -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect
-          script: JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" tool/e2e.sh --android integration_test/journey_test.dart integration_test/hidden_pages_android_test.dart integration_test/buttons_android_test.dart integration_test/screen_off_android_test.dart
+          script: JAVA_HOME="$JAVA_HOME" ANDROID_HOME="$ANDROID_HOME" tool/e2e.sh --android ${{ matrix.tests }}
+
+  # The check main requires. It has to run when an emulator failed: a skipped one would count as
+  # passed.
+  e2e-android:
+    needs: emulator
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: '[ "$RESULT" = success ]'
+        env:
+          RESULT: ${{ needs.emulator.result }}
