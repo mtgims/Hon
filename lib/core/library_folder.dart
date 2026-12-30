@@ -7,6 +7,7 @@ import 'package:path/path.dart' as p;
 import 'disk.dart';
 import 'l10n.dart';
 import 'library.dart';
+import 'library_scan.dart' show folderAway;
 import 'local_pages.dart';
 import 'models.dart';
 import 'settings.dart';
@@ -224,6 +225,7 @@ class LibraryFolder {
       _library.writes.whole(() => _bringRest(stop, progress));
 
   Future<bool> _bringRest(Stop stop, void Function(MoveProgress)? progress) async {
+    await _library.writes.check?.call();
     var gone = true;
     NotMoved? failed;
     try {
@@ -231,6 +233,8 @@ class LibraryFolder {
       for (final from in rest) {
         stop.check();
         await _checkOpen(from);
+        // With its drive out there would be nothing to bring, and the folder would be forgotten.
+        if (_library.items.any((i) => p.isWithin(from, i.path)) && await folderAway(from) != null) throw NotConnected(named(from));
         final steps = await stop.step(_plan(from, to));
         final total = [for (final s in steps) ...s].fold(0, (n, b) => n + _weight(b));
         // A title is over with the last of its chapters.

@@ -163,7 +163,7 @@ class _QueueScreenState extends State<_QueueScreen> {
           return Pane(
             title: tr('Downloads'),
             heading: inBar ? const DownloadsHeading() : null,
-            subtitle: d.diskFull ? tr('Paused: the disk is full') : d.paused ? tr('Paused') : null,
+            subtitle: app.library.away != null ? '${app.library.whyAway()}' : d.diskFull ? tr('Paused: the disk is full') : d.paused ? tr('Paused') : null,
             actions: [
               if (desk) filter(named: true),
               BarAction(d.paused ? Icons.play_arrow : Icons.pause, d.paused ? tr('Resume all') : tr('Pause all'), () => d.setPaused(!d.paused)),

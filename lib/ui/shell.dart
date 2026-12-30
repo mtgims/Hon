@@ -145,6 +145,7 @@ class _ShellState extends State<Shell> {
       unawaited(app.updates.resumed());
       unawaited(app.extensions.checkIfDue());
       unawaited(app.linked.look());
+      unawaited(app.library.look());
     }, onHide: app.updates.hidden);
     // After the first frame and What's new, so it never slows startup.
     WidgetsBinding.instance.addPostFrameCallback((_) async {

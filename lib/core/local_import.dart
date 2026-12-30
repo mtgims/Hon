@@ -125,7 +125,7 @@ class LocalImport extends ChangeNotifier {
         } on Exception catch (e) {
           run.failed.add((name: w.title, why: _why(e)));
           // Every other title would fail the same way.
-          if (_full(e)) break;
+          if (_full(e) || _library.away != null) break;
         }
         run.done++;
         _moved(before + w.bytes - run.copied);

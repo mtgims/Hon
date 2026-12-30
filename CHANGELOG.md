@@ -178,6 +178,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - Chapters with very long names keep their number in the file name, and two with the same name are both saved.
 - Titles that start with a dot, like .hack//SIGN, no longer go into a folder that file managers hide.
 - New chapters of a series go to the folder it already has, also after its site renames it or you change the folder template.
+- The library no longer looks empty when its drive is unplugged: its titles stay, Hon says it isn't connected, and downloads wait and go on once it's back.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.

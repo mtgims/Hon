@@ -390,6 +390,9 @@ class App {
     a.localImport = LocalImport(library, shelf, settings, dataDir == null && portable == null ? (await system()).inbox : p.join(cache, 'import'));
     a.linked = LinkedFolders(db, library.index ?? (cache.isEmpty ? null : LibraryIndex(p.join(cache, 'library-index.db'))), shelf, library,
         covers: cache.isEmpty ? null : LinkedCovers(Directory(p.join(cache, 'linked-covers'))), home: a.folder);
+    library
+      ..mayOpen = a.folder.mayOpen
+      ..named = a.folder.named;
     settings.keepsFolder = storage != null;
     a.summaries = Summaries(db, shelf, history, settings, library);
     a.backups = Backups(shelf, history, a.summaries, settings, extensions,

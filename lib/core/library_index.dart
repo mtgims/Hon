@@ -32,7 +32,7 @@ class LibraryIndex {
     return run;
   }
 
-  /// The items it holds in [roots]; a root that isn't there now (a drive taken out) has none.
+  /// The items it holds in [roots], also in one that isn't there now (a drive taken out).
   Future<List<LibraryItem>> load(List<String> roots) async => await _turn(() => _loadAway(path, roots)) ?? const [];
 
   // What was read in folders Hon only reads. The rest of a title is in hon.db.
@@ -162,15 +162,14 @@ T _open<T>(String path, T Function(Database) f) {
 }
 
 List<LibraryItem> _load(Database db, List<String> roots) {
-  final here = [for (final r in roots) if (Directory(r).existsSync()) r];
   final titles = <(Fact, String)>[], chapters = <String, List<LibraryItem>>{};
   final elsewhere = <String>{};
   for (final row in db.select('SELECT path, series, kind, stamp, added, pages, info, art, first FROM facts')) {
     final path = row['path'] as String;
-    final root = here.where((r) => p.isWithin(r, path)).firstOrNull;
+    final root = roots.where((r) => p.isWithin(r, path)).firstOrNull;
     if (root == null) {
       // Not one of the library's folders any more.
-      if (!roots.any((r) => p.isWithin(r, path))) elsewhere.add(path);
+      elsewhere.add(path);
       continue;
     }
     final f = Fact(path, FactKind.values.byName(row['kind'] as String),

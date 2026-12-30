@@ -1,9 +1,11 @@
 import 'dart:async';
+import 'dart:io' show FileSystemException;
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
+import '../core/library.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/shelf.dart';
@@ -12,6 +14,7 @@ import '../core/l10n.dart';
 import '../core/telemetry.dart';
 import 'beside.dart';
 import 'kit/kit.dart';
+import 'library_folder.dart';
 import 'library_top.dart';
 import 'move_screen.dart';
 import 'downloads_screen.dart';
@@ -276,6 +279,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           final showTabs = !saved && !inSidebar, inBar = saved && DownloadsHeading.fits(context, width);
           final moved = saved ? 0 : app.shelf.movedDownloads;
           final banner = moved == 0 ? null : _MovedBanner(moved);
+          final away = app.library.away == null ? null : const _AwayBanner();
           final importing = app.localImport.active.value ? const ImportBanner() : null;
           final moving = saved ? null : switch (app.libraryMove.value) { final m? => MoveBanner(m), null => null };
 
@@ -299,6 +303,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
               : PaneHeader(
                   key: _header,
                   child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    ?away,
                     ?importing,
                     ?moving,
                     ?banner,
@@ -307,6 +312,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
                   ]));
           final swipes = showTabs && header != null && app.settings.b('lib.swipe');
           final deskBar = [
+            ?away,
             ?importing,
             ?moving,
             ?banner,
@@ -835,6 +841,53 @@ class _SwipeCategoriesState extends State<_SwipeCategories> with SingleTickerPro
 }
 
 /// Shown once after downloads stopped being part of the library: where they went, and a way back.
+/// The library's folder can't be reached; its titles stay.
+class _AwayBanner extends StatelessWidget {
+  const _AwayBanner();
+
+  Future<void> _look(BuildContext context) async {
+    if (!await app.library.look() && context.mounted) toast(context, '${app.library.whyAway()}');
+  }
+
+  Future<void> _empty(BuildContext context) async {
+    try {
+      await app.library.startEmpty();
+    } on FileSystemException catch (e) {
+      if (context.mounted) toast(context, tr("Hon can't write to {folder}: {error}", {'folder': app.folder.named(app.root), 'error': whyFile(e)}));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), why = app.library.away;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: p.card,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Icon(Icons.link_off, size: 20, color: p.muted),
+              const SizedBox(width: 12),
+              Expanded(child: Text('${app.library.whyAway()}', style: Theme.of(context).textTheme.bodyMedium)),
+              const SizedBox(width: 8),
+            ]),
+            Wrap(alignment: WrapAlignment.end, children: [
+              if (why?.maybeMeant ?? false) TextButton(onPressed: () => _empty(context), child: Text(tr('Use it empty'))),
+              if (why == Away.closed)
+                TextButton(onPressed: () => askLibraryFolder(context, lost: true), child: Text(tr('Library folder…')))
+              else
+                TextButton(onPressed: () => _look(context), child: Text(tr('Look again'))),
+            ]),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 class _MovedBanner extends StatelessWidget {
   final int count;
   const _MovedBanner(this.count);

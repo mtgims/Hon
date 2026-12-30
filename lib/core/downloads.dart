@@ -13,6 +13,7 @@ import '../sources/source.dart';
 import 'disk.dart';
 import 'image_size.dart';
 import 'library.dart';
+import 'library_folder.dart' show FolderClosed, NotConnected;
 import 'local_pages.dart';
 import 'library_writes.dart';
 import 'models.dart';
@@ -67,6 +68,10 @@ class Downloads extends ChangeNotifier with Store {
   final JsonFile? file;
   Downloads(this.net, this.settings, this.library, this.sources, [this.file]) {
     library.writes.onOpen = _pump;
+    library.awayPart.addListener(() {
+      notifyListeners();
+      _pump();
+    });
   }
 
   final tasks = <DlTask>[];
@@ -256,8 +261,11 @@ class Downloads extends ChangeNotifier with Store {
     _changed();
   }
 
-  /// How many quitting would cut short: running, or waiting while the queue isn't paused.
-  int get going => tasks.where((t) => t.status == DlStatus.running || t.status == DlStatus.queued && !paused).length;
+  /// Whether nothing in the queue starts now: [paused], or the library's folder is away.
+  bool get held => paused || library.away != null;
+
+  /// How many quitting would cut short: running, or waiting while the queue goes on.
+  int get going => tasks.where((t) => t.status == DlStatus.running || t.status == DlStatus.queued && !held).length;
 
   /// Drops everything unfinished (waiting, running, paused, failed). Returns how many.
   int cancelUnfinished() {
@@ -283,7 +291,7 @@ class Downloads extends ChangeNotifier with Store {
   }
 
   void _pump() {
-    while (!paused && library.writes.open && _active.length < settings.i('dl.galleries')) {
+    while (!held && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
           .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key) && waitsUntil(t) == null)
@@ -294,7 +302,7 @@ class Downloads extends ChangeNotifier with Store {
       _active.add(key);
       final stop = t._run = Stop();
       // While the library's folder changes, it waits its turn again like a paused one.
-      unawaited(library.writes.title((w) => _run(t, stop, w), giveWay: () => stop.stop(StopReason.paused)).whenComplete(() {
+      unawaited(library.writes.title((w) => _run(t, stop, w), giveWay: () => stop.stop(StopReason.paused)).catchError((Object e) => _failed(t, e)).whenComplete(() {
         _active.remove(key);
         _forget(key);
         _changed();
@@ -374,6 +382,7 @@ class Downloads extends ChangeNotifier with Store {
       if (failure != null) throw failure!;
       await step(info.writeAsString(g.encode()));
       if (series != null) {
+        await step(w.prepare());
         await step(dir.parent.create(recursive: true));
         await step(File(p.join(dir.parent.path, 'info.json')).writeAsString(series.encode()));
         await step(_seriesArt(series, dir.parent.path, stop, w));
@@ -387,25 +396,34 @@ class Downloads extends ChangeNotifier with Store {
       // Paused ones wait their turn again; removed ones are gone.
       if (t.status == DlStatus.running) t.status = DlStatus.queued;
     } catch (e) {
-      final until = switch (e) {
-        AskedToWait() => e.until,
-        SourceException(code: 'limit') => sources[t.gallery.source]?.asksToWaitUntil,
-        _ => null,
-      };
-      if (t.status != DlStatus.running) return;
-      if (isDiskFull(e)) {
-        // The next one wouldn't fit either. Pages already here stay for when there is room.
-        t.status = DlStatus.queued;
-        return _setPaused(true, diskFull: true);
-      }
-      if (until != null) {
-        _askedToWait[t.gallery.source] = until;
-        t.status = DlStatus.queued;
-      } else {
-        t
-          ..status = DlStatus.failed
-          ..error = '$e';
-      }
+      await _failed(t, e);
+    }
+  }
+
+  Future<void> _failed(DlTask t, Object e) async {
+    final until = switch (e) {
+      AskedToWait() => e.until,
+      SourceException(code: 'limit') => sources[t.gallery.source]?.asksToWaitUntil,
+      _ => null,
+    };
+    if (t.status != DlStatus.running) return;
+    // It goes on once the library's folder is back.
+    if (e is NotConnected || e is FolderClosed || e is FileSystemException && !await library.look()) {
+      if (t.status == DlStatus.running) t.status = DlStatus.queued;
+      return;
+    }
+    if (isDiskFull(e)) {
+      // The next one wouldn't fit either. Pages already here stay for when there is room.
+      t.status = DlStatus.queued;
+      return _setPaused(true, diskFull: true);
+    }
+    if (until != null) {
+      _askedToWait[t.gallery.source] = until;
+      t.status = DlStatus.queued;
+    } else {
+      t
+        ..status = DlStatus.failed
+        ..error = '$e';
     }
   }
 

@@ -308,7 +308,7 @@ class _DetailScreenState extends State<DetailScreen> {
       ],
       Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, ownPage: true, item: it))),
     ];
-    final notice = app.linked.missing(g.seriesKey) != null && !loading && error == null
+    final notice = missingNow(g, it) != null && !loading && error == null
         ? MissingNotice(g, padding: const EdgeInsets.only(bottom: 8))
         : loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())

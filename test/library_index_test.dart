@@ -162,11 +162,12 @@ void main() {
     }
   });
 
-  test("a folder that isn't there shows nothing, and is known again once it's back", () async {
+  test("a folder that isn't there keeps its titles, and is known again once it's back", () async {
     archive('a.cbz', title: 'Alpha');
     await scanned();
     final away = Directory(root).renameSync('$root-away');
-    expect((await scanned()).items, isEmpty);
+    final lib = await scanned();
+    expect((lib.items.single.gallery.title, lib.away), ('Alpha', Away.missing));
     away.renameSync(root);
     archive('a.cbz', title: 'Omega'); // looks the same, so it shows only if it's opened again
     expect((await scanned()).items.single.gallery.title, 'Alpha');

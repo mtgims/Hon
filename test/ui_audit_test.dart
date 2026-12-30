@@ -1417,6 +1417,31 @@ Future<void> tourPages(Audit a) async {
 
   await moveLibrary(a);
 
+  // The library's own folder, its drive taken out.
+  final lib = app.library, was = (lib.items, {...lib.byKey}), home = Directory(app.root), hadHome = home.existsSync();
+  final kept = lib.items.any((i) => i.path.startsWith(app.root)) ? lib.items : [LibraryItem(Site.single(0), '${app.root}/0', DateTime(2026))];
+  lib
+    ..items = kept
+    ..byKey = {for (final i in kept) i.gallery.key: i};
+  if (hadHome) home.renameSync('${home.path}-away');
+  unawaited(lib.look());
+  await until(() => lib.away != null);
+  nav.go('library');
+  await settle(t, 4);
+  await a.check('Library › its folder not connected');
+  nav.go('downloads');
+  await settle(t, 4);
+  await a.check('Downloads › the library not connected');
+  lib
+    ..items = []
+    ..byKey = {};
+  await t.runAsync(lib.look);
+  if (hadHome) Directory('${home.path}-away').renameSync(home.path);
+  lib
+    ..items = was.$1
+    ..byKey = was.$2;
+  await settle(t);
+
   nav.go('home');
   await settle(t);
   openSource(nav.keys['home']!.currentContext!, app.sources['site']!);
@@ -1616,8 +1641,11 @@ Future<void> tourPages(Audit a) async {
   root.pop();
   await settle(t);
 
-  // Last: the scan after a move drops this tour's titles, which have no files.
+  // Last: this tour's titles have no files, as if their drive was out, and then nothing is moved.
   if (app.folder.storage case final FakeStorage phone?) {
+    app.library
+      ..items = []
+      ..byKey = {};
     final hold = phone.holdDates = Completer<void>();
     File('${phone.dir.path}/old/One/001.png')
       ..parent.createSync(recursive: true)

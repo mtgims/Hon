@@ -2,11 +2,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 
+import 'package:extension_engine/extension_engine.dart' show Awake;
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import 'change.dart';
-import 'library_folder.dart' show FolderGone;
+import 'library_folder.dart' show FolderClosed, FolderGone, NotConnected;
 import 'library_index.dart';
 import 'library_item.dart';
 import 'library_scan.dart';
@@ -31,6 +32,27 @@ Future<void> markNoMedia(String root, bool on) async {
   }
 }
 
+/// Why the library's folder can't be reached.
+enum Away {
+  drive,
+
+  /// Not there, or there and [empty]: a drive's place while it's out, unless the user says it's
+  /// meant to be ([Library.startEmpty]).
+  missing,
+  empty,
+
+  /// The system doesn't let Hon in any more.
+  closed;
+
+  static Away? of(FolderAway? how) => switch (how) {
+        null => null,
+        FolderAway.drive => drive,
+        FolderAway.missing => missing,
+        FolderAway.empty => empty,
+      };
+  bool get maybeMeant => this == missing || this == empty;
+}
+
 /// The library is the folder on disk. Anything readable dropped in (image folders, CBZ, ZIP)
 /// shows up; what's known of it between runs is only an index to start from ([LibraryIndex]). Its parts are series keys (see [partsOf]) and [scanningPart].
 class Library extends ChangeNotifier with Store {
@@ -39,7 +61,11 @@ class Library extends ChangeNotifier with Store {
   /// Other folders whose titles show too: the library's old ones, while titles are still being
   /// brought from them (lib/core/library_folder.dart).
   final List<String> Function() rest;
-  Library(this.root, {this.rest = _none, LibraryWrites? writes, this._index}) : writes = writes ?? LibraryWrites();
+  Library(this.root, {this.rest = _none, LibraryWrites? writes, this._index}) : writes = writes ?? LibraryWrites() {
+    this.writes.check = () async {
+      if (!await look()) throw whyAway()!;
+    };
+  }
 
   /// How anything is written in [root].
   final LibraryWrites writes;
@@ -110,6 +136,62 @@ class Library extends ChangeNotifier with Store {
     changed(parts);
   }
 
+  /// Why [root] can't be reached, though titles are known in it; those stay in [items]. Null while
+  /// it can.
+  Away? get away => _away;
+  Away? _away;
+  int _looks = 0;
+  static const _awayPart = 'away';
+  Part get awayPart => part(_awayPart);
+
+  /// Whether the system lets Hon open what's in a folder, and its name within a sentence.
+  Future<bool> Function(String path)? mayOpen;
+  String Function(String path) named = _same;
+  static String _same(String path) => path;
+
+  /// What to say while [root] is [away].
+  Exception? whyAway() => switch (away) {
+        null => null,
+        Away.closed => FolderClosed(named(root())),
+        _ => NotConnected(named(root())),
+      };
+
+  /// Whether [it] can't be opened for that.
+  bool isAway(LibraryItem it) => away != null && !it.linked && p.isWithin(root(), it.path);
+
+  void _setAway(Away? now) {
+    if (now == _away) return;
+    _away = now;
+    changed({_awayPart, for (final i in items) ...partsOf(i)});
+  }
+
+  /// Looks whether [root] is there; what changed while it was away is read once it's back.
+  Future<bool> look() async {
+    final r = root();
+    final Away? now;
+    if (!(await mayOpen?.call(r) ?? true)) {
+      now = Away.closed;
+    } else if (!items.any((i) => p.isWithin(r, i.path))) {
+      now = null;
+    } else {
+      // A drive that has to wake up takes several seconds; a share that's gone may never answer.
+      now = Away.of(await Awake.within(folderAway(r), const Duration(seconds: 30), onTimeout: () => FolderAway.drive));
+    }
+    if (r != root()) return look();
+    _looks++;
+    final back = now == null && _away != null;
+    _setAway(now);
+    if (back) unawaited(scan());
+    return now == null;
+  }
+
+  /// The user says [root] is meant to be empty: the titles known in it go.
+  Future<void> startEmpty() async {
+    await Directory(root()).create(recursive: true);
+    _emptied = true;
+    await scan();
+  }
+
   Object? _holdingAt;
   var _holding = <String, LibraryItem>{};
   /// Apart from the items: a scan starting or ending changes nothing worked out from them.
@@ -154,7 +236,7 @@ class Library extends ChangeNotifier with Store {
     return scan();
   }
 
-  bool _read = false, _fresh = false, _indexed = false;
+  bool _read = false, _fresh = false, _indexed = false, _emptied = false;
 
   /// Completes once [items] is what the folder holds: after the first whole scan, and any running.
   Future<void> known() => _read ? _running ?? Future.value() : scan();
@@ -192,8 +274,10 @@ class Library extends ChangeNotifier with Store {
   }
 
   Future<void> _scanOnce(Set<String>? parts) async {
-    final fresh = _fresh;
-    _fresh = false;
+    final fresh = _fresh, emptied = _emptied, own = root(), looks = _looks;
+    _fresh = _emptied = false;
+    // Android lists a folder it closed to Hon without its files.
+    if (!(await mayOpen?.call(own) ?? true)) return _setAway(Away.closed);
     final old = <String, LibraryItem>{}, known = <String, Known>{};
     void know(LibraryItem it, String series) {
       old[it.path] = it;
@@ -208,13 +292,20 @@ class Library extends ChangeNotifier with Store {
     }
     final ScanResult found;
     try {
-      found = await scanFolders(_roots, known, only: parts?.toList(), fresh: fresh);
+      found = await scanFolders(_roots, known, own: own, only: parts?.toList(), fresh: fresh, emptied: emptied);
     } catch (e) {
       // A scan that broke says nothing about the files: what was found last time stays.
       debugPrint('Library scan failed: $e');
       return;
     }
     if (parts == null) _read = true;
+    if (looks != _looks) {
+      // Looked at while this ran: what the scan saw may be older.
+      unawaited(look());
+    } else if (own == root()) {
+      // Its last title may have been deleted meanwhile.
+      _setAway(items.any((i) => p.isWithin(own, i.path)) ? Away.of(found.away) : null);
+    }
     unawaited(_index?.save(found.read, found.lost));
     // What didn't change stays the same object, so work cached per item (unread counts, covers)
     // survives a scan after every download.
@@ -268,6 +359,7 @@ class Library extends ChangeNotifier with Store {
   /// What to say when a file of [seriesKey] failed with [e].
   Future<Exception> whyUnread(String seriesKey, FileSystemException e) async {
     if (await linkedAway?.call(seriesKey) case final why?) return why;
+    if (!_linked.containsKey(seriesKey) && p.isWithin(root(), e.path ?? '') && !await look()) return whyAway()!;
     return e is PathNotFoundException ? FolderGone(e.path ?? '') : e;
   }
 

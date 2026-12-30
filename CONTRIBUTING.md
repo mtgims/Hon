@@ -69,6 +69,8 @@ Changes that go against these aren't accepted.
   (`lib/core/library_writes.dart`): `title` for one title, which stays hidden until it's
   finished and is dropped after a failure or a crash, and `whole` for a change of the folder
   itself. Never one inside the other. Look up what a write needs once it has its turn.
+  A library folder that isn't there, or is empty although titles were known in it, is a drive
+  taken out (`Library.away`): never take it for an emptied library.
 - The library and reading history live in `hon.db`, written only through `Db`
   (`lib/core/db.dart`); settings, downloads and extensions through `JsonFile`
   (`lib/core/store.dart`). Both keep a failed write, retry it and show it in the app, so don't

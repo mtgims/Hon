@@ -78,13 +78,34 @@ class ScanResult {
   /// Known paths, chapters' too, that weren't found. Empty when some folder couldn't be listed:
   /// what's in it may still be there.
   final Set<String> lost;
-  const ScanResult(this.changed, this.gone, this.read, this.lost);
+
+  /// Where the library's own folder isn't, though titles are known in it. Nothing in it is in the
+  /// other lists.
+  final FolderAway? away;
+  const ScanResult(this.changed, this.gone, this.read, this.lost, this.away);
+}
+
+/// How a folder with known titles is away: gone with the drive it's on ([drive]), not there
+/// ([missing]), or [empty], as the place of a drive is while it's out.
+enum FolderAway { drive, missing, empty }
+
+/// Whether the folder [path], known to have titles, is away now.
+Future<FolderAway?> folderAway(String path) async {
+  try {
+    await for (final e in Directory(path).list(followLinks: false)) {
+      if (!p.basename(e.path).startsWith('.')) return null;
+    }
+    return FolderAway.empty;
+  } on FileSystemException {
+    return await Directory(p.dirname(path)).exists() ? FolderAway.missing : FolderAway.drive;
+  }
 }
 
 /// Compares the folders [roots] with what's [known], on isolates of its own. With [only], just those
-/// paths. [fresh] reads everything again.
-Future<ScanResult> scanFolders(List<String> roots, Map<String, Known> known, {List<String>? only, bool fresh = false}) =>
-    Isolate.run(() => _Scan(roots, known, only, fresh).run());
+/// paths. [fresh] reads everything again. [own] is the library's folder now; [emptied]: it's meant to
+/// have none of the titles known in it.
+Future<ScanResult> scanFolders(List<String> roots, Map<String, Known> known, {required String own, List<String>? only, bool fresh = false, bool emptied = false}) =>
+    Isolate.run(() => _Scan(roots, known, only, fresh, own, emptied).run());
 
 typedef _Task = ({String path, String root, int depth, String series, bool archive, Known? known});
 
@@ -125,13 +146,17 @@ class _Scan {
   final List<String> roots;
   final Map<String, Known> known;
   final List<String>? only;
-  final bool fresh;
-  _Scan(this.roots, this.known, this.only, this.fresh);
+  final bool fresh, emptied;
+  final String own;
+  _Scan(this.roots, this.known, this.only, this.fresh, this.own, this.emptied);
 
   final _changed = <LibraryItem>[], _read = <Fact>[];
   final _titles = <String>{}, _seen = <String>{};
   final _series = <String, (_Task, _Series, List<LibraryItem>)>{};
   var _sure = true;
+
+  /// Folders and archives that couldn't be read: what's known in them may still be there.
+  final _unread = <String>{};
 
   _Task _task(String path, String root, int depth, {String series = '', bool archive = false}) =>
       (path: path, root: root, depth: depth, series: series, archive: archive, known: fresh ? null : known[path]);
@@ -165,13 +190,31 @@ class _Scan {
     for (final MapEntry(key: path, value: (task, look, chapters)) in _series.entries) {
       if (chapters.isNotEmpty) _finish(path, task, look, chapters);
     }
+    // Now, not at the start: a drive can be taken out halfway.
+    final aways = <String>{};
+    FolderAway? away;
+    for (final root in {own, ...roots}) {
+      if (!known.keys.any((x) => p.isWithin(root, x))) continue;
+      final how = await folderAway(root);
+      // An old folder is left empty, or goes, once its titles were brought.
+      if (how == null || (root == own ? emptied : how != FolderAway.drive)) continue;
+      aways.add(root);
+      if (root == own) away = how;
+    }
+    bool there(String path) => aways.isEmpty || !_under(aways, path);
+    final gave = emptied && !aways.contains(own);
+    if (gave) _unread.removeWhere((x) => p.equals(x, own) || p.isWithin(own, x));
     final places = only == null ? null : {for (final x in only!) p.normalize(x)};
     bool looked(String path) => places == null || _under(places, path);
     return ScanResult(
-      _changed,
-      {for (final MapEntry(:key, :value) in known.entries) if (value.series.isEmpty && !_titles.contains(key) && looked(key)) key},
-      _read,
-      {if (_sure) for (final path in known.keys) if (!_seen.contains(path) && looked(path)) path},
+      [for (final i in _changed) if (there(i.path)) i],
+      {
+        for (final MapEntry(:key, :value) in known.entries)
+          if (value.series.isEmpty && !_titles.contains(key) && looked(key) && there(key) && (_unread.isEmpty || !_under(_unread, key))) key,
+      },
+      [for (final f in _read) if (there(f.path)) f],
+      {if (_sure || gave) for (final path in known.keys) if (!_seen.contains(path) && looked(path) && there(path)) path},
+      away,
     );
   }
 
@@ -181,6 +224,8 @@ class _Scan {
         break;
       case _Unreadable():
         _sure = false;
+        // A folder of the library's that isn't there is told apart at the end.
+        if (t.depth > 0) _unread.add(t.path);
       case _Same(:final added):
         _seen.add(t.path);
         if (t.series.isEmpty) {

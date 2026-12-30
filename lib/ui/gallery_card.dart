@@ -295,7 +295,12 @@ class GalleryCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette(context), it = item;
-    Widget img(ImageProvider i) => LayoutBuilder(builder: (context, box) {
+    final away = it != null && app.library.isAway(it);
+    final site = (away || (it?.linked ?? false)) && g.thumb.isNotEmpty ? AppImage.url(g.thumb, source: g.source) : null;
+    Widget img(ImageProvider i, {ImageProvider? instead}) => LayoutBuilder(
+          // Tried again once the library's folder is back.
+          key: ValueKey(away),
+          builder: (context, box) {
           final w = box.maxWidth.isFinite ? box.maxWidth : width;
           final h = box.maxHeight.isFinite ? box.maxHeight : w * 2;
           return CoverImage(
@@ -304,7 +309,7 @@ class GalleryCover extends StatelessWidget {
               colorKey: coverKey(g, it),
               gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
-              errorBuilder: (_, _, _) => const NoCover());
+              errorBuilder: (_, _, _) => instead == null ? const NoCover() : img(instead));
         });
     final cover = ColoredBox(
       color: p.raised,
@@ -313,9 +318,9 @@ class GalleryCover extends StatelessWidget {
               future: app.library.cover(it),
               initialData: app.library.lastCover(it),
               builder: (_, f) => f.data != null
-                  ? img(pageImage(f.data!))
+                  ? img(pageImage(f.data!), instead: site)
                   : f.connectionState != ConnectionState.done ? const SizedBox()
-                  : it.linked && g.thumb.isNotEmpty ? img(AppImage.url(g.thumb, source: g.source)) : const NoCover())
+                  : site != null ? img(site) : const NoCover())
           : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
     return large ? LargeCover(g, item: it, fit: fit, find: true, child: cover) : cover;
@@ -624,7 +629,9 @@ class _GalleryCardState extends State<GalleryCard> {
       if (widget.item?.linked ?? false)
         ListenableBuilder(
             listenable: app.linked,
-            builder: (_, _) => switch (app.linked.missing(g.seriesKey)) { final gone? => _badge('', icon: missingIcon(gone)), null => const SizedBox.shrink() }),
+            builder: (_, _) => switch (app.linked.missing(g.seriesKey)) { final gone? => _badge('', icon: missingIcon(gone)), null => const SizedBox.shrink() })
+      else if (missingNow(g, widget.item) case final gone?)
+        _badge('', icon: missingIcon(gone)),
       if (unread) _badge('$left', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
         _InLibrary(g, child: _badge('', icon: Icons.bookmark)),

@@ -131,7 +131,7 @@ class _PickedSeriesState extends State<PickedSeries> with AskingRest {
       list: ValueKey(s != null),
       controller: s == null ? null : (height) => _scroll ??= ScrollController(initialScrollOffset: _start(context, s, height)),
       rest: [
-        if (widget.item?.linked ?? false) SliverToBoxAdapter(child: MissingNotice(g, padding: const EdgeInsets.fromLTRB(20, 8, 20, 8))),
+        if (widget.item != null) SliverToBoxAdapter(child: MissingNotice(g, padding: const EdgeInsets.fromLTRB(20, 8, 20, 8))),
         if (!g.isSeries)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(20, 8, 20, 24),

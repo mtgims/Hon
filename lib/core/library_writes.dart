@@ -16,6 +16,10 @@ class LibraryWrites {
   /// Runs before a write makes anything in the folder (Android's `.nomedia`).
   Future<void> Function()? prepare;
 
+  /// Throws while the folder isn't there, before a write starts and again before it makes anything:
+  /// with its drive out, its path would be made again on another disk.
+  Future<void> Function()? check;
+
   /// Told when the folder can be written to again.
   void Function()? onOpen;
 
@@ -44,6 +48,7 @@ class LibraryWrites {
     _running[w] = done.future;
     if (series != null) _turns[series] = done;
     try {
+      await check?.call();
       return await f(w);
     } finally {
       try {
@@ -164,7 +169,10 @@ class TitleWrite {
     return true;
   }
 
-  Future<void> prepare() async => _all.prepare?.call();
+  Future<void> prepare() async {
+    await _all.check?.call();
+    await _all.prepare?.call();
+  }
 
   Future<void> _begin(String path, {String? becomes}) async {
     await prepare();
