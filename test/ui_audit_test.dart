@@ -263,6 +263,7 @@ class Audit {
     page = name;
     await settle(t, 2);
     errors();
+    if (!touch && find.byType(BottomSheet).evaluate().isNotEmpty) add("a phone's sheet on a computer");
     await shot(name);
     _texts();
     _buttons();
@@ -1544,7 +1545,7 @@ Future<void> tourPages(Audit a) async {
   await t.tap(find.byTooltip(tr('Reader settings')).hitTestable().first);
   await settle(t, 6);
   await a.check('Reader › settings');
-  root.pop();
+  isDesktop(t.element(find.byType(ReaderScreen))) ? await t.tap(find.byTooltip(tr('Close'))) : root.pop();
   await settle(t);
   await a.menusHere();
   root.pop();

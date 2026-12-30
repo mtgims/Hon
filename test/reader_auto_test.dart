@@ -7,6 +7,8 @@ import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/widgets.dart' show fileSizes;
+import 'package:flutter/services.dart';
+import 'package:hon/ui/kit/kit.dart' show SidePanel;
 import 'package:material_ui/material_ui.dart';
 
 import 'reader_double_tap_test.dart' show calm, doubleTap, middle;
@@ -190,6 +192,15 @@ void main() {
       expect(t.takeException(), isNull);
       expect(find.text('Reader settings'), findsOneWidget);
       expect(find.text('Page fit'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      // Beside the page where there's room, over its end where there isn't.
+      final view = t.getRect(find.byType(Scrollable).first);
+      expect(view.right, width == 1400 ? 1060 : 640);
+      expect(t.getRect(find.byType(SidePanel)), Rect.fromLTRB(width - 340, 0, width, 900));
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await calm(t);
+      expect(find.byType(SidePanel), findsNothing);
+      expect(find.byType(ReaderScreen), findsOneWidget, reason: 'Escape closed only the panel');
       await close(t);
     });
   }

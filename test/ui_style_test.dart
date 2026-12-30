@@ -92,6 +92,10 @@ void main() {
     expect(bad, isEmpty, reason: 'pass Motion.popup as its animation style');
   });
 
+  test('panels go through showPanel, which opens a window on computers', () {
+    expect(lines(RegExp(r'\bshowModalBottomSheet\b'), except: (f, _) => f.endsWith('kit/menus.dart')), isEmpty, reason: 'use showPanel or showActions');
+  });
+
   test('text sizes come from the theme', () {
     expect(lines(RegExp(r'fontSize:\s*\d'), except: (f, _) => f.endsWith('main.dart')), isEmpty,
         reason: 'use a textTheme style, RowText or TextSizes');

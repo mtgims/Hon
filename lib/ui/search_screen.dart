@@ -630,39 +630,24 @@ class _SearchScreenState extends State<SearchScreen> {
     );
   }
 
-  Widget _panel(BuildContext context) {
-    final p = Palette(context);
-    return Container(
-      decoration: BoxDecoration(color: p.sidebar, border: Border(left: BorderSide(color: p.border))),
-      child: Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
-          child: Row(children: [
-            Expanded(child: Text(tr('Filters'), style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
-            TextButton(
-                onPressed: () => setState(() {
-                      tab.query = SearchQuery(text: text.text.trim());
-                      formGen++;
-                      if (ran) _changed();
-                    }),
-                child: Text(tr('Reset'))),
-            IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close, size: 20), onPressed: () => app.settings.set('search.panel', false)),
-          ]),
+  Widget _panel(BuildContext context) => SidePanel(
+        title: tr('Filters'),
+        onClose: () => app.settings.set('search.panel', false),
+        actions: [
+          TextButton(
+              onPressed: () => setState(() {
+                    tab.query = SearchQuery(text: text.text.trim());
+                    formGen++;
+                    if (ran) _changed();
+                  }),
+              child: Text(tr('Reset'))),
+        ],
+        footer: FilledButton.icon(icon: const Icon(Icons.search, size: 18), label: Text(tr('Apply filters')), onPressed: _go),
+        child: SingleChildScrollView(
+          padding: withBarRoom(context, const EdgeInsets.fromLTRB(16, 4, 16, 16)),
+          child: QueryForm(tab, key: ValueKey(formGen), showText: false, showSource: false, onChanged: _changed),
         ),
-        Expanded(
-          child: SingleChildScrollView(
-            padding: withBarRoom(context, const EdgeInsets.fromLTRB(16, 4, 16, 16)),
-            child: QueryForm(tab, key: ValueKey(formGen), showText: false, showSource: false, onChanged: _changed),
-          ),
-        ),
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
-          child: FilledButton.icon(icon: const Icon(Icons.search, size: 18), label: Text(tr('Apply filters')), onPressed: _go),
-        ),
-      ])),
-    );
-  }
+      );
 
   Widget _start(BuildContext context) {
     final saved = app.settings.saved, recent = app.settings.recent;
@@ -717,14 +702,7 @@ class _SearchScreenState extends State<SearchScreen> {
 /// Returns the edited copy, or null when cancelled.
 Future<FeedTab?> editQuery(BuildContext context, FeedTab t, {bool withName = false}) {
   final w = QueryEditor(FeedTab.fromJson(t.toJson()), withName: withName);
-  return isDesktop(context)
-      ? showDialog<FeedTab>(
-          animationStyle: Motion.popup,
-          context: context,
-          builder: (_) => Dialog(
-              clipBehavior: Clip.antiAlias,
-              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760), child: w)))
-      : showPanel<FeedTab>(context, builder: (_) => w);
+  return showPanel<FeedTab>(context, builder: (_) => w);
 }
 
 class QueryEditor extends StatefulWidget {

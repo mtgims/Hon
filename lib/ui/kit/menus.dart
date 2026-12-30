@@ -350,8 +350,18 @@ class _NextTo extends SingleChildLayoutDelegate {
 /// Not `Navigator.canPop`: that's also true for a page showing behind one being swiped away.
 bool hasPageBelow(BuildContext context) => ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
 
-/// Bottom sheet on phones. On tablets a centered card, since a stretched sheet is hard to reach.
-Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, double heightFactor = .94, double maxWidth = 680, bool handle = false}) {
+/// Bottom sheet on phones. On tablets a centered card, since a stretched sheet is hard to reach. A
+/// window of at most [window] on computers, which have no sheets.
+Future<T?> showPanel<T>(BuildContext context,
+    {required WidgetBuilder builder, double heightFactor = .94, double maxWidth = 680, bool handle = false, Size window = const Size(680, 760)}) {
+  if (isDesktop(context)) {
+    return showDialog<T>(
+      animationStyle: Motion.popup,
+      context: context,
+      builder: (c) => Dialog(
+          clipBehavior: Clip.antiAlias, child: ConstrainedBox(constraints: BoxConstraints.loose(window), child: builder(c))),
+    );
+  }
   if (isTablet(context)) {
     return showDialog<T>(
       animationStyle: Motion.popup,
@@ -416,6 +426,45 @@ Future<T?> showPanel<T>(BuildContext context, {required WidgetBuilder builder, d
     constraints: BoxConstraints(maxWidth: maxWidth),
     builder: (c) => FractionallySizedBox(heightFactor: heightFactor, child: builder(c)),
   );
+}
+
+/// Beside what it changes, at the window's end: on computers, where a sheet would hide it.
+class SidePanel extends StatelessWidget {
+  const SidePanel({super.key, required this.title, required this.onClose, this.actions = const [], this.footer, required this.child});
+  final String title;
+  final VoidCallback onClose;
+  final List<Widget> actions;
+  final Widget? footer;
+
+  /// Scrolls by itself.
+  final Widget child;
+
+  static const width = 340.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context);
+    return Container(
+      decoration: BoxDecoration(color: p.sidebar, border: Border(left: BorderSide(color: p.border))),
+      child: Material(type: MaterialType.transparency, child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          child: Row(children: [
+            Expanded(child: Text(title, style: Theme.of(context).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700))),
+            ...actions,
+            IconButton(tooltip: tr('Close'), icon: const Icon(Icons.close, size: 20), onPressed: onClose),
+          ]),
+        ),
+        Expanded(child: child),
+        if (footer case final f?)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: p.border))),
+            child: f,
+          ),
+      ])),
+    );
+  }
 }
 
 /// iOS style: the × that closes a sheet, in a glass circle. Nothing otherwise (a swipe or a tap

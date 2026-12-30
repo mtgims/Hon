@@ -137,6 +137,11 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   /// the way would hold up its frames.
   bool sharp = false;
   bool get bars => menu || edge;
+
+  /// Computers show the reader's settings beside the page.
+  bool settingsOpen = false;
+  final settingsFocus = FocusNode();
+
   /// Auto-advance is on.
   bool auto = false;
   double viewW = 0, viewH = 0;
@@ -173,6 +178,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void _setMenu(bool on);
   void _setMode(String m);
   void _toggleAuto();
+  void _showSettings(bool on);
   void _stopAuto();
 
   /// Whether the page can be read: loaded, or failed for good.
@@ -404,6 +410,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
     _turns?.cancel();
     _flow.dispose();
+    _keys.dispose();
+    settingsFocus.dispose();
     _tapWait?.cancel();
     for (final (stream, held) in _ahead.values) {
       stream.removeListener(held);
@@ -673,6 +681,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
+    // The panel's own controls take the keys while one of them is picked.
+    if (settingsOpen && e.logicalKey == LogicalKeyboardKey.escape) {
+      if (e is KeyDownEvent) _showSettings(false);
+      return KeyEventResult.handled;
+    }
+    if (settingsFocus.hasFocus) return KeyEventResult.ignored;
     final vol = app.settings.s('reader.volumeKeys');
     final up = e.logicalKey == LogicalKeyboardKey.audioVolumeUp, down = e.logicalKey == LogicalKeyboardKey.audioVolumeDown;
     if (vol != 'off' && (up || down)) {
@@ -772,12 +786,20 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   final _view = GlobalKey();
+  final _keys = FocusNode();
+
+  @override
+  void _showSettings(bool on) {
+    setState(() => settingsOpen = on);
+    if (!on) _keys.requestFocus();
+  }
 
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
   /// in while it slides.
   Offset _onScreen(Offset global) => (_view.currentContext?.findRenderObject() as RenderBox?)?.globalToLocal(global) ?? global;
 
   void _fingerDown(PointerDownEvent e) {
+    if (settingsFocus.hasFocus) _keys.requestFocus();
     settleStripZoom();
     pageZoom.page?.settle();
     if (e.kind != PointerDeviceKind.touch) return;
@@ -853,13 +875,19 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     }
     return ListenableBuilder(
       listenable: app.settings,
-      builder: (context, _) => Scaffold(
+      builder: (context, _) {
+        final chapters = _ofSeries && _besideOn && ReaderChapters.fits(context), settings = settingsOpen && isDesktop(context);
+        // Over the page where it would leave too little of it.
+        final room = MediaQuery.sizeOf(context).width - (chapters ? ReaderChapters.width : 0) - SidePanel.width >= 460;
+        return Scaffold(
         backgroundColor: background,
         body: Focus(
           autofocus: true,
+          focusNode: _keys,
           onKeyEvent: _key,
-          child: Row(children: [
-            if (_ofSeries && _besideOn && ReaderChapters.fits(context)) ReaderChapters(chapter.gallery, onRead: _readChapter),
+          child: Stack(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (chapters) ReaderChapters(chapter.gallery, onRead: _readChapter),
             Expanded(key: _view, child: LayoutBuilder(builder: (context, box) {
             viewW = box.maxWidth;
             viewH = box.maxHeight;
@@ -920,9 +948,13 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                 ),
             ])));
           })),
+            if (settings && room) _settingsPanel(),
+          ]),
+          if (settings && !room) Positioned(top: 0, bottom: 0, right: 0, child: _settingsPanel()),
           ]),
         ),
-      ),
+      );
+      },
     );
   }
 }

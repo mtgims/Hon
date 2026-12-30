@@ -325,6 +325,10 @@ class FieldRow extends StatelessWidget {
   final VoidCallback? onLongPress;
   final GestureTapUpCallback? onSecondaryTapUp;
 
+  /// What sets a [wide] control back, null when there's nothing to: before the control, or at the
+  /// end of the title when that's over it. Its room is always there.
+  final (Widget?,)? reset;
+
   /// One of a list of choices, and whether it's the chosen one.
   final bool? selected;
   final int? helpLines; // cut with … after these
@@ -337,6 +341,7 @@ class FieldRow extends StatelessWidget {
       required this.control,
       this.onTap,
       this.wide = false,
+      this.reset,
       this.small = false,
       this.leading,
       this.onLongPress,
@@ -383,12 +388,18 @@ class FieldRow extends StatelessWidget {
         child: LayoutBuilder(
           builder: (_, box) => !small && box.maxWidth < 560
               ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  label,
+                  if (reset case (final undo,)?)
+                    Row(children: [Expanded(child: label), SizedBox.square(dimension: 28, child: undo)])
+                  else
+                    label,
                   const SizedBox(height: 6),
                   wide ? control : Align(alignment: Alignment.centerRight, child: control),
                 ])
               : wide
-                  ? Row(children: [Expanded(child: label), const SizedBox(width: 16), SizedBox(width: 300, child: control)])
+                  ? Row(children: [Expanded(child: label), const SizedBox(width: 16), SizedBox(width: 300, child: switch (reset) {
+                      (final undo,) => Row(children: [SizedBox(width: 34, child: undo), Expanded(child: control)]),
+                      null => control,
+                    })])
                   : KeepWords(
                       main: label,
                       need: widestWord(context, title, RowText.title(context)) + (leading == null ? 0 : tiled ? 56 : textStart - 16),

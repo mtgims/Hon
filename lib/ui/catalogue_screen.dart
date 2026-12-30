@@ -572,13 +572,7 @@ List<MenuAct> catalogueTabActions(BuildContext context, int i) {
 /// The sort, filters and name of a catalogue tab; null when closed without saving.
 Future<CatalogueTab?> editCatalogueQuery(BuildContext context, CatalogueTab t, {bool adding = false}) {
   final w = _CatalogueEditor(t, adding: adding);
-  return isDesktop(context)
-      ? showDialog<CatalogueTab>(
-          animationStyle: Motion.popup,
-          context: context,
-          builder: (_) => Dialog(
-              clipBehavior: Clip.antiAlias, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 680, maxHeight: 760), child: w)))
-      : showPanel<CatalogueTab>(context, builder: (_) => w);
+  return showPanel<CatalogueTab>(context, builder: (_) => w);
 }
 
 class _CatalogueEditor extends StatefulWidget {

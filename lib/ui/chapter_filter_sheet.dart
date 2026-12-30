@@ -5,19 +5,11 @@ import '../core/chapter_filter.dart';
 import '../core/models.dart';
 import '../core/l10n.dart';
 import 'kit/kit.dart';
-import 'tokens.dart';
 
 /// Applies as it changes, so the list behind shows the result.
 Future<void> editChapterFilter(BuildContext context, Gallery series) {
   final w = ChapterFilterPanel(series);
-  return isDesktop(context)
-      ? showDialog<void>(
-          animationStyle: Motion.popup,
-          context: context,
-          builder: (_) => Dialog(
-              clipBehavior: Clip.antiAlias,
-              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560, maxHeight: 760), child: w)))
-      : showPanel<void>(context, heightFactor: .85, handle: true, builder: (_) => w);
+  return showPanel<void>(context, heightFactor: .85, handle: true, window: const Size(560, 760), builder: (_) => w);
 }
 
 /// Ignoring the defaults too.

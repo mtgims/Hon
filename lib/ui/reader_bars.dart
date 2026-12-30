@@ -292,7 +292,8 @@ mixin _ReaderBars on _ReaderBase {
                 tooltip: auto ? tr('Stop auto-advance') : tr('Start auto-advance'),
                 icon: Icon(auto ? Icons.pause : Icons.play_arrow),
                 onPressed: _toggleAuto),
-            IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
+            IconButton(
+                tooltip: tr('Reader settings'), isSelected: settingsOpen, icon: const Icon(Icons.tune), onPressed: () => _showSettings(!settingsOpen)),
             if (isDesktop(context))
               IconButton(tooltip: tr('Full screen (F)'), icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),
             const SizedBox(width: 8),
@@ -320,7 +321,22 @@ mixin _ReaderBars on _ReaderBase {
       ];
   }
 
-  /// Applied as they change.
+  /// Applied as they change, on computers.
+  Widget _settingsPanel() => Focus(
+        focusNode: settingsFocus,
+        canRequestFocus: false,
+        skipTraversal: true,
+        child: SizedBox(
+          width: SidePanel.width,
+          child: SidePanel(
+            title: tr('Reader settings'),
+            onClose: () => _showSettings(false),
+            child: ListView(primary: false, padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: const [OptList('Reader')]),
+          ),
+        ),
+      );
+
+  /// Applied as they change, on phones and tablets.
   void _sheet() => showPanel<void>(
         context,
         heightFactor: .62,

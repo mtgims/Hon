@@ -480,13 +480,7 @@ Future<void> showLibraryOptions(BuildContext context, ShelfCategory c) {
         foldedTitle(t.gallery);
       })));
   final w = _LibraryOptions(c);
-  return isDesktop(context)
-      ? showDialog<void>(
-          animationStyle: Motion.popup,
-          context: context,
-          builder: (_) => Dialog(
-              clipBehavior: Clip.antiAlias, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 520, maxHeight: 560), child: w)))
-      : showPanel<void>(context, heightFactor: .7, handle: true, builder: (_) => w);
+  return showPanel<void>(context, heightFactor: .7, handle: true, window: const Size(520, 560), builder: (_) => w);
 }
 
 /// Material's tabs, or Apple's segmented control in the iOS style, over the same pages.

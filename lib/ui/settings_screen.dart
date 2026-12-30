@@ -198,15 +198,16 @@ class OptTile extends StatelessWidget {
     final s = app.settings, desk = isDesktop(context);
     if (!desk) return _touch(context);
     final reset = s.isDefault(o.key)
-        ? const SizedBox(width: 34)
-        : IconButton(icon: const Icon(Icons.undo, size: 17), tooltip: tr('Reset to default'), onPressed: () => s.set(o.key, null));
+        ? null
+        : IconButton(icon: const Icon(Icons.undo, size: 17), padding: EdgeInsets.zero, tooltip: tr('Reset to default'), onPressed: () => s.set(o.key, null));
     Widget row(Widget control, {VoidCallback? onTap, bool wide = false, String? help}) => FieldRow(
           title: o.label,
           small: !wide,
           help: help ?? o.hint,
           onTap: onTap,
           wide: wide,
-          control: Row(mainAxisSize: wide ? MainAxisSize.max : MainAxisSize.min, children: [reset, wide ? Expanded(child: control) : control]),
+          reset: wide ? (reset,) : null,
+          control: wide ? control : Row(mainAxisSize: MainAxisSize.min, children: [SizedBox(width: 34, child: reset), control]),
         );
     switch (o.type) {
       case SType.toggle:
