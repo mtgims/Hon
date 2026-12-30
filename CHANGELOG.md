@@ -9,12 +9,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
-    ### Changed - **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
-    something works or looks different
-    ### Fixed - Screen readers find the list of sections on tablets and computers.
-- The menu of a section, and of a tab in Browse, opens with a right-click on tablets too, not only by holding it.
-- A series waiting in Downloads keeps its place when its chapters are listed, instead of sending them to the end.
-      a bug is gone
+    ### Changed     something works or looks different
+    ### Fixed       a bug is gone
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
     ### Security    a security fix
@@ -102,6 +98,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Reader settings on computers.** A button in the reader's bar opens them beside the page, so you see each change as you make it.
 
 ### Changed
+- **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
 - **One row per series in Updates.** New chapters of a series found the same day share a row: “Chapters 91–100”. Tap it to read the first unread one, or the arrow to see each. Turn it off in Settings › Library.
 - **Manga opens right to left.** Hon goes by the title's kind. If you had changed Reading mode, manga keeps it. Change it for one title in the reader, or for all in Settings › Reader › Reading mode for manga.
 - **Wide drawings at full width.** In continuous scroll with narrower pages, a drawing across two pages now fills the screen's width. Turn it off in Settings › Reader › Wide drawings use the full width.
@@ -138,6 +135,9 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - When a site's browser check wants a person, Hon says so within seconds instead of after half a minute.
 - On Android, a site's browser check no longer fails when Hon passed one on the same site a moment before.
 - On Android, the reader no longer stutters while tall pages in the AVIF format load.
+- Screen readers find the list of sections on tablets and computers.
+- The menu of a section, and of a tab in Browse, opens with a right-click on tablets too, not only by holding it.
+- A series waiting in Downloads keeps its place when its chapters are listed, instead of sending them to the end.
 - In Spanish, the space bar turns pages in the reader, and shortcuts with Shift work.
 - When Hon can't start, it says why instead of staying blank, with buttons to try again, open its data folder or copy the details.
 - A favorite whose files you deleted no longer comes back by itself with “Download new favorites on start”. To get those again, turn on Download deleted favorites again in Settings › Downloads.
