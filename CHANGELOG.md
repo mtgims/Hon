@@ -174,6 +174,8 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - On Android, files another app has just saved can be imported; some were read as empty.
 - Choosing the wrong file in Import settings no longer resets your settings.
 - Hon no longer freezes while it waits for a slow drive, such as an external one that has to wake up first.
+- With a page file template that has the title in it, a very long title no longer gives several pages the same name.
+- Chapters with very long names keep their number in the file name, and two with the same name are both saved.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.

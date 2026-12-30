@@ -325,10 +325,11 @@ class Downloads extends ChangeNotifier with Store {
       if (series != null) {
         final home = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), series)]));
         await step(_claimSeries(home, series));
-        final seg = expandChapter(settings.s('dl.chapter'), g, series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20));
+        final at = series.chapters.indexWhere((c) => c.id == g.chapter).clamp(0, 1 << 20);
+        String named({bool withId = false}) => p.join(home.path, expandChapter(settings.s('dl.chapter'), g, at, withId: withId));
         // Same number and title (another group's release): add the id too.
-        final plain = Directory(p.join(home.path, seg));
-        dir = await step(_held(plain, g.key, w)) ? Directory(p.join(home.path, safeSegment('$seg [${g.chapter}]'))) : plain;
+        final plain = Directory(named());
+        dir = await step(_held(plain, g.key, w)) || !w.claim(plain.path) ? Directory(named(withId: true)) : plain;
       } else {
         dir = Directory(p.joinAll([library.root(), ...expandFolder(settings.s('dl.folder'), g)]));
       }
@@ -343,10 +344,15 @@ class Downloads extends ChangeNotifier with Store {
       await step(work.create(recursive: true));
       if (work == dir) await step(marker.writeAsString(g.key));
 
-      final have = await step(work.list().where((e) => e is File && isImage(e.path)).map((e) => p.basenameWithoutExtension(e.path)).toSet());
+      final names = [for (var i = 0; i < g.pages; i++) expandFile(settings.s('dl.file'), g, i)], wanted = names.toSet(), have = <String>{};
+      for (final f in await step(work.list().where((e) => e is File && isImage(e.path)).toList())) {
+        final name = p.basenameWithoutExtension(f.path);
+        // Pages saved under other names, before the template changed, would be in the archive twice.
+        wanted.contains(name) || work == dir ? have.add(name) : await step(f.delete());
+      }
       final todo = [
-        for (var i = 0; i < g.pages; i++)
-          if (!have.contains(expandFile(settings.s('dl.file'), g, i))) i
+        for (final (i, name) in names.indexed)
+          if (!have.contains(name)) i
       ];
       t.done = g.pages - todo.length;
       changed([g.key, _progressPart]);

@@ -233,6 +233,24 @@ void main() {
       expect(utf8.encode(s).length, lessThanOrEqualTo(180));
     });
     test('page always present', () => expect(expandFile('x', g(), 4), 'x005'));
+    test('a long title never cuts off the page number, wherever it is', () {
+      for (final template in ['{title} {page}', '{title}', '${'w' * 300}{page}', '{title} ${'w' * 300} {page} end']) {
+        final names = [for (var i = 0; i < 30; i++) expandFile(template, g(title: 'あ' * 300), i)];
+        expect(names.toSet(), hasLength(30), reason: template);
+        expect(names.last, contains('030'), reason: template);
+        expect(names.every((n) => utf8.encode(n).length <= 200), isTrue, reason: template);
+      }
+    });
+    test('a name in a title is left as it is', () => expect(expandFile('{title} {page}', g(title: 'The {id} of {page}'), 0), 'The {id} of {page} 001'));
+    test('long chapter names keep their number and id', () {
+      final s = Gallery(source: 'x', id: 's', title: 'S', kind: 'series');
+      Gallery c(String id, String end) => s.chapterOf(Chapter(id: id, title: '${'long ' * 60}$end', number: 12.5));
+      expect(expandChapter('{chapter} {number}', c('a', 'one'), 0), endsWith(' 012.5'));
+      expect(expandChapter('{number} {chapter}', c('a', 'one'), 0, withId: true), allOf(startsWith('012.5 long'), endsWith('[a]')));
+      final far = [for (final x in ['1', '2']) expandChapter('{number} {chapter}', c('${'path-' * 60}$x', 'same'), 0, withId: true)];
+      expect(far.toSet(), hasLength(2), reason: 'ids too long to fit are still told apart');
+      expect(far.every((n) => utf8.encode(n).length <= 180), isTrue);
+    });
   });
 
   test('choosing the default value again counts as default', () async {

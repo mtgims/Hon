@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
+
 import 'models.dart';
 
 const _reserved = {
@@ -42,50 +44,67 @@ List<String> expandFolder(String template, Gallery g) {
   };
   final segs = [
     for (final raw in template.split('/'))
-      if (raw.trim().isNotEmpty) _segment(raw, vars)
+      if (raw.trim().isNotEmpty) _segment(raw, vars, const {'id'})
   ];
   return segs.isEmpty ? [safeSegment('${g.source} ${g.shortId}')] : segs;
 }
 
-/// When too long and ending in an id, the title part is shortened instead, so two galleries
-/// never end up in one folder.
-String _segment(String raw, Map<String, String> vars) {
-  String expand(Map<String, String> v) => raw.replaceAllMapped(
-      RegExp(r'\{(\w+)\}'), (m) => v[m.group(1)]?.replaceAll('/', '_') ?? m.group(0)!);
-  var v = vars;
-  while (utf8.encode(expand(v)).length > 180) {
-    String? longest;
-    for (final k in v.keys) {
-      if (k == 'id' || !raw.contains('{$k}')) continue;
-      if (longest == null || v[k]!.length > v[longest]!.length) longest = k;
-    }
-    if (longest == null || v[longest]!.length < 2) break;
-    final r = v[longest]!.runes.toList()..removeLast();
-    v = {...v, longest: String.fromCharCodes(r)};
+/// [raw] with its variables filled in. When too long, what is in [keep] is shortened last, so two
+/// titles, chapters or pages never end up with one name: first the other values, then the words
+/// typed in the template.
+String _segment(String raw, Map<String, String> vars, Set<String> keep, {int maxBytes = 180}) {
+  final parts = <(String?, String)>[];
+  var at = 0;
+  for (final m in RegExp(r'\{(\w+)\}').allMatches(raw)) {
+    final v = vars[m[1]];
+    if (v == null) continue;
+    parts
+      ..add((null, raw.substring(at, m.start)))
+      ..add((m[1], v.replaceAll('/', '_')));
+    at = m.end;
   }
-  return safeSegment(expand(v));
+  parts.add((null, raw.substring(at)));
+
+  int bytes(String s) => utf8.encode(s).length;
+  var over = parts.fold(0, (n, x) => n + bytes(x.$2)) - maxBytes;
+  for (final may in <bool Function(String?)>[(k) => k != null && !keep.contains(k), (k) => k == null]) {
+    while (over > 0) {
+      var longest = -1;
+      for (final (i, (k, v)) in parts.indexed) {
+        if (may(k) && v.runes.length > 1 && (longest < 0 || v.length > parts[longest].$2.length)) longest = i;
+      }
+      if (longest < 0) break;
+      final (k, v) = parts[longest];
+      final runes = v.runes.toList(), last = runes.removeLast();
+      parts[longest] = (k, String.fromCharCodes(runes));
+      over -= bytes(String.fromCharCode(last));
+    }
+  }
+  if (over > 0) {
+    // Even those are too long: cut, but still told apart.
+    for (final (i, (k, v)) in parts.indexed) {
+      if (keep.contains(k) && v.length > 40) parts[i] = (k, '${String.fromCharCodes(v.runes.take(8))}~${sha1.convert(utf8.encode(v)).toString().substring(0, 12)}');
+    }
+  }
+  return safeSegment([for (final (_, v) in parts) v].join(), maxBytes: maxBytes);
 }
 
-/// [index] numbers chapters the source gave no number.
-String expandChapter(String template, Gallery chapter, int index) {
+/// [index] numbers chapters the source gave no number. [withId] tells it from another with the
+/// same number and title.
+String expandChapter(String template, Gallery chapter, int index, {bool withId = false}) {
   final n = chapter.chapterNumber;
   final whole = n == null ? '${index + 1}' : '${n.truncate()}';
   final number = whole.padLeft(3, '0') + (n == null || n == n.truncateToDouble() ? '' : '$n'.substring('$n'.indexOf('.')));
-  final out = (template.trim().isEmpty ? '{number} {chapter}' : template)
-      .replaceAll('{number}', number)
-      .replaceAll('{chapter}', chapter.chapterTitle.replaceAll('/', '_'))
-      .replaceAll('{id}', chapter.chapter.replaceAll('/', '_'));
-  return safeSegment(out);
+  final t = (template.trim().isEmpty ? '{number} {chapter}' : template).replaceAll('/', '_');
+  return _segment(withId ? '$t{apart}' : t, {'number': number, 'chapter': chapter.chapterTitle, 'id': chapter.chapter, 'apart': ' [${chapter.chapter}]'},
+      const {'number', 'id', 'apart'});
 }
 
 /// {page} is always there so a gallery's files can't overwrite each other.
 String expandFile(String template, Gallery g, int index) {
   final w = '${g.pages}'.length.clamp(3, 6);
-  final t = template.contains('{page}') ? template : '$template{page}';
-  return safeSegment(t
-      .replaceAll('{page}', '${index + 1}'.padLeft(w, '0'))
-      .replaceAll('{id}', g.shortId)
-      .replaceAll('{title}', g.title), maxBytes: 200);
+  final t = (template.contains('{page}') ? template : '$template{page}').replaceAll('/', '_');
+  return _segment(t, {'page': '${index + 1}'.padLeft(w, '0'), 'id': g.shortId, 'title': g.title}, const {'page', 'id'}, maxBytes: 200);
 }
 
 String imageExt(List<int> b, String url) {

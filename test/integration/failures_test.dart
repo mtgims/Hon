@@ -123,6 +123,39 @@ void main() {
     expect(first.length, lessThan(h.site.served('3/c1/2')!.length));
   });
 
+  test('chapters with the same long name are both saved', () async {
+    final (h, app, _, series) = await ready('3');
+    app.settings.set('dl.chapter', 'long ' * 60);
+    h.site.more = 1;
+    app.downloads.add(series);
+    await settled(app.downloads);
+    expect([for (final t in app.downloads.tasks) (t.status, t.error)], everyElement((DlStatus.done, '')));
+    final saved = h.libraryFiles().where((f) => f.endsWith('.cbz'));
+    expect(saved, hasLength(2));
+    expect(saved.where((f) => RegExp(r'\[c[12]\]\.cbz$').hasMatch(f)), hasLength(1));
+  });
+
+  test('a download stopped before the page names changed holds each page once', () async {
+    final (h, app, _, series) = await ready('3');
+    final chapter = series.chapterOf(series.chapters.first);
+    final int retries = app.downloads.retries;
+    app.settings.set('dl.file', 'old {page}');
+    app.downloads.retries = 0;
+    h.site.failing['/img/3/c1/2.png'] = 503;
+    app.downloads.add(chapter);
+    await settled(app.downloads);
+    expect(Directory(app.downloads.workRoot!).listSync(recursive: true).map((f) => p.basename(f.path)), contains('old 001.png'));
+    h.site.failing.clear();
+    app.settings.set('dl.file', '{page}');
+    app.downloads
+      ..retries = retries
+      ..retryFailed();
+    await settled(app.downloads);
+    final cbz = File(p.join(h.libraryDir, FakeSite.extensionId, 'Paper Lanterns [3]', '001 Chapter 1.cbz'));
+    expect([for (final f in ZipDecoder().decodeBytes(cbz.readAsBytesSync()).files) f.name]..sort(),
+        [for (var i = 1; i <= h.site.series('3').pages; i++) '00$i.png', 'info.json']);
+  });
+
   test('a full disk stops the queue once, says so, and goes on with the pages it has', () async {
     final disk = _Disk();
     await IOOverrides.runWithIOOverrides(() async {
