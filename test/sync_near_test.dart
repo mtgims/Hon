@@ -66,11 +66,17 @@ void main() {
   Room rooms(SyncKey key, void Function(Left) onNotice, {void Function()? onReady}) =>
       Room(key, relays: relays, connect: (u) => WebSocket.connect('$u'), onNotice: onNotice, onReady: onReady, again: const Duration(milliseconds: 200));
 
-  // One port for as long as it runs, as Hon has.
-  Future<Nearby> nearby({bool listens = true}) async {
+  // Not Hon's own ports, which tests running beside this one may have taken.
+  Future<int> freePort() async {
     final free = await ServerSocket.bind(InternetAddress.anyIPv4, 0), port = free.port;
     await free.close();
-    return Nearby(listens: listens, listenOn: [port], networks: () async => ['127.0.0.1']);
+    return port;
+  }
+
+  // One port for as long as it runs, as Hon has.
+  Future<Nearby> nearby({bool listens = true, int? port, String address = '127.0.0.1'}) async {
+    final p = port ?? await freePort();
+    return Nearby(listens: listens, listenOn: [p], networks: () async => [address]);
   }
 
   Future<Address> at(Nearby n) async => (await n.addresses()).single;
@@ -249,7 +255,8 @@ void main() {
 
   test('two devices link with no relay, by an address or by looking for each other', () async {
     for (final given in [true, false]) {
-      final na = given ? await nearby() : Nearby(listens: true, networks: () async => ['127.0.0.1']), nb = given ? await nearby(listens: false) : Nearby(listens: false, networks: () async => ['127.0.0.250']);
+      final port = await freePort();
+      final na = await nearby(port: port), nb = await (given ? nearby(listens: false) : nearby(listens: false, port: port, address: '127.0.0.250'));
       final o = LinkOffer(rooms, name: 'Phone', keys: SyncKeys(SyncKey.random(), DeviceKey.random()), nearby: na);
       addTearDown(o.close);
       if (given) await until(() async => (await na.addresses()).isNotEmpty);
