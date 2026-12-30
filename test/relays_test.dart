@@ -62,8 +62,9 @@ void main() {
     final r = await relay();
     final (a, heard) = room([r]);
     r.events.clear();
-    await a.leave('said', bytes(3), notice: true);
+    // The notice last, as SyncLink does: it's never older than what it tells of.
     await a.leave('piece', bytes(3));
+    await a.leave('said', bytes(3), notice: true);
     for (final e in r.events.values) {
       e['created_at'] = (e['created_at'] as int) + 3600;
     }
