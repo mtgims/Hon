@@ -224,7 +224,7 @@ void main() {
       expect(utf8.encode(safeSegment('あ' * 300)).length, lessThanOrEqualTo(180));
     });
     test('values cannot add path segments', () {
-      expect(expandFolder('{source}/{title}', g(title: '../../x')), ['site', '.._.._x']);
+      expect(expandFolder('{source}/{title}', g(title: '../../x')), ['site', '_._.._x']);
       expect(expandFolder('', g()), ['site 123']);
     });
     test('long titles keep the id', () {
@@ -242,6 +242,12 @@ void main() {
       }
     });
     test('a name in a title is left as it is', () => expect(expandFile('{title} {page}', g(title: 'The {id} of {page}'), 0), 'The {id} of {page} 001'));
+    test('titles that start with a dot are not hidden; a dot typed in the template is meant', () {
+      expect(expandFolder('{title} [{id}]', g(title: '.hack//SIGN')), ['_hack__SIGN [123]']);
+      expect(expandFolder('.manga/{title}', g(title: '...')), ['.manga', '_']);
+      expect(expandFolder('.{title}', g(title: 'x')), ['.x']);
+      expect(expandFolder('../{title}', g(title: 'x')), ['_', 'x']);
+    });
     test('long chapter names keep their number and id', () {
       final s = Gallery(source: 'x', id: 's', title: 'S', kind: 'series');
       Gallery c(String id, String end) => s.chapterOf(Chapter(id: id, title: '${'long ' * 60}$end', number: 12.5));

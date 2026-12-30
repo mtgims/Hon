@@ -9,8 +9,8 @@ const _reserved = {
   'com8', 'com9', 'lpt1', 'lpt2', 'lpt3', 'lpt4', 'lpt5', 'lpt6', 'lpt7', 'lpt8', 'lpt9'
 };
 
-/// Valid as one path segment on every supported OS.
-String safeSegment(String s, {int maxBytes = 180}) {
+/// Valid as one path segment on every supported OS, and not hidden by a leading dot unless [dot].
+String safeSegment(String s, {int maxBytes = 180, bool dot = false}) {
   s = s
       .replaceAll(RegExp(r'[<>:"/\\|?*\x00-\x1f\x7f]'), '_')
       .replaceAll(RegExp(r'\s+'), ' ')
@@ -21,6 +21,7 @@ String safeSegment(String s, {int maxBytes = 180}) {
   }
   s = s.replaceAll(RegExp(r'[. ]+$'), '');
   if (s.isEmpty) return '_';
+  if (!dot && s.startsWith('.')) s = '_${s.substring(1)}';
   if (_reserved.contains(s.split('.').first.toLowerCase())) return '_$s';
   return s;
 }
@@ -86,7 +87,7 @@ String _segment(String raw, Map<String, String> vars, Set<String> keep, {int max
       if (keep.contains(k) && v.length > 40) parts[i] = (k, '${String.fromCharCodes(v.runes.take(8))}~${sha1.convert(utf8.encode(v)).toString().substring(0, 12)}');
     }
   }
-  return safeSegment([for (final (_, v) in parts) v].join(), maxBytes: maxBytes);
+  return safeSegment([for (final (_, v) in parts) v].join(), maxBytes: maxBytes, dot: raw.trimLeft().startsWith('.'));
 }
 
 /// [index] numbers chapters the source gave no number. [withId] tells it from another with the

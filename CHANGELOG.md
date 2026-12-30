@@ -176,6 +176,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - Hon no longer freezes while it waits for a slow drive, such as an external one that has to wake up first.
 - With a page file template that has the title in it, a very long title no longer gives several pages the same name.
 - Chapters with very long names keep their number in the file name, and two with the same name are both saved.
+- Titles that start with a dot, like .hack//SIGN, no longer go into a folder that file managers hide.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.
