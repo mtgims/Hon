@@ -142,6 +142,7 @@ class Downloads extends ChangeNotifier with Store {
     }
     await _sweep();
     _pump();
+    notifyListeners();
   }
 
   /// Drops pages fetched for downloads no longer listed.

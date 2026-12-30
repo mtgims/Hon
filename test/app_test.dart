@@ -13,6 +13,7 @@ import 'package:hon/core/background.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/core/downloads.dart';
+import 'package:hon/core/store.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
@@ -822,6 +823,21 @@ void main() {
       expect(shown.last, 'Checking 1 of 2', reason: 'a checkup keeps Hon running too');
       otherWork.value = null;
       expect(shown.last, isNull);
+    });
+
+    test('a queue left from the last run asks to keep running as soon as it is read', () async {
+      final a = await fresh(), src = HeldSeriesSource(server.port);
+      a.sources['fake'] = src;
+      final series = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...src.chapters]);
+      a.downloads.add(series.chapterOf(src.chapters.first));
+      await a.flush();
+      final next = Downloads(a.net, a.settings, a.library, {'fake': src}, JsonFile(a.downloads.file!.file.path)), shown = <String?>[];
+      final keep = KeepRunning(next, a.settings, shown.add);
+      addTearDown(keep.dispose);
+      await next.load();
+      expect(shown, ['1 download left']);
+      src.gate.complete();
+      await settle(a);
     });
 
     test('it asks again in front, and every ten minutes while pages come', () async {
