@@ -148,6 +148,21 @@ jobs:
         shell: pwsh
         run: tool/windows_e2e.ps1 -Install test/install -Mirror test/mirror -Work "$env:RUNNER_TEMP\e2e"
 
+  # Hon isn't released for macOS; this only shows that it still compiles.
+  macos:
+    if: github.ref == 'refs/heads/test-builds'
+    # Intel: see ios.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Flutter
+        run: |
+          git clone --quiet --depth 1 --branch "$FLUTTER_VERSION" https://github.com/flutter/flutter.git "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+      - run: flutter --disable-analytics && flutter pub get
+      - run: flutter build macos --debug
+
   ios:
     # Intel: GitHub's arm64 Macs often had no capacity and the job was never picked up.
     runs-on: macos-15-intel
