@@ -192,6 +192,7 @@ const options = <Opt>[
   Opt('reader.orientation', 'Reader', 'Rotation', SType.choice, 'auto', main: true, ui: 'touch',
       choices: {'auto': 'Follow system', 'portrait': 'Portrait', 'landscape': 'Landscape'}),
   Opt('reader.autoSeconds', 'Reader', 'Auto-advance speed, seconds', SType.slider, 5.0, min: 1, max: 60, divisions: 59),
+  Opt('reader.autoSmooth', 'Reader', 'Scroll smoothly in auto-advance', SType.toggle, true),
   Opt('catalogue.on', 'Browse', 'Catalogue', SType.toggle, true),
   Opt('catalogue.names', 'Browse', 'Titles in the catalogue', SType.choice, 'english', choices: {'english': 'English', 'original': 'Original'}),
   Opt('browse.panel', 'Browse', 'Show the picked title beside the covers', SType.toggle, true, main: true, ui: 'desktop'),

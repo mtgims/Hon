@@ -105,8 +105,7 @@ mixin _PagerView on _ReaderBase {
     final i = (sliding ? _turnTo! : reading.at) + d;
     if (i < 0 || i >= reading.slots.length) {
       if (d > 0) {
-        auto?.cancel();
-        auto = null;
+        _stopAuto();
         _setMenu(true);
       }
       return;

@@ -105,11 +105,11 @@ mixin _ReaderBars on _ReaderBase {
         s.s('reader.orientation') != 'auto'
       ),
       (
-        auto == null ? Icons.play_arrow : Icons.pause,
-        auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
-        auto == null ? tr('Auto') : tr('Stop'),
+        auto ? Icons.pause : Icons.play_arrow,
+        auto ? tr('Stop auto-advance') : tr('Start auto-advance'),
+        auto ? tr('Stop') : tr('Auto'),
         (_) => _toggleAuto(),
-        auto != null
+        auto
       ),
     ];
     if (iosStyle(context)) {
@@ -289,8 +289,8 @@ mixin _ReaderBars on _ReaderBase {
               IconButton(tooltip: tr('Zoom in'), icon: const Icon(Icons.zoom_in), onPressed: () => act('zoomIn')),
             ],
             IconButton(
-                tooltip: auto == null ? tr('Start auto-advance') : tr('Stop auto-advance'),
-                icon: Icon(auto == null ? Icons.play_arrow : Icons.pause),
+                tooltip: auto ? tr('Stop auto-advance') : tr('Start auto-advance'),
+                icon: Icon(auto ? Icons.pause : Icons.play_arrow),
                 onPressed: _toggleAuto),
             if (isDesktop(context))
               IconButton(tooltip: tr('Full screen (F)'), icon: const Icon(Icons.fullscreen), onPressed: _fullscreen),

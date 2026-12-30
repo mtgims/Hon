@@ -1409,6 +1409,7 @@ const es419 = <String, Object>{
   'Portrait': 'Vertical',
   'Landscape': 'Horizontal',
   'Auto-advance speed, seconds': 'Velocidad del avance automático, segundos',
+  'Scroll smoothly in auto-advance': 'Avance automático con desplazamiento suave',
   'Last opened': 'Última abierta',
   'Most opened': 'Más abiertas',
   'Recently opened sources at the top': 'Fuentes abiertas hace poco arriba',

@@ -113,6 +113,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **New installs follow your device's theme.** Light or dark, as the rest of your phone or computer. If you already use Hon, it stays as it is; Settings › Appearance › Theme changes it.
 - **The More tab keeps its name.** It no longer turns into Settings or Downloads while you're there.
 - **Browse from an empty Library.** With nothing in it yet, a button leads to Browse, above the ones for importing.
+- **Smooth auto-advance.** In continuous mode the reader scrolls steadily instead of jumping. Settings › Reader › More options brings the jumps back.
 
 ### Removed
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.

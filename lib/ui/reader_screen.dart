@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -136,7 +137,8 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   /// the way would hold up its frames.
   bool sharp = false;
   bool get bars => menu || edge;
-  Timer? auto;
+  /// Auto-advance is on.
+  bool auto = false;
   double viewW = 0, viewH = 0;
 
   /// Touches on the page.
@@ -171,6 +173,10 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void _setMenu(bool on);
   void _setMode(String m);
   void _toggleAuto();
+  void _stopAuto();
+
+  /// Whether the page can be read: loaded, or failed for good.
+  bool _pageThere(ReadChapter c, int i);
   Future<void> _fullscreen();
   void _tap(TapUpDetails d, {VoidCallback? zoom});
   void _zoomedTo(bool on, {bool moving = false});
@@ -290,7 +296,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     _cueLast = chapter;
     _live++;
     _system();
+    _flow = createTicker(_flowed);
     app.settings.addListener(_forgetMode);
+    app.settings.addListener(_runAuto);
     app.settings.addListener(_system);
     scroll.addListener(_onScroll);
     // After the first frame: pages below (a series' chapter list) rebuild on change.
@@ -366,6 +374,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void _setMenu(bool on) {
     setState(() => menu = on);
+    _runAuto();
     _system();
   }
 
@@ -389,10 +398,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     _route?.navigator?.userGestureInProgressNotifier.removeListener(_routeMoved);
     app.settings.removeListener(_system);
     app.settings.removeListener(_forgetMode);
+    app.settings.removeListener(_runAuto);
     if (madeFullscreen) AppWindow.setFullscreen(false);
     if (_awake ?? false) AppWindow.keepAwake(false);
     if (_orientation != 'auto') SystemChrome.setPreferredOrientations(const []);
-    auto?.cancel();
+    _turns?.cancel();
+    _flow.dispose();
     _tapWait?.cancel();
     for (final (stream, held) in _ahead.values) {
       stream.removeListener(held);
@@ -464,7 +475,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         final size = _fileSize(c, i, info);
         info.dispose();
         _measured(c, i, size);
-      }, onError: (_, _) {});
+      }, onError: (_, _) => _broken.add('${c.gallery.key}#$i'));
       stream.addListener(held);
       _ahead[provider] = (stream, held);
     }
@@ -599,16 +610,54 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void _toggleAuto() {
     setState(() {
-      if (auto != null) {
-        auto!.cancel();
-        auto = null;
-      } else {
-        auto = Timer.periodic(Duration(seconds: app.settings.i('reader.autoSeconds')), (_) => step(1));
-        menu = false;
-      }
+      auto = !auto;
+      if (auto) menu = false;
     });
+    _runAuto();
     _system();
   }
+
+  @override
+  void _stopAuto() {
+    auto = false;
+    _runAuto();
+  }
+
+  // Auto-advance turns pages by the clock; a strip it scrolls all along.
+  Timer? _turns;
+  int? _turnsEvery;
+  late final Ticker _flow;
+  Duration? _flowedTo;
+
+  /// Starts and stops what auto-advance runs on, as it is now.
+  void _runAuto() {
+    if (!mounted) return;
+    final smooth = auto && webtoon && Motion.on && app.settings.b('reader.autoSmooth');
+    final every = auto && !smooth ? app.settings.i('reader.autoSeconds') : null;
+    if (every != _turnsEvery) {
+      _turnsEvery = every;
+      _turns?.cancel();
+      _turns = every == null ? null : Timer.periodic(Duration(seconds: every), (_) => step(1));
+    }
+    final flows = smooth && !menu;
+    if (flows == _flow.isActive) return;
+    _flowedTo = null;
+    flows ? _flow.start() : _flow.stop();
+  }
+
+  void _flowed(Duration at) {
+    // No more than a few frames' worth: with Hon out of sight none came.
+    final by = math.min((at - (_flowedTo ?? at)).inMicroseconds, 100000) / Duration.microsecondsPerSecond;
+    _flowedTo = at;
+    final life = WidgetsBinding.instance.lifecycleState;
+    final inFront = life == null || life == AppLifecycleState.resumed || life == AppLifecycleState.inactive && isDesktop(context);
+    if (inFront && fingers.isEmpty && (_route?.isCurrent ?? true)) stripFlow(by);
+  }
+
+  final _broken = <String>{};
+
+  @override
+  bool _pageThere(ReadChapter c, int i) => c.session.heights.containsKey(i) || _broken.contains('${c.gallery.key}#$i');
 
   @override
   void _setMode(String m) {
@@ -783,6 +832,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       }
       if (webtoon) wz = chapter.session.keptZoom ?? 1;
       _lastMode = mode;
+      if (auto) scheduleMicrotask(_runAuto);
     }
     if (webtoon) {
       reading.arrange(paged: false);

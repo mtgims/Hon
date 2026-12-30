@@ -150,6 +150,24 @@ mixin _StripView on _ReaderBase {
     Motion.scroll(scroll, to, d: Motion.medium);
   }
 
+  /// Auto-advance for [seconds] more: as far in all as its steps would go, without a stop.
+  void stripFlow(double seconds) {
+    if (!scroll.hasClients || scroll.position.isScrollingNotifier.value) return;
+    final end = scroll.position.maxScrollExtent;
+    if (scroll.offset >= end - 1) {
+      final next = reading.after.state;
+      if (reading.runsOn && (next == EdgeState.finding || next == EdgeState.found || next == EdgeState.loading)) return;
+      _stopAuto();
+      return _setMenu(true);
+    }
+    // Not into a page that is still on its way.
+    if (reading.slots[reading.slotAt(math.min(scroll.offset + viewH, end + viewH - 1), _strip, _gapHeight)] case PageSlot(:final chapter, :final pages)
+        when !_pageThere(chapter, pages.first)) {
+      return;
+    }
+    scroll.jumpTo(math.min(end, scroll.offset + viewH * .85 / app.settings.i('reader.autoSeconds') * seconds));
+  }
+
   void stripFingerMove(PointerMoveEvent e) {
     final old = fingers[e.pointer]!;
     if (fingers.length == 1) {
