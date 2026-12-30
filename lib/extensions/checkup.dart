@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:extension_engine/extension_engine.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 
 import '../core/images.dart';
 import '../core/models.dart';
@@ -302,6 +303,10 @@ Future<Checkup> checkSource(ExtensionSource s,
       final words = searchWords(g.title);
       if (words.isEmpty || tried.any((t) => t.startsWith('"$words"'))) continue;
       final r = await s.search(SearchQuery(text: words));
+      // The title is in the plain list too. On a small site the words may fit every title.
+      if (first.length >= 10 && listEquals([for (final x in r.items) x.id], [for (final x in first) x.id])) {
+        throw Exception('"$words" gives the plain list: the search ignores what is typed');
+      }
       if (r.items.any((x) => x.id == g.id)) {
         st.detail = '"$words": ${r.items.length}';
         if (tried.isNotEmpty) st.warn('${st.detail}; ${tried.join('; ')}');
@@ -317,11 +322,11 @@ Future<Checkup> checkSource(ExtensionSource s,
   final series = await step('Title page', (st) async {
     if (first == null) throw _Skip('no listing');
     // A title the site lists before it has chapters, or after taking it out, is the site's doing:
-    // the next of the first three, and a failure only when none opens.
+    // the next of the first ten, and a failure only when none opens.
     final empty = <String>[];
     Gallery? listed;
     late Gallery g;
-    for (final item in first.take(3)) {
+    for (final item in first.take(10)) {
       if (empty.isNotEmpty && (cancelled?.call() ?? false)) break;
       try {
         g = await s.detail(item);
@@ -411,16 +416,16 @@ Future<Checkup> checkSource(ExtensionSource s,
   // One title's first chapter says little about the rest: a site's image hosts drop chapters
   // here and there. A few random ones, each from another title. A title that breaks is the
   // site's as often as the extension's, so another takes its place: two broken, or none that
-  // opens, is a failure.
+  // opens, is a failure. One without chapters yet says nothing once others open.
   await step('Chapters', (st) async {
     if (first == null) throw _Skip('no listing');
     if (samples <= 0) throw _Skip('not asked for');
     final random = Random(c.seed);
     final titles = first.skip(1).toList()..shuffle(random);
     if (titles.isEmpty) throw _Skip('only one title listed');
-    final broken = <String>[], explained = <String>[];
+    final broken = <String>[], empty = <String>[], explained = <String>[];
     var opened = 0, walled = 0;
-    for (var i = 0; i < titles.length && i < samples + broken.length && broken.length < 2; i++) {
+    for (var i = 0; i < titles.length && i < samples + broken.length + empty.length && broken.length < 2 && empty.length <= samples; i++) {
       if (cancelled?.call() ?? false) break;
       final item = titles[i];
       var what = item.title;
@@ -428,7 +433,10 @@ Future<Checkup> checkSource(ExtensionSource s,
         final g = await s.detail(item);
         var chapter = g;
         if (g.isSeries) {
-          if (g.chapters.isEmpty) throw Exception('no chapters');
+          if (g.chapters.isEmpty) {
+            empty.add('$what: no chapters');
+            continue;
+          }
           final ch = g.chapters[random.nextInt(g.chapters.length)];
           what = '${g.title}, ${ch.label}';
           chapter = await s.chapter(g, ch.id);
@@ -445,12 +453,12 @@ Future<Checkup> checkSource(ExtensionSource s,
         broken.add('$what: ${'$e'.replaceFirst('Exception: ', '')}');
       }
     }
-    if (broken.length > 1 || (broken.isNotEmpty && opened == 0)) {
-      final what = [...broken, ...explained].join('; ');
-      throw walled == broken.length ? NetworkBlocked(what) : Exception(what);
+    final wrong = [...broken, ...empty, ...explained];
+    if (broken.length > 1 || (opened == 0 && (broken.isNotEmpty || (empty.isNotEmpty && explained.isEmpty)))) {
+      throw walled > 0 && walled == broken.length + empty.length ? NetworkBlocked(wrong.join('; ')) : Exception(wrong.join('; '));
     }
-    st.detail = '$opened of ${opened + explained.length + broken.length} opened, first page decoded';
-    if (broken.isNotEmpty || explained.isNotEmpty) st.warn('${st.detail}; ${[...broken, ...explained].join('; ')}');
+    st.detail = '$opened of ${opened + wrong.length} opened, first page decoded';
+    if (wrong.isNotEmpty) st.warn('${st.detail}; ${wrong.join('; ')}');
   });
 
   await step('Suggestions', (st) async {

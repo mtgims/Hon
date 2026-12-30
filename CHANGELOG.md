@@ -185,6 +185,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - Long downloads on Android no longer stop after six hours.
 - A connection lost while Hon was in the background shows as a network problem, not as a system error.
 - A zoomed strip no longer drifts sideways while you scroll it.
+- Checking an extension now notices a search that ignores what you type, and no longer fails over a few titles that have no chapters yet.
 
 ### Security
 - On Android, the page an extension uses while you're signed in to its site keeps its cookies to itself, so no other extension can read them.

@@ -42,6 +42,10 @@ Future<void> serve(HttpRequest r) async {
         'more': page < 2,
         'q': q['q'],
       }));
+    case '/deaf':
+      res.write(jsonEncode({'items': [for (var i = 1; i <= 12; i++) {'id': '$i', 'title': 'Moon River $i'}], 'more': false}));
+    case '/six':
+      res.write(jsonEncode({'items': [for (var i = 1; i <= 6; i++) {'id': '$i', 'title': 'Moon River $i'}], 'more': false}));
     case '/img':
       if (q['ref'] != null && r.headers.value('referer') != 'https://series.test/') {
         res.statusCode = 403;
@@ -229,6 +233,10 @@ void main() {
     expect(title.detail, allOf(contains('Moon River 2: 3 chapters'), contains('Moon River 1: no chapters')));
     expect(statuses(one)['Pages'], 'pass', reason: 'the pages come from the title that has chapters');
 
+    final newest = await checkSource(await source(code(path: '/six', empty: ['1', '2', '3', '4'])), fetch: pictures, samples: 0);
+    expect(statuses(newest)['Title page'], 'warn', reason: 'a site can list several new titles before their chapters');
+    expect(statuses(newest)['Pages'], 'pass');
+
     final none = await checkSource(await source(code(empty: ['1', '2', '3'])), fetch: pictures, samples: 0);
     expect(statuses(none)['Title page'], 'fail');
   });
@@ -243,6 +251,31 @@ void main() {
     }
     final two = await checkSource(await source(code(gone: ['2', '3'])), fetch: gone, seed: 7);
     expect(statuses(two)['Chapters'], 'fail');
+  });
+
+  test('titles without chapters are the site\'s when others open: only a warning, and a failure when none does', () async {
+    final some = await checkSource(await source(code(path: '/six', empty: ['2', '3', '4'])), fetch: pictures, seed: 7);
+    final chapters = some.steps.firstWhere((x) => x.name == 'Chapters');
+    expect(chapters.status, CheckStatus.warn);
+    expect(chapters.detail, startsWith('2 of 5 opened, first page decoded; '));
+    expect('no chapters'.allMatches(chapters.detail).length, 3);
+
+    final none = await checkSource(await source(code(path: '/six', empty: ['2', '3', '4', '5', '6'])), fetch: pictures, seed: 7);
+    final failed = none.steps.firstWhere((x) => x.name == 'Chapters');
+    expect((failed.status, failed.code), (CheckStatus.fail, null));
+
+    final said = await checkSource(await source(code(path: '/six', empty: ['2', '3'], lost: 'explained')), fetch: pictures, seed: 7);
+    expect(statuses(said)['Chapters'], 'warn', reason: 'the others have chapters, and the extension said why they do not open');
+  });
+
+  test('a search that gives the whole list whatever is typed fails, though the title is in it', () async {
+    final deaf = await checkSource(await source(code(path: '/deaf')), fetch: pictures, samples: 0);
+    final search = deaf.steps.firstWhere((x) => x.name == 'Search');
+    expect(search.status, CheckStatus.fail);
+    expect(search.detail, contains('ignores'));
+
+    final few = await checkSource(await source(code(path: '/six')), fetch: pictures, samples: 0);
+    expect(statuses(few)['Search'], 'pass', reason: 'a small site can have the words in every title');
   });
 
   test("a first chapter the extension says the site lost: Pages opens another and warns", () async {
