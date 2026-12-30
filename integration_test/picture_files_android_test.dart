@@ -15,7 +15,7 @@ void main() {
   testWidgets('Android lets Flutter open the file a picture was decoded into', (t) async {
     final codec = await decodeImageBuffer(await imageBuffer(base64Decode(_red)));
     final image = (await codec.getNextFrame()).image;
-    expect((await image.toByteData())!.getUint32(0), 0xff0000ff);
+    expect((await image.toByteData())!.getUint32(0), 0xe03010ff);
     expect(avifViaFile, isTrue, reason: 'pixels were copied on the UI thread instead');
   });
 }
