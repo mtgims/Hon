@@ -1342,6 +1342,7 @@ var theme = {
           expect(version(m), h == null ? '1.1.0' : '1.0.0');
           await m.uninstall('example.site');
           m.removeRepo(m.repos.single.url);
+          await m.flush();
           return h;
         }
 
