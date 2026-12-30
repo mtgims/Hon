@@ -1071,7 +1071,11 @@ Future<void> tourSections(Audit a) async {
         await a.check('Downloads › queue, some selected');
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
       }
+      app.downloads.setPaused(true);
+      await settle(t);
+      await a.check('Downloads › queue, paused');
       app.downloads.tasks.clear();
+      app.downloads.setPaused(false);
       nav.downloadsView.value = was;
       await settle(t);
       final saved = app.shelf.saved;

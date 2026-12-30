@@ -58,7 +58,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
 /// Between the queue and what's saved.
 class DownloadsSwitch extends StatelessWidget {
-  const DownloadsSwitch({super.key});
+  const DownloadsSwitch({super.key, this.status});
+
+  /// Why nothing starts, beside it.
+  final String? status;
 
   static List<(String, String)> _segments() {
     final queued = app.downloads.tasks.where((t) => t.status != DlStatus.done).length;
@@ -73,19 +76,32 @@ class DownloadsSwitch extends StatelessWidget {
         listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
         builder: (context, _) => Align(
           alignment: AlignmentDirectional.centerStart,
-          child: SizedBox(
+          child: _besides(context, status, SizedBox(
             // Full width on a phone; elsewhere a compact switch, not a bar across the page.
             width: MediaQuery.sizeOf(context).width >= 600 ? 360 : double.infinity,
             child: AppSegments(segments: _segments(), selected: nav.downloadsView.value ?? 'queue', onChanged: (v) => nav.downloadsView.value = v),
-          ),
+          )),
         ),
       );
 }
 
+Widget _besides(BuildContext context, String? status, Widget child) => status == null
+    ? child
+    : Row(children: [
+        child,
+        const SizedBox(width: Gaps.wide),
+        Expanded(
+            child: Text(status, maxLines: 1, overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Palette(context).muted))),
+      ]);
+
 /// "Downloads" with the switch beside it, in the bar of a desktop page wide enough for both and
 /// the page's buttons.
 class DownloadsHeading extends StatelessWidget {
-  const DownloadsHeading({super.key});
+  const DownloadsHeading({super.key, this.status});
+
+  /// Why nothing starts, beside the switch.
+  final String? status;
 
   static SwitchHeading<String> _heading() => SwitchHeading(tr('Downloads'),
       segments: DownloadsSwitch._segments(),
@@ -102,7 +118,7 @@ class DownloadsHeading extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
         listenable: Listenable.merge([app.downloads, app.library, app.shelf]),
-        builder: (context, _) => _heading(),
+        builder: (context, _) => _besides(context, status, SizedBox(width: widthOf(context), child: _heading())),
       );
 }
 
@@ -160,10 +176,12 @@ class _QueueScreenState extends State<_QueueScreen> {
                 for (final f in filters.entries)
                   MenuAct(f.value.$1, () => setState(() => show = f.key), checked: show == f.key, hint: '${d.tasks.where(f.value.$2).length}'),
               ]);
+          final status = app.library.away != null ? '${app.library.whyAway()}' : d.diskFull ? tr('Paused: the disk is full') : d.paused ? tr('Paused') : null;
           return Pane(
             title: tr('Downloads'),
-            heading: inBar ? const DownloadsHeading() : null,
-            subtitle: app.library.away != null ? '${app.library.whyAway()}' : d.diskFull ? tr('Paused: the disk is full') : d.paused ? tr('Paused') : null,
+            heading: inBar ? DownloadsHeading(status: status) : null,
+            // On a computer beside the switch: a narrow page's bar has no room for it.
+            subtitle: desk ? null : status,
             actions: [
               if (desk) filter(named: true),
               BarAction(d.paused ? Icons.play_arrow : Icons.pause, d.paused ? tr('Resume all') : tr('Pause all'), () => d.setPaused(!d.paused)),
@@ -174,7 +192,7 @@ class _QueueScreenState extends State<_QueueScreen> {
                     MenuAct(tr('Cancel all…'), unfinished ? () => cancelAllDownloads(context) : null, icon: Icons.cancel_outlined, danger: true),
                   ]),
             ],
-            toolbar: !desk ? tools : inBar ? null : const DownloadsSwitch(),
+            toolbar: !desk ? tools : inBar ? null : DownloadsSwitch(status: status),
             header: header == null ? null : _header,
             compact: [filter()],
             body: desk

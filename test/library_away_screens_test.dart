@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart';
+import 'package:hon/ui/downloads_screen.dart' show DownloadsHeading;
 import 'package:hon/ui/navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -62,6 +63,15 @@ void main() {
       nav.go('downloads');
       await t.pumpAndSettle();
       expect(find.text(said), findsWidgets);
+      // The queue says why nothing starts, on a wide window beside its switch.
+      nav.downloadsView.value = 'queue';
+      for (final width in layout == 'desktop' ? [2200.0, 1400.0, 940.0] : [400.0]) {
+        t.view.physicalSize = Size(width, 900);
+        await t.pumpAndSettle();
+        expect(find.byType(DownloadsHeading), width == 2200 ? findsOneWidget : findsNothing);
+        expect(find.text(said).hitTestable(), findsOneWidget, reason: '$width wide');
+      }
+      t.view.physicalSize = layout == 'desktop' ? const Size(1400, 900) : const Size(400, 860);
       nav.go('library');
       await t.pumpAndSettle();
 
