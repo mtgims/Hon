@@ -1408,6 +1408,7 @@ const es419 = <String, Object>{
   'Zoom buttons in the toolbar': 'Botones de zoom en la barra',
   'Turn pages': 'Pasar páginas',
   'Zoom': 'Zoom',
+  'Hide the mouse pointer when it rests': 'Ocultar el puntero del mouse cuando no se mueve',
   'Show bars when the mouse nears an edge': 'Mostrar las barras cuando el mouse se acerca a un borde',
   'Turn pages at once': 'Pasar páginas al instante',
   'Volume buttons': 'Botones de volumen',

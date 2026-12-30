@@ -413,6 +413,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     _route?.animation?.removeStatusListener(_routeMoved);
     _route?.navigator?.userGestureInProgressNotifier.removeListener(_routeMoved);
     app.settings.removeListener(_system);
+    _rests?.cancel();
+    _resting.dispose();
     app.settings.removeListener(_forgetMode);
     app.settings.removeListener(_runAuto);
     if (madeFullscreen) AppWindow.setFullscreen(false);
@@ -660,7 +662,21 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     step(d > 0 ? 1 : -1);
   }
 
+  /// The mouse has rested on the page a while.
+  final _resting = ValueNotifier(false);
+  Timer? _rests;
+  Offset? _mouseAt;
+
+  void _mouseMoved(Offset? at) {
+    if (at != null && at == _mouseAt) return;
+    _mouseAt = at;
+    _resting.value = false;
+    _rests?.cancel();
+    if (at != null) _rests = Timer(const Duration(milliseconds: 2500), () => _resting.value = true);
+  }
+
   void _hover(PointerHoverEvent e) {
+    _mouseMoved(e.position);
     if (!isDesktop(context) || !app.settings.b('reader.hoverMenu')) return;
     final y = e.localPosition.dy;
     // Wider once shown, so the bars don't flicker at the edge.
@@ -964,7 +980,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
               _placing = true;
               WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? stripToReading() : null);
             }
-            return MouseRegion(onHover: _hover, child: Listener(onPointerSignal: _wheel, child: Stack(children: [
+            final hides = isDesktop(context) && !bars && !settingsOpen && app.settings.b('reader.hidePointer');
+            return ValueListenableBuilder(
+                valueListenable: _resting,
+                builder: (_, resting, page) => MouseRegion(
+                    cursor: hides && resting ? SystemMouseCursors.none : MouseCursor.defer, onHover: _hover, onExit: (_) => _mouseMoved(null), child: page),
+                child: Listener(onPointerSignal: _wheel, child: Stack(children: [
               Positioned.fill(
                 child: Listener(
                   onPointerDown: _fingerDown,
