@@ -9,6 +9,7 @@ import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/naming.dart';
 import 'package:hon/core/reading_mode.dart';
+import 'package:hon/ui/page_picture.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -274,9 +275,9 @@ void main() {
     await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'plain', id: 'again', title: 'Again', pages: 3))));
     await load(t);
     expect(asked, unorderedEquals(['/0.png', '/1.png', '/2.png']));
-    double high() => t.getSize(find.byType(Image).first).height;
+    double high() => t.getSize(find.byType(PagePicture).first).height;
     Future<void> until(double h) async {
-      for (var i = 0; i < 10 && (high() - h).abs() > .1; i++) {
+      for (var i = 0; i < 10 && (find.byType(PagePicture).evaluate().isEmpty || (high() - h).abs() > .1); i++) {
         await load(t);
       }
       expect(high(), closeTo(h, .1));
@@ -285,7 +286,7 @@ void main() {
     await until(187.5);
     asked.clear();
     height = 400;
-    await t.longPressAt(t.getCenter(find.byType(Image).first));
+    await t.longPressAt(t.getCenter(find.byType(PagePicture).first));
     await load(t);
     await t.tap(find.text('Load again'));
     await until(375);

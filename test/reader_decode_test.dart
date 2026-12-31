@@ -6,6 +6,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/ui/page_picture.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:hon/ui/kit/kit.dart' show Spinner;
 import 'package:image/image.dart' as img;
@@ -36,7 +37,7 @@ Future<void> load(WidgetTester t) async {
   }
 }
 
-int shownWidth(WidgetTester t) => t.widget<RawImage>(find.byType(RawImage).first).image!.width;
+int shownWidth(WidgetTester t) => t.widget<PagePicture>(find.byType(PagePicture).first).image.width;
 
 void main() {
   group('a wide drawing in continuous scroll, the pages at half the screen’s width', () {
@@ -63,8 +64,8 @@ void main() {
       expect(page(t, 4).width, 500);
       // Its neighbours' sizes say it's wide; the bigger picture comes after the small one.
       await load(t);
-      final drawn = t.widget<RawImage>(find.descendant(of: find.byKey(const ValueKey('local:wide3#3-0')), matching: find.byType(RawImage)));
-      expect(drawn.image!.width, greaterThanOrEqualTo(1000));
+      final drawn = t.widget<PagePicture>(find.descendant(of: find.byKey(const ValueKey('local:wide3#3-0')), matching: find.byType(PagePicture)));
+      expect(drawn.image.width, greaterThanOrEqualTo(1000));
       app.settings.set('reader.wideFull', false);
       await load(t);
       expect(page(t, 3).width, 500);
@@ -121,7 +122,7 @@ void main() {
       await t.pump();
       expect(find.text(shown), findsOneWidget);
       expect(find.byType(Spinner), findsNothing, reason: 'at $shown');
-      expect([for (final p in t.widgetList<RawImage>(find.byType(RawImage))) p.image], everyElement(isNotNull), reason: 'at $shown');
+      expect(find.byType(PagePicture), findsWidgets, reason: 'at $shown');
       await load(t);
     }
     await t.pumpWidget(const SizedBox());
@@ -140,7 +141,7 @@ void main() {
     t.widget<InteractiveViewer>(find.byType(InteractiveViewer).first).transformationController!.value = Matrix4.diagonal3Values(2, 2, 1);
     await t.pump();
     expect(find.byType(Spinner), findsNothing, reason: 'the page stays while its sharp copy loads');
-    expect(find.byType(RawImage), findsWidgets);
+    expect(find.byType(PagePicture), findsWidgets);
     await load(t);
     expect(shownWidth(t), 1200, reason: 'zoomed in, the page is sharp');
 

@@ -9,6 +9,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/reading_mode.dart';
+import 'package:hon/ui/page_picture.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -143,10 +144,10 @@ void main() {
 
   testWidgets('a title with its own Page fit and Two pages is drawn with them, whatever the settings say', (t) async {
     await open(t, [tall, tall]);
-    expect(t.getSize(find.byType(Image).first).height, 834);
+    expect(t.getSize(find.byType(PagePicture).first).height, 834);
     app.settings.setSeriesChoices(SeriesChoice.fit, {'none:whole': 'width'});
     await load(t);
-    expect(t.getSize(find.byType(Image).first).height, closeTo(1968.75, .1));
+    expect(t.getSize(find.byType(PagePicture).first).height, closeTo(1968.75, .1));
     app.settings.setSeriesChoices(SeriesChoice.fit, {'none:whole': null});
 
     await t.pumpWidget(const SizedBox());
@@ -155,7 +156,7 @@ void main() {
     await load(t);
     await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await load(t);
-    expect(find.byType(Image).hitTestable(), findsNWidgets(2));
+    expect(find.byType(PagePicture).hitTestable(), findsNWidgets(2));
     await t.pumpWidget(const SizedBox());
   });
 
@@ -166,13 +167,13 @@ void main() {
       await load(t);
     }
 
-    double drawn() => t.widgetList<Image>(find.byType(Image).hitTestable()).length.toDouble();
+    double drawn() => t.widgetList<PagePicture>(find.byType(PagePicture).hitTestable()).length.toDouble();
     expect(drawn(), 1, reason: 'the first page alone');
     await next();
     expect(drawn(), 1, reason: 'page 2, with a drawing after it');
     await next();
     expect(find.text('3 / 5'), findsOneWidget);
-    expect(t.getSize(find.byType(Image).hitTestable()), const Size(1200, 800));
+    expect(t.getSize(find.byType(PagePicture).hitTestable()), const Size(1200, 800));
     await next();
     expect(drawn(), 2, reason: 'pages 4 and 5');
     await t.pumpWidget(const SizedBox());

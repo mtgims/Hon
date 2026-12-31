@@ -12,6 +12,7 @@ import '../core/reading.dart';
 import '../sources/source.dart';
 import 'feed.dart' show checkSourceOf, openCheckButton;
 import 'kit/kit.dart';
+import 'page_picture.dart';
 import 'tokens.dart';
 import 'widgets.dart';
 
@@ -244,12 +245,10 @@ class ReaderPageImage extends StatefulWidget {
   final ImageProvider provider;
   final BoxFit fit;
 
-  /// Where the picture is in a box of another shape.
   final Alignment alignment;
 
   /// The box has the page's own shape; until then the picture isn't drawn in it.
   final bool ready;
-  final double? width, height;
   final String label;
   final Source? source;
   final void Function(ImageInfo info) onSize;
@@ -268,8 +267,6 @@ class ReaderPageImage extends StatefulWidget {
       required this.fit,
       this.alignment = Alignment.center,
       required this.ready,
-      this.width,
-      this.height,
       required this.label,
       this.source,
       required this.onSize,
@@ -284,82 +281,149 @@ class ReaderPageImage extends StatefulWidget {
 
 class _ReaderPageImageState extends State<ReaderPageImage> {
   ImageStream? _stream;
-  bool _drawn = false;
-  late final _listener = ImageStreamListener((i, _) {
+  ImageProvider? _asked;
+
+  /// Of a page standing still, so it needn't be decoded again.
+  ImageStreamCompleterHandle? _kept;
+
+  /// What's drawn: the last picture that came. It stays while another size of the page is on its way.
+  ImageInfo? _info;
+  Object? _error;
+  bool _told = false;
+  late final _listener = ImageStreamListener(_came, onError: (e, _) => unawaited(_failed(e)));
+
+  void _came(ImageInfo info, bool now) {
+    if (!mounted) return info.dispose();
+    // At once from the cache: its build is still to come.
+    void take() {
+      _info?.dispose();
+      _info = info;
+      _error = _why = null;
+    }
+
+    now ? take() : setState(take);
+    if (_told) return;
+    _told = true;
+    if (!now) _rest();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) widget.onSize(i);
-      i.dispose();
+      if (mounted) widget.onSize(_info!);
     });
-  }, onError: (e, _) => unawaited(_failed(e)));
+  }
 
   /// Why its file couldn't be read, once that's known.
   Object? _why;
   Future<void> _failed(Object e) async {
+    if (!mounted) return;
+    setState(() => _error = e);
     WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onFailed() : null);
     if (e is! FileSystemException) return;
     final why = await widget.whyUnread?.call(e);
     if (mounted) setState(() => _why = why);
   }
 
+  /// Off while hidden, or with the system's animations off: a moving picture stands still.
+  bool _moves = true;
+  bool _listening = false;
+
+  void _ask() {
+    _moves = TickerMode.valuesOf(context).enabled && !(MediaQuery.maybeDisableAnimationsOf(context) ?? false);
+    if (_asked != widget.provider) {
+      final before = _listening ? _stream : null, kept = _kept;
+      _asked = widget.provider;
+      _stream = widget.provider.resolve(createLocalImageConfiguration(context));
+      _told = _listening = false;
+      _kept = null;
+      _listen();
+      // Only now: when it's the same load, it goes on.
+      _leave(before);
+      kept?.dispose();
+    } else if (_moves) {
+      _listen();
+    }
+    _rest();
+  }
+
+  void _listen() {
+    if (_listening) return;
+    _listening = true;
+    _stream!.addListener(_listener);
+    _kept?.dispose();
+    _kept = null;
+  }
+
+  void _rest() {
+    if (_moves || !_listening || !_told) return;
+    _listening = false;
+    _kept = _stream!.completer?.keepAlive();
+    _leave(_stream);
+  }
+
+  void _leave(ImageStream? stream) => stream
+    // A load that fails once its page is gone has nobody to tell.
+    ?..completer?.addEphemeralErrorListener((_, _) {})
+    ..removeListener(_listener);
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _stream?.removeListener(_listener);
-    _stream = widget.provider.resolve(createLocalImageConfiguration(context))..addListener(_listener);
+    _ask();
+  }
+
+  @override
+  void didUpdateWidget(ReaderPageImage old) {
+    super.didUpdateWidget(old);
+    _ask();
   }
 
   @override
   void dispose() {
-    _stream?.removeListener(_listener);
+    if (_listening) _leave(_stream);
+    _kept?.dispose();
+    _info?.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => Image(
-        image: widget.provider,
-        fit: widget.fit,
-        alignment: widget.alignment,
-        width: widget.width,
-        height: widget.height,
-        gaplessPlayback: true,
-        filterQuality: FilterQuality.medium,
-        // Switching to the sharp copy when zooming starts over at no frame, while the old
-        // picture stays: only the first load shows the spinner.
-        frameBuilder: (_, child, frame, sync) => (_drawn |= frame != null || sync) && widget.ready
-            ? child
-            : LayoutBuilder(
-                // A thin strip has room for the spinner alone.
-                builder: (_, box) => box.maxHeight < 160
-                    ? const Center(child: FittedBox(fit: BoxFit.scaleDown, child: Spinner()))
-                    : Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(40),
-                          child: Column(mainAxisSize: MainAxisSize.min, children: [
-                            const Spinner(),
-                            const SizedBox(height: 10),
-                            Text(widget.label, style: const TextStyle(color: Colors.white60)),
-                            if (widget.source != null) ...[
-                              const SizedBox(height: 6),
-                              WaitLine(widget.source, style: const TextStyle(color: Colors.white60)),
-                            ],
-                          ]),
-                        ),
-                      ),
+  Widget build(BuildContext context) {
+    if (_error case final e?) return _problem(e);
+    final info = _info;
+    if (info != null && widget.ready) return PagePicture(info.image, fit: widget.fit, alignment: widget.alignment);
+    return _loading();
+  }
+
+  Widget _loading() => LayoutBuilder(
+        // A thin strip has room for the spinner alone.
+        builder: (_, box) => box.maxHeight < 160
+            ? const Center(child: FittedBox(fit: BoxFit.scaleDown, child: Spinner()))
+            : Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(40),
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    const Spinner(),
+                    const SizedBox(height: 10),
+                    Text(widget.label, style: const TextStyle(color: Colors.white60)),
+                    if (widget.source != null) ...[
+                      const SizedBox(height: 6),
+                      WaitLine(widget.source, style: const TextStyle(color: Colors.white60)),
+                    ],
+                  ]),
+                ),
               ),
-        errorBuilder: (_, e, _) => Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(tr('Page {page}: {error}', {'page': widget.label, 'error': _why ?? e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
-              const SizedBox(height: 8),
-              Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
-                if (e is SourceException && e.code == 'notFound')
-                  for (final s in widget.elsewhere)
-                    FilledButton(onPressed: () => widget.onElsewhere(s), child: Text(tr('Open in {site}', {'site': s.name}))),
-                if (checkSourceOf(e) case final id?) openCheckButton(id, widget.onRetry) else FilledButton.tonal(onPressed: widget.onRetry, child: Text(tr('Retry'))),
-              ]),
+      );
+
+  Widget _problem(Object e) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(tr('Page {page}: {error}', {'page': widget.label, 'error': _why ?? e}), textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60)),
+            const SizedBox(height: 8),
+            Wrap(alignment: WrapAlignment.center, spacing: Gaps.min, runSpacing: Gaps.min, children: [
+              if (e is SourceException && e.code == 'notFound')
+                for (final s in widget.elsewhere)
+                  FilledButton(onPressed: () => widget.onElsewhere(s), child: Text(tr('Open in {site}', {'site': s.name}))),
+              if (checkSourceOf(e) case final id?) openCheckButton(id, widget.onRetry) else FilledButton.tonal(onPressed: widget.onRetry, child: Text(tr('Retry'))),
             ]),
-          ),
+          ]),
         ),
       );
 }

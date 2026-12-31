@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/ui/page_picture.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/ui/gallery_card.dart';
@@ -14,9 +15,8 @@ Future<int> frames(WidgetTester t, LibraryItem item, {double? width}) async {
   await t.pumpWidget(MaterialApp(home: reader));
   var drawn = 0;
   for (var frame = 0; frame < 30; frame++) {
-    for (final e in find.byType(RawImage).evaluate()) {
-      final image = (e.widget as RawImage).image;
-      if (image == null) continue;
+    for (final e in find.byType(PagePicture).evaluate()) {
+      final image = (e.widget as PagePicture).image;
       drawn++;
       final box = (e.renderObject! as RenderBox).size;
       expect(box.height / box.width, moreOrLessEquals(image.height / image.width, epsilon: .05), reason: 'frame $frame');
@@ -61,7 +61,7 @@ void main() {
       await t.pumpWidget(MaterialApp(home: reader));
     }
 
-    Rect page() => t.getRect(find.byType(RawImage).first);
+    Rect page() => t.getRect(find.byType(PagePicture).first);
     await open();
     await load(t);
     for (var i = 0; i < 6; i++) {
@@ -88,7 +88,7 @@ void main() {
       await t.pumpWidget(MaterialApp(home: reader));
     }
 
-    int drawn() => find.byType(RawImage).evaluate().where((e) => (e.widget as RawImage).image != null).length;
+    int drawn() => find.byType(PagePicture).evaluate().length;
     await open();
     expect(drawn(), 0);
     await load(t);

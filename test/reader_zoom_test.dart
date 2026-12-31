@@ -7,6 +7,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
+import 'package:hon/ui/page_picture.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -35,7 +36,7 @@ Future<void> boot(WidgetTester t, {Size size = const Size(375, 834), String? lay
     ..set('reader.modeStrip', 'ltr') // so a tall first page doesn't count as manhwa
     ..set('ui.layout', layout ?? app.settings.s('ui.layout'));
   await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Tall', pages: 3), pages: pages)));
-  bool drawn() => t.widgetList<RawImage>(find.byType(RawImage)).any((i) => i.image != null);
+  bool drawn() => find.byType(PagePicture).evaluate().isNotEmpty;
   for (var i = 0; i < 400 && !drawn(); i++) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
     await t.pump(const Duration(milliseconds: 25));

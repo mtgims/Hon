@@ -7,6 +7,7 @@ import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/reader_session.dart';
+import 'package:hon/ui/page_picture.dart';
 import 'package:hon/ui/reader_screen.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
@@ -95,7 +96,7 @@ void main() {
     await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await load();
     expect(find.text('3 / 4'), findsOneWidget, reason: 'the strip came with page 1');
-    expect(find.byType(Image), findsNWidgets(2), reason: 'page 3 and its strip, one under the other');
+    expect(find.byType(PagePicture), findsNWidgets(2), reason: 'page 3 and its strip, one under the other');
 
     app.settings.set('reader.joinStrips', false);
     await load();
