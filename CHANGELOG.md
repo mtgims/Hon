@@ -17,8 +17,6 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Internal    only matters to developers (hidden in the app unless the user turns it on;
                     Hon's own addition to Keep a Changelog's six)
 
-- Extensions: `host.browser.check` takes `person: true` for a check only a tap passes (no try out of sight first), and `plainBrowser` in the manifest leaves the marks of an app's web view out of the User-Agent of an extension's pages on Android. A `__Host-` or `__Secure-` cookie now reaches hidden pages there.
-- When a site wants you to pass its check before a chapter, the reader now has a button to open it, not only Retry.
 - One "- " line per change, for someone who reads comics and has never seen the code. Say what
   they can do now, or what no longer gets in their way, in everyday words. No file names, numbers
   of milliseconds, or words like cache, isolate, parse or thread: those go under Internal.
@@ -138,6 +136,9 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- Searching every source is faster: sites that need a browser check, or that failed last time, no longer hold up the others.
+- Several browser checks at once no longer fail each other, and Hon says a site wants a person only when it does.
+- When a site wants you to pass its check before a chapter, the reader now has a button to open it, not only Retry.
 - When a site's browser check wants a person, Hon says so within seconds instead of after half a minute.
 - On Android, a site's browser check no longer fails when Hon passed one on the same site a moment before.
 - On Android, the reader no longer stutters while tall pages in the AVIF format load.
@@ -221,6 +222,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
+- Extensions: `host.browser.check` takes `person: true` for a check only a tap passes, and `plainBrowser` in the manifest leaves an app's marks out of its pages' User-Agent on Android. `__Host-` and `__Secure-` cookies now reach hidden pages there.
 - Extensions can give pages that are encrypted (`seal`), described at the end of their own file (`tail`), mirrored in pieces, or addressed right before the download (`later`). `packages/page_codec` (Rust, libwebp) opens them; WebP pages are put together while they're decoded.
 - GitHub runs the tests on several machines at once, so its checks finish sooner.
 - The library and the reading history are in `hon.db` instead of `library.json` and `history.json`. Both are brought in once and left as they were, so an older Hon still opens them; changes it makes come in again at the next start. New categories get ids that can't clash with an older Hon's.
