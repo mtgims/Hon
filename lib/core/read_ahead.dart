@@ -8,6 +8,7 @@ import 'downloads.dart';
 import 'history.dart';
 import 'library.dart';
 import 'models.dart';
+import 'reading_mode.dart';
 import 'reading_on.dart';
 import 'settings.dart';
 import 'shelf.dart';
@@ -42,6 +43,8 @@ class ReadAhead {
   int get _wanted => int.tryParse(_settings.s('dl.ahead')) ?? 0;
   bool get _on => _wanted > 0 && !_settings.private && _settings.b('priv.history') && _library.away == null;
 
+  bool _onFor(String series) => _on && _shelf.entries.containsKey(series) && _settings.downloadsFor(series) != 'never';
+
   /// A look this long into a chapter is reading it, as is a quarter of its pages.
   Duration lookFor = Duration(seconds: 30);
 
@@ -51,7 +54,7 @@ class ReadAhead {
 
   /// The reader is at [page] of [chapter].
   void at(Gallery chapter, int page) {
-    if (!_on || chapter.chapter.isEmpty || !_shelf.entries.containsKey(chapter.seriesKey)) return _stop();
+    if (chapter.chapter.isEmpty || !_onFor(chapter.seriesKey)) return _stop();
     if (_reading != chapter.key) {
       _stop();
       _reading = chapter.key;
@@ -78,7 +81,7 @@ class ReadAhead {
     final next = await _readingOn.after(chapter), key = chapter.seriesKey;
     await _history.loadSeries(key);
     // The settings, the library and the folder may have changed while its site was asked.
-    if (!_on || !_shelf.entries.containsKey(key)) return;
+    if (!_onFor(key)) return;
     final had = _queued[key] ?? const {};
     for (final e in next.where((e) => !_chapters.finished(e)).take(_wanted)) {
       if (e.item != null || had.containsKey(e.gallery.key) || !_downloads.add(e.gallery, auto: true)) continue;

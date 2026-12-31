@@ -1303,6 +1303,11 @@ Future<void> tourPages(Audit a) async {
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
+  await t.tap([find.text(tr('In library')), find.byTooltip(tr('In library'))].map((f) => f.hitTestable()).firstWhere((f) => f.evaluate().isNotEmpty).first);
+  await settle(t, 4);
+  expect(find.text(tr('Automatic downloads')), findsOneWidget);
+  await a.check('Series page › library menu');
+  await a.close();
   if (!a.touch) {
     await t.tap(find.text(tr('Select all')).hitTestable().first);
     await settle(t, 2);

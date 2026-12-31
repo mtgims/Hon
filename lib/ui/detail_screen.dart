@@ -13,6 +13,7 @@ import '../core/library.dart';
 import '../core/local_pages.dart';
 import '../core/models.dart';
 import '../core/net.dart' show NetworkRefused;
+import '../core/reading_mode.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
@@ -195,7 +196,15 @@ class _DetailScreenState extends State<DetailScreen> {
   }
 
   Future<void> _libraryMenu(BuildContext anchor) =>
-      showActions(anchor, [MenuAct.header(displayTitle(g)), ...libraryActions(anchor, g)]);
+      showActions(anchor, [
+        MenuAct.header(displayTitle(g)),
+        ...libraryActions(anchor, g),
+        if (g.isSeries) ...[
+          MenuAct.header(tr('Automatic downloads')),
+          for (final (value, name) in [(null, tr('As in settings')), ('always', tr('Always')), ('never', tr('Never'))])
+            MenuAct(name, () => app.settings.pickDownloads(g.seriesKey, value), checked: app.settings.downloadsFor(g.seriesKey) == value),
+        ],
+      ]);
 
   Future<void> _delete() async {
     final it = item!;

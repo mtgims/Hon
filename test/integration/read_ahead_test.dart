@@ -7,6 +7,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/chapter_filter.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/query.dart';
+import 'package:hon/core/reading_mode.dart';
 import 'package:path/path.dart' as p;
 
 import '../support/harness.dart';
@@ -157,6 +158,17 @@ void main() {
     a.settings.setChapterFilter(garden.seriesKey, const ChapterFilter(read: 'unread'));
     await fetch(1);
     expect(saved(), ['c2', 'c4']);
+  });
+
+  test('a title set to never is left alone', () async {
+    await start();
+    a.settings.pickDownloads(garden.seriesKey, 'never');
+    await a.readAhead.fetch(chapter(1));
+    expect(queued(), isEmpty);
+    a.settings.pickDownloads(garden.seriesKey, null);
+    await a.readAhead.fetch(chapter(1));
+    expect(queued(), ['c2', 'c3']);
+    await settled(a.downloads);
   });
 
   test('turned off while the site is asked, nothing is queued', () async {

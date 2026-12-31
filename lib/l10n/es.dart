@@ -840,6 +840,8 @@ const es419 = <String, Object>{
   'Resume': 'Reanudar',
   'Remove from list': 'Quitar de la lista',
   'Waiting for Wi-Fi': 'Esperando wifi',
+  'Automatic downloads': 'Descargas automáticas',
+  'As in settings': 'Según la configuración',
   'Keep the next chapters ready': 'Tener listos los próximos capítulos',
   'Delete the chapters kept ready once read': 'Borrar los capítulos preparados al terminarlos',
   'No': 'No',

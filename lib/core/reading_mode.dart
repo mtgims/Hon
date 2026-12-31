@@ -1,14 +1,15 @@
 import 'models.dart';
 import 'settings.dart';
 
-/// What the reader remembers for a series, apart from the setting that holds the default.
+/// What a series keeps of its own, apart from the setting that holds the default.
 enum SeriesChoice {
   mode('seriesModes', 'reader.mode'),
   fit('seriesFits', 'reader.fit'),
   pages('seriesPages', 'reader.double'),
   cover('seriesCovers', 'reader.coverAlone', {'alone', 'paired'}),
   trim('seriesTrims', 'reader.trim', {'on', 'off'}),
-  tone('seriesTones', 'reader.tone');
+  tone('seriesTones', 'reader.tone'),
+  download('seriesDownloads', 'dl.ahead', {'always', 'never'});
 
   const SeriesChoice(this.store, this.option, [this._values]);
   final String store, option;
@@ -97,6 +98,11 @@ extension ReadingModes on Settings {
         null => b('reader.trim'),
       };
   void pickTrim(Gallery g, bool on) => setSeriesChoices(SeriesChoice.trim, {g.seriesKey: on == b('reader.trim') ? null : on ? 'on' : 'off'});
+
+  /// Whether Hon downloads [seriesKey]'s chapters by itself: `always`, `never`, or null as the
+  /// settings and its categories say.
+  String? downloadsFor(String seriesKey) => seriesChoice(SeriesChoice.download, seriesKey);
+  void pickDownloads(String seriesKey, String? v) => setSeriesChoices(SeriesChoice.download, {seriesKey: v});
 
   /// The colors [g]'s pages are drawn in.
   String toneFor(Gallery g) => seriesChoice(SeriesChoice.tone, g.seriesKey) ?? s('reader.tone');

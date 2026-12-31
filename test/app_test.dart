@@ -18,6 +18,7 @@ import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
 import 'package:hon/ui/kit/kit.dart';
@@ -905,6 +906,28 @@ void main() {
       expect(await a.checkUpdates(), 1);
       await Future.delayed(const Duration(milliseconds: 50));
       expect([for (final t in a.downloads.tasks) (t.gallery.chapter, t.auto)], [('c3', true)]);
+      await a.flush();
+    });
+
+    test("a title's own choice of automatic downloads comes before its category's", () async {
+      final a = await fresh();
+      a.downloads.setPaused(true);
+      final src = SeriesSource(server.port);
+      a.sources['fake'] = src;
+      final s = Gallery(source: 'fake', id: 's1', title: 'Series', kind: 'series', chapters: [...src.chapters]);
+      a.shelf.add(s);
+      Future<List<String>> after(String id, int number, {required bool category, required String? own}) async {
+        a.shelf.all.autoDownload = category;
+        a.settings.pickDownloads(s.seriesKey, own);
+        src.chapters.add(Chapter(id: id, title: '', number: number.toDouble(), pages: 1));
+        expect(await a.checkUpdates(), 1);
+        await Future.delayed(const Duration(milliseconds: 50));
+        return [for (final t in a.downloads.tasks) t.gallery.chapter];
+      }
+
+      expect(await after('c3', 3, category: true, own: 'never'), isEmpty);
+      expect(await after('c4', 4, category: false, own: 'always'), ['c4']);
+      expect(await after('c5', 5, category: false, own: null), ['c4']);
       await a.flush();
     });
 

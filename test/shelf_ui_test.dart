@@ -5,6 +5,7 @@ import 'package:hon/core/app.dart';
 import 'package:hon/core/summaries.dart';
 import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
+import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/shelf.dart';
 import 'package:hon/sources/source.dart';
@@ -74,6 +75,8 @@ Future<void> start(WidgetTester t, {String layout = 'touch', Size size = const S
   app.sources['plain'] = PlainSource();
 }
 
+Gallery series(String id, String title) =>
+    Gallery(source: 'plain', id: id, title: title, kind: 'series', chapters: [for (var i = 1; i <= 3; i++) Chapter(id: '$i', title: '', number: i.toDouble(), pages: 4)]);
 final five = Gallery(source: 'plain', id: '5', title: 'Five', pages: 3);
 
 /// A gallery page button: labelled on desktop, an icon with a tooltip on touch.
@@ -112,6 +115,31 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets("a series' library menu says how its chapters are downloaded, and a gallery's has nothing of it", (t) async {
+    await start(t);
+    app.shelf
+      ..add(series('s', 'Series'))
+      ..add(five);
+    Future<void> menu(Gallery g) async {
+      await t.pumpWidget(MaterialApp(key: UniqueKey(), home: DetailScreen(g)));
+      await t.pumpAndSettle();
+      await t.tap(button('In library'));
+      await t.pumpAndSettle();
+    }
+
+    await menu(series('s', 'Series'));
+    await t.tap(find.text('Never'));
+    await t.pumpAndSettle();
+    expect(app.settings.downloadsFor('plain:s'), 'never');
+    await menu(series('s', 'Series'));
+    await t.tap(find.text('As in settings'));
+    await t.pumpAndSettle();
+    expect(app.settings.raw('seriesDownloads'), isNull);
+    await menu(five);
+    expect(find.text('Automatic downloads'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
 
   for (final style in ['material', 'ios']) {
   testWidgets('adding asks for categories once there are some, unless turned off ($style)', (t) async {

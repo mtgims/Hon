@@ -50,6 +50,7 @@ import 'cover_colors.dart';
 import 'catalogue.dart';
 import 'catalogue_covers.dart';
 import 'read_ahead.dart';
+import 'reading_mode.dart';
 import 'reading_on.dart';
 import 'series.dart';
 import 'summaries.dart';
@@ -429,7 +430,8 @@ class App {
       library.writes.prepare = () => markNoMedia(a.root, settings.b('dl.nomedia'));
     }
     shelf.onNewChapters = (e, fresh) async {
-      if (!shelf.autoDownloads(e)) return;
+      final own = settings.downloadsFor(e.key);
+      if (own == 'never' || own == null && !shelf.autoDownloads(e)) return;
       final s = e.gallery;
       await a.openSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
