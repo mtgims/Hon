@@ -939,6 +939,13 @@ class CookieJar {
     return _cookies.length != before;
   }
 
+  /// Whether any cookie is for [host], expired or not.
+  bool hasFor(String host) {
+    if (_cookies.isEmpty) return false;
+    final h = host.toLowerCase();
+    return _cookies.values.any((c) => c.domainMatches(h));
+  }
+
   /// Longest path first.
   List<StoredCookie> matching(Uri uri) {
     final host = uri.host.toLowerCase();

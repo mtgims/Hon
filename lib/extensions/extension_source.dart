@@ -454,19 +454,21 @@ class ExtensionSource extends Source {
     }
   }
 
+  /// The manifest's `images`: a host, what its subdomains end in, and the headers.
+  late final _hostHeaders = [
+    for (final i in (manifest['images'] as List?) ?? const [])
+      if (i is Map)
+        if ('${i['host']}'.toLowerCase() case final h)
+          (h, '.$h', {for (final e in (i['headers'] as Map).entries) '${e.key}'.toLowerCase(): '${e.value}'}),
+  ];
+
   /// For loads the app makes itself (thumbnails, pages): the manifest's `images` headers for the
   /// host, headers given with that URL, and the extension's cookies.
   Map<String, String> headersFor(Uri u) {
     final host = u.host.toLowerCase();
     final out = <String, String>{};
-    for (final i in (manifest['images'] as List?) ?? const []) {
-      if (i is! Map) continue;
-      final h = '${i['host']}'.toLowerCase();
-      if (host == h || host.endsWith('.$h')) {
-        for (final e in (i['headers'] as Map).entries) {
-          out['${e.key}'.toLowerCase()] = '${e.value}';
-        }
-      }
+    for (final (h, under, headers) in _hostHeaders) {
+      if (host == h || host.endsWith(under)) out.addAll(headers);
     }
     for (final e in (_imageHeaders[u.toString()] ?? const {}).entries) {
       out[e.key.toLowerCase()] = e.value;

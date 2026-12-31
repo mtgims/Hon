@@ -600,7 +600,7 @@ class Extension {
 
   /// For requests the app makes itself (images): what a browser would send from this jar, with
   /// sign-in cookies over HTTPS only.
-  String cookieHeader(Uri uri) => [for (final c in _sent(uri, _credentials())) '${c.name}=${c.value}'].join('; ');
+  String cookieHeader(Uri uri) => _jar.hasFor(uri.host) ? [for (final c in _sent(uri, _credentials())) '${c.name}=${c.value}'].join('; ') : '';
 
   /// Whether [cookieHeader] for [uri] carries a sign-in cookie (`login.cookies`).
   bool sendsSignIn(Uri uri) {

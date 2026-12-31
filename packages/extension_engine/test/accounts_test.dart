@@ -370,6 +370,15 @@ void main() {
       expect(CookieJar.fromJson('junk').toJson(), isEmpty);
     });
 
+    test('a jar knows whether it has a cookie for a host, its domain\'s included', () {
+      final jar = CookieJar();
+      expect(jar.hasFor('a.com'), isFalse);
+      jar.save(Uri.parse('https://www.a.com/'), ['wide=1; Domain=a.com', 'own=1']);
+      jar.save(Uri.parse('https://b.com/'), ['only=1']);
+      expect([for (final h in ['a.com', 'IMG.a.com', 'www.a.com', 'b.com']) jar.hasFor(h)], everyElement(isTrue));
+      expect([for (final h in ['img.b.com', 'nota.com', 'c.com']) jar.hasFor(h)], everyElement(isFalse));
+    });
+
     test('is capped per domain and in total', () {
       final jar = CookieJar(maxCookies: 10, maxPerDomain: 4);
       for (var i = 0; i < 6; i++) {
