@@ -403,22 +403,19 @@ class VersionGrouping {
   /// Whether copies it was given aren't in [groups] yet.
   bool get busy => _running || _next != null;
 
-  ({List<Gallery> copies, List<List<CopyFacts>> facts, Set<String> apart})? _next;
+  ({List<List<(Gallery, CopyFacts)>> bySource, Set<String> apart})? _next;
   var _running = false, _disposed = false;
   _Grouper? _grouper;
 
-  /// Groups [bySource], each source's copies in order with their facts.
+  /// Groups [bySource], each source's copies in order with their facts. A source whose list is
+  /// the same object as last time costs nothing.
   void update(List<List<(Gallery, CopyFacts)>> bySource, Set<String> apart) {
     if (_disposed) return;
-    final copies = [for (final l in bySource) for (final (g, _) in l) g];
-    final facts = [
-      for (final l in bySource) [for (final (_, f) in l) f],
-    ];
     if (!away) {
-      groups = _groupsOf(groupFacts(facts, apart), copies);
+      groups = _groupsOf(groupFacts([for (final l in bySource) [for (final (_, f) in l) f]], apart), bySource);
       return;
     }
-    _next = (copies: copies, facts: facts, apart: apart);
+    _next = (bySource: bySource, apart: apart);
     if (!_running) unawaited(_run());
   }
 
@@ -432,7 +429,7 @@ class VersionGrouping {
         final List<List<int>> found;
         try {
           final g = _grouper ??= _Grouper();
-          found = await Telemetry.span('group', () => g.group(n.facts, n.apart), {'copies': n.copies.length});
+          found = await Telemetry.span('group', () => g.group(n.bySource, n.apart), {'sources': n.bySource.length});
         } catch (_) {
           // The last groups stay up, and the next answer tries again with a new isolate, which
           // can't have missed any copy's facts.
@@ -441,7 +438,7 @@ class VersionGrouping {
           continue;
         }
         if (_disposed) return;
-        groups = _groupsOf(found, n.copies);
+        groups = _groupsOf(found, n.bySource);
         changed();
       }
     } finally {
@@ -457,8 +454,8 @@ class VersionGrouping {
 
 /// [groupFacts] on an isolate of its own that keeps every copy's facts it was sent: a search
 /// regroups on each answer, and sending every copy's facts each time cost the UI thread more
-/// than grouping them did. Each grouping sends only copies it hasn't seen, and the order as
-/// numbers.
+/// than grouping them did. Each grouping sends only the sources whose list changed, their copies
+/// as numbers, and the facts of those it hasn't seen.
 class _Grouper {
   final _ids = Expando<int>();
   var _sent = 0;
@@ -470,19 +467,24 @@ class _Grouper {
   }();
   late final _answers = StreamIterator(_replies);
 
-  Future<List<List<int>>> group(List<List<CopyFacts>> bySources, Set<String> apart) async {
+  /// What the isolate has of each source, by its place.
+  var _has = const <List<(Gallery, CopyFacts)>>[];
+
+  Future<List<List<int>>> group(List<List<(Gallery, CopyFacts)>> bySource, Set<String> apart) async {
     final fresh = <CopyFacts>[];
-    final order = [
-      for (final l in bySources)
-        [
-          for (final f in l)
-            _ids[f] ??= () {
-              fresh.add(f);
-              return _sent++;
-            }(),
-        ],
-    ];
-    (await _port).send((fresh, order, apart));
+    final changed = {
+      for (final (i, l) in bySource.indexed)
+        if (i >= _has.length || !identical(l, _has[i]))
+          i: [
+            for (final (_, f) in l)
+              _ids[f] ??= () {
+                fresh.add(f);
+                return _sent++;
+              }(),
+          ],
+    };
+    _has = bySource;
+    (await _port).send((fresh, bySource.length, changed, apart));
     if (!await _answers.moveNext()) throw StateError('The grouping isolate is gone');
     final found = _answers.current;
     if (found is! List<List<int>>) throw StateError('$found');
@@ -498,27 +500,34 @@ class _Grouper {
 void _groupWorker((SendPort, SendPort) ports) {
   final (ready, replies) = ports;
   final known = <CopyFacts>[];
+  var bySource = <List<CopyFacts>>[];
   final inbox = ReceivePort();
   ready.send(inbox.sendPort);
   inbox.listen((m) {
-    if (m is! (List<CopyFacts>, List<List<int>>, Set<String>)) {
+    if (m is! (List<CopyFacts>, int, Map<int, List<int>>, Set<String>)) {
       inbox.close();
       return;
     }
-    final (fresh, order, apart) = m;
+    final (fresh, sources, changed, apart) = m;
     known.addAll(fresh);
+    bySource = [
+      for (var i = 0; i < sources; i++)
+        if (changed[i] case final l?) [for (final id in l) known[id]] else bySource[i],
+    ];
     try {
-      replies.send(groupFacts([for (final l in order) [for (final i in l) known[i]]], apart));
+      replies.send(groupFacts(bySource, apart));
     } catch (e) {
       replies.send('$e');
     }
   });
 }
 
-List<VersionGroup> _groupsOf(List<List<int>> found, List<Gallery> copies) => [
-      for (final l in found) VersionGroup([for (final i in l) copies[i]]),
-    ];
-
+List<VersionGroup> _groupsOf(List<List<int>> found, List<List<(Gallery, CopyFacts)>> bySource) {
+  final copies = [for (final l in bySource) for (final (g, _) in l) g];
+  return [
+    for (final l in found) VersionGroup([for (final i in l) copies[i]]),
+  ];
+}
 
 /// One title's copies in one language, for picking the best of them to read in it.
 class LanguageRow {
@@ -592,6 +601,10 @@ class VersionStats {
   final bool broken, slow;
   const VersionStats(
       {this.chapters = 0, this.last, this.missing = 0, this.updated, this.language = '', this.pages = 0, this.px = 0, this.broken = false, this.slow = false});
+
+  /// The same chapters, with what sample pages showed.
+  VersionStats withPages(PageProbe p) => VersionStats(
+      chapters: chapters, last: last, missing: missing, updated: updated, language: language, pages: pages, px: p.px, broken: p.broken, slow: p.slow);
 }
 
 /// "es-419" → "es".

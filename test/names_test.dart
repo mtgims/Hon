@@ -157,7 +157,7 @@ void main() {
     addTearDown(other.stop);
     // C's result comes before B's, whose other name is the one C lists it under.
     for (final (id, g) in [('a', seed), ('c', korean), ('b', bridge)]) {
-      other.update(id, [(g, CopyFacts(g))]);
+      other.update({id: [(g, CopyFacts(g))]});
     }
     await pumpEventQueue();
     expect(c.searched, isEmpty, reason: 'it has the title, under the name B brought in');

@@ -224,7 +224,7 @@ class SearchSession extends ChangeNotifier with Store {
 
   /// Each answered source's copies for Best versions, rebuilt only when that source's change:
   /// its answer, one of its series pages, a refilter, or what it was found to have by other names.
-  final _bySource = <String, List<(Gallery, CopyFacts)>>{};
+  final _bySource = <String, List<Gallery>>{};
   final _sourcesChanged = <String>{};
   final _foundSeen = <String, List<Gallery>>{};
 
@@ -501,12 +501,12 @@ class SearchSession extends ChangeNotifier with Store {
       return;
     }
     final loader = _loader!, other = _other!, c = copies!;
+    final answers = <String, List<(Gallery, CopyFacts)>>{};
     for (final id in [..._sourcesChanged]) {
       _sourcesChanged.remove(id);
       if (_answers[id] case (error: null, :final shown, items: _)) {
-        final l = _copiesOf(id, shown);
-        _bySource[id] = l;
-        other.update(id, l);
+        final l = answers[id] = _copiesOf(id, shown);
+        _bySource[id] = [for (final (g, _) in l) g];
         // Each answer's as it comes: over every copy at once it held up a frame.
         if (!other.known) {
           for (final (g, _) in l) {
@@ -514,13 +514,13 @@ class SearchSession extends ChangeNotifier with Store {
           }
         }
       } else {
-        if (_bySource.remove(id) != null) other.update(id, const []);
+        if (_bySource.remove(id) != null) answers[id] = const [];
       }
     }
+    other.update(answers);
     final grouping = _groups!;
     grouping.update([
-      for (final s in sources)
-        if (_bySource[s.id] case final l?) [for (final (g, _) in l) g],
+      for (final s in sources) _bySource[s.id] ?? const [],
     ], settings.versionsApart);
 
     // With few answers in, any title looks like the only one meant.
@@ -528,7 +528,7 @@ class SearchSession extends ChangeNotifier with Store {
       final grouped = {for (final gr in grouping.groups) for (final g in gr.copies) g.key};
       final meant = _match.meant(grouping.groups, [
         for (final l in _bySource.values)
-          for (final (g, _) in l)
+          for (final g in l)
             if (g.isSeries && !grouped.contains(g.key))
               if (loader.fetched[g.key] case final d? when !identical(d, g)) ...[if (!_hidden(d)) d] else g,
       ]);
@@ -624,7 +624,7 @@ class SearchSession extends ChangeNotifier with Store {
       add(_titleOf(gr), all.length);
     }
     for (final s in sources) {
-      final found = _bestOn ? [for (final (g, _) in _bySource[s.id] ?? const <(Gallery, CopyFacts)>[]) g] : _answers[s.id]?.shown ?? const [];
+      final found = _bestOn ? _bySource[s.id] ?? const <Gallery>[] : _answers[s.id]?.shown ?? const [];
       for (final (i, g) in found.indexed) {
         if (!placed.contains(g.key)) add(_titleOf(VersionGroup([g])), i);
       }
@@ -654,9 +654,27 @@ class SearchSession extends ChangeNotifier with Store {
     _tellBatch.mark();
   }
 
+  /// Until when Best versions waits to be brought up to date again, so that it takes no more than
+  /// a small part of the time however many copies there are. Answers are told meanwhile.
+  Timer? _resting;
+  static const _restMost = Duration(milliseconds: 500);
+
+  void _rest(Duration worked) {
+    if (batch == Duration.zero || _stop.stopped) return;
+    final d = worked * 20;
+    if (d <= batch) return;
+    _resting = Timer(d < _restMost ? d : _restMost, () {
+      if (_bestDirty) _mark(const []);
+    });
+  }
+
   void _tell() {
-    while (_bestDirty && !_stop.stopped) {
-      _updateBest();
+    if (!(_resting?.isActive ?? false)) {
+      final worked = Stopwatch()..start();
+      while (_bestDirty && !_stop.stopped) {
+        _updateBest();
+      }
+      _rest(worked.elapsed);
     }
     if (_dirty.isEmpty) return;
     final parts = [..._dirty];
@@ -670,6 +688,7 @@ class SearchSession extends ChangeNotifier with Store {
   void dispose() {
     _stop.stop();
     _tellBatch.close();
+    _resting?.cancel();
     _filters.removeListener(_refilter);
     _bestSettings?.removeListener(_bestSettingsChanged);
     library.removeListener(_libraryChanged);

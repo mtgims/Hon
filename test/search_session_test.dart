@@ -113,6 +113,18 @@ class Counted extends Gallery {
   }
 }
 
+/// Counts reads of its chapters.
+class CountedChapters extends Gallery {
+  CountedChapters(String source, String title, this._all) : super(source: source, id: source, title: title, kind: 'series');
+  final List<Chapter> _all;
+  static var reads = 0;
+  @override
+  List<Chapter> get chapters {
+    reads++;
+    return _all;
+  }
+}
+
 /// Counts reads of a copy's names: matching it against the title's names reads them.
 class CountedFacts extends CopyFacts {
   CountedFacts(super.g);
@@ -492,14 +504,68 @@ void main() {
     loader.fetched[seed.key] = seed;
     final other = NameSearch.search(app.copies, loader, 'Solo Leveling', changed: () {});
     addTearDown(other.stop);
-    other.update('a', [(seed, CopyFacts(seed))]);
-    other.update('d', [for (final x in others) (x, CountedFacts(x))]);
-    other.update('c', [(korean, CopyFacts(korean))]);
+    other.update({'a': [(seed, CopyFacts(seed))]});
+    other.update({'d': [for (final x in others) (x, CountedFacts(x))]});
+    other.update({'c': [(korean, CopyFacts(korean))]});
     CountedFacts.reads = 0;
-    other.update('b', [(bridge, CopyFacts(bridge))]);
+    other.update({'b': [(bridge, CopyFacts(bridge))]});
     await pumpEventQueue();
     expect(CountedFacts.reads, 0, reason: "D's results carry none of the names learned");
     expect(c.searched, isEmpty, reason: 'it has the title, under the name B brought in');
+  });
+
+  test('answers that come together are learned from before any source is asked by name', () async {
+    app.sources.clear();
+    final seed = series('a', 'Solo Leveling')..names = const [AltName('Na Honjaman Level Up', 'ko-ro')];
+    final other = series('c', 'Only I Level Up');
+    final bridge = series('b', 'Solo Leveling')..names = const [AltName('Only I Level Up', 'en')];
+    app.sources['a'] = SiteLike('a', 'A', [seed]);
+    app.sources['b'] = SiteLike('b', 'B', [bridge]);
+    final c = app.sources['c'] = SiteLike('c', 'C', [other]);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    loader.fetched[seed.key] = seed;
+    final names = NameSearch.search(app.copies, loader, 'Solo Leveling', changed: () {});
+    addTearDown(names.stop);
+    names.update({for (final x in [seed, other, bridge]) x.source: [(x, CopyFacts(x))]});
+    await pumpEventQueue();
+    expect(c.searched, isEmpty, reason: 'B, in the same update, names it as C does');
+  });
+
+  test("a copy's pages coming in don't have its chapters counted again", () async {
+    final copy = CountedChapters('a', 'Solo Leveling', [for (var i = 1; i <= 120; i++) Chapter(id: '$i', title: 'Chapter $i', number: i.toDouble())]);
+    app.sources['a'] = SiteLike('a', 'A', [copy]);
+    final loader = CopyLoader(app.copies);
+    addTearDown(loader.dispose);
+    loader.fetched[copy.key] = copy;
+    loader.probed[copy.key] = (px: 0, broken: false, slow: false);
+    expect(loader.copy(copy)!.$2!.chapters, 120);
+    CountedChapters.reads = 0;
+    loader.probed[copy.key] = (px: 1080, broken: false, slow: true);
+    final now = loader.copy(copy)!.$2!;
+    expect((now.chapters, now.px, now.slow), (120, 1080, true));
+    expect(CountedChapters.reads, 0);
+  });
+
+  test('a source whose copies change, or go, is grouped anew with the others as they were', () async {
+    final grouping = VersionGrouping(changed: () {});
+    addTearDown(grouping.dispose);
+    List<(Gallery, CopyFacts)> of(String id, List<String> titles) =>
+        [for (final (i, t) in titles.indexed) if (Gallery(source: id, id: '$i', title: t, kind: 'series') case final x) (x, CopyFacts(x))];
+    Future<List<List<String>>> grouped(List<List<(Gallery, CopyFacts)>> l) async {
+      grouping.update(l, const {});
+      while (grouping.busy) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      return sourcesOf(grouping.groups);
+    }
+
+    final a = of('a', ['Solo Leveling', 'Tower of God']), b = of('b', ['Solo Leveling']), c = of('c', ['Tower of God']);
+    expect(await grouped([a, b, c]), [['a', 'b'], ['a', 'c']]);
+    expect(await grouped([a, of('b', ['Tower of God']), c]), [['a', 'b', 'c']]);
+    expect(await grouped([a, const [], c]), [['a', 'c']]);
+    expect(await grouped([a, b]), [['a', 'b']]);
+    expect(await grouped([a, b, c]), [['a', 'b'], ['a', 'c']]);
   });
 
   test('a grouping that fails keeps the groups it had, and the next one groups every copy again', () async {

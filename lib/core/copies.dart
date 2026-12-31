@@ -183,8 +183,7 @@ class CopyLoader extends ChangeNotifier {
           final loading = keep ? null : _stop.child();
           final page = copies.series.get(src, g, within: fresh ? null : Copies.keepFor, keep: keep, stop: loading).then<Gallery?>((d) {
             if (late && !_stop.stopped) {
-              fetched[g.key] = d;
-              _changed();
+              _pageIn(g, d);
             }
             return d;
           }, onError: (Object _) => null);
@@ -198,10 +197,18 @@ class CopyLoader extends ChangeNotifier {
             return null;
           }
         }
-        fetched[g.key] = d;
-        _changed();
+        _pageIn(g, d);
         return d;
       });
+
+  void _pageIn(Gallery g, Gallery? d) {
+    fetched[g.key] = d;
+    pagesIn.update(g.source, (n) => n + 1, ifAbsent: () => 1);
+    _changed();
+  }
+
+  /// How many series pages came in from each source, by its id.
+  final pagesIn = <String, int>{};
 
   /// Whether [g]'s series page is in, or failed.
   bool has(Gallery g) => fetched.containsKey(g.key);
@@ -282,10 +289,15 @@ class CopyLoader extends ChangeNotifier {
     final k = '${d.key}|$language';
     final kept = _stats[k];
     if (kept != null && identical(kept.$1, d) && identical(kept.$2, probe)) return kept.$3;
-    final filter = copies.settings.chapterFilterFor(d.key);
-    final st = language.isEmpty
-        ? versionStats(d, filter, probe: probe, languages: copies.myLanguages())
-        : versionStats(d, filter.copyWith(languages: const {}), probe: probe, languages: {language});
+    final VersionStats st;
+    if (kept != null && identical(kept.$1, d)) {
+      st = kept.$3.withPages(probe ?? (px: 0, broken: false, slow: false));
+    } else {
+      final filter = copies.settings.chapterFilterFor(d.key);
+      st = language.isEmpty
+          ? versionStats(d, filter, probe: probe, languages: copies.myLanguages())
+          : versionStats(d, filter.copyWith(languages: const {}), probe: probe, languages: {language});
+    }
     _stats[k] = (d, probe, st);
     return st;
   }
@@ -405,6 +417,7 @@ class CopyGroups {
     _filters = Listenable.merge([for (final k in Settings.filterParts) settings.part(k)])
       ..addListener(_refilter = () {
         _shown.clear();
+        _filtered = true;
         changed();
       });
   }
@@ -412,10 +425,14 @@ class CopyGroups {
   final CopyLoader loader;
   final VersionGrouping _grouping;
   final _facts = HashMap<Gallery, CopyFacts>.identity();
-  List<List<Gallery>>? _sent;
+  /// Each source's copies as last grouped, by its place: from which list and how many of its
+  /// pages were in.
+  var _sent = <({List<Gallery> from, int pages, List<(Gallery, CopyFacts)> copies})>[];
   Set<String> _apart = const {};
+  String? _keep;
   late final Listenable _filters;
   late final void Function() _refilter;
+  var _filtered = false;
 
   /// Whether the user's filters leave each copy, until they change.
   final _shown = HashMap<Gallery, bool>.identity();
@@ -431,32 +448,40 @@ class CopyGroups {
   /// [results], each source's copies in order, as their series pages once those are in (a group's
   /// come in when it's loaded, and may say it's one title with another), grouped again unless
   /// they (the same objects) and [apart] are what was grouped last. A copy the user's filters
-  /// hide, by its series page too, is left out, except [keep].
+  /// hide, by its series page too, is left out, except [keep]. A source given the same list as
+  /// last time, with no page of its come in since, isn't looked at again.
   void update(List<List<Gallery>> results, Set<String> apart, {String? keep}) {
-    final bySource = [
-      for (final l in results)
-        [
-          for (final g in l)
-            if (loader.fetched[g.key] ?? g case final d when d.key == keep || (_shown[d] ??= loader.copies.shown(d))) d,
-        ],
+    final again = _filtered || keep != _keep;
+    _filtered = false;
+    _keep = keep;
+    var changed = results.length != _sent.length || !setEquals(apart, _apart);
+    _sent = [
+      for (final (i, l) in results.indexed)
+        () {
+          final was = i < _sent.length ? _sent[i] : null, pages = l.isEmpty ? 0 : loader.pagesIn[l.first.source] ?? 0;
+          if (!again && was != null && identical(was.from, l) && was.pages == pages) return was;
+          final copies = [
+            for (final g in l)
+              if (loader.fetched[g.key] ?? g case final d when d.key == keep || (_shown[d] ??= loader.copies.shown(d))) (d, factsOf(d)),
+          ];
+          if (was != null && _same(copies, was.copies)) return (from: l, pages: pages, copies: was.copies);
+          changed = true;
+          return (from: l, pages: pages, copies: copies);
+        }(),
     ];
-    if (_same(bySource, _sent) && setEquals(apart, _apart)) return;
-    _sent = bySource;
+    if (!changed) return;
     _apart = apart;
-    _grouping.update([for (final l in bySource) [for (final g in l) (g, factsOf(g))]], apart);
+    _grouping.update([for (final s in _sent) s.copies], apart);
   }
 
   /// [gr]'s copies loaded for comparing ([CopyLoader.load]); stopping ends it quietly.
   void load(VersionGroup gr, {String? fresh, Stop? stop}) =>
       unawaited(loader.load(gr, fresh: fresh, stop: stop).catchError((Object _) {}, test: (e) => e is Stopped));
 
-  static bool _same(List<List<Gallery>> a, List<List<Gallery>>? b) {
-    if (b == null || a.length != b.length) return false;
+  static bool _same(List<(Gallery, CopyFacts)> a, List<(Gallery, CopyFacts)> b) {
+    if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (a[i].length != b[i].length) return false;
-      for (var j = 0; j < a[i].length; j++) {
-        if (!identical(a[i][j], b[i][j])) return false;
-      }
+      if (!identical(a[i].$1, b[i].$1)) return false;
     }
     return true;
   }
@@ -555,13 +580,15 @@ class NameSearch {
   Future<void> get done => _done.future;
   var _done = Completer<void>();
 
-  /// [source]'s answer to the search: its copies in order with their facts, replacing those it
-  /// gave before, the first few as series pages. Costs what those copies and the names they bring
-  /// in do.
-  void update(String source, List<(Gallery, CopyFacts)> copies) {
-    if (_stop.stopped) return;
-    _sources.add(source);
-    _set(source, false, copies);
+  /// Sources' answers to the search, by id: their copies in order with their facts, replacing
+  /// those they gave before, the first few as series pages. Costs what those copies and the names
+  /// they bring in do, and one look at which sources to ask.
+  void update(Map<String, List<(Gallery, CopyFacts)>> answers) {
+    if (_stop.stopped || answers.isEmpty) return;
+    for (final MapEntry(key: source, value: copies) in answers.entries) {
+      _sources.add(source);
+      _set(source, false, copies);
+    }
     _go();
   }
 
@@ -636,8 +663,6 @@ class NameSearch {
     names.learn(c.gallery, lang: Copies.langOf(copies.sources[c.gallery.source]));
   }
 
-  bool _has(String source) => _matched.any((c) => c.gallery.source == source);
-
   /// Each name not yet looked up makes the copies that carry it the title, whose own names are
   /// then looked up in turn.
   void _learn(NameList names) {
@@ -649,9 +674,10 @@ class NameSearch {
   }
 
   void _askMissing(NameList names) {
+    final have = {for (final c in _matched) c.gallery.source};
     for (final id in copies.failingLast(_sources, (id) => id)) {
       final s = copies.sources[id];
-      if (s == null || _running.contains(id) || _failed.contains(id) || _has(id)) continue;
+      if (s == null || _running.contains(id) || _failed.contains(id) || have.contains(id)) continue;
       final asked = _asked.putIfAbsent(id, () => {?(_holding ?? _query)});
       if (names.next(s.languages, asked, most: most ?? copies.names) == null) {
         // No name worth a search there: it answered nothing.
