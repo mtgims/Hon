@@ -10,23 +10,30 @@ class PagePicture extends LeafRenderObjectWidget {
 
   /// Where the picture is in a box of another shape.
   final Alignment alignment;
-  const PagePicture(this.image, {super.key, required this.fit, this.alignment = Alignment.center});
+
+  /// The part of the picture that is drawn, in shares of its size.
+  final Rect part;
+  final ColorFilter? colors;
+  static const whole = Rect.fromLTRB(0, 0, 1, 1);
+  const PagePicture(this.image, {super.key, required this.fit, this.alignment = Alignment.center, this.part = whole, this.colors});
 
   @override
-  RenderPagePicture createRenderObject(BuildContext context) => RenderPagePicture(image.clone(), fit, alignment);
+  RenderPagePicture createRenderObject(BuildContext context) => RenderPagePicture(image.clone(), fit, alignment, part, colors);
 
   @override
   void updateRenderObject(BuildContext context, RenderPagePicture renderObject) => renderObject
     ..image = image
     ..fit = fit
-    ..alignment = alignment;
+    ..alignment = alignment
+    ..part = part
+    ..colors = colors;
 
   @override
   void didUnmountRenderObject(RenderPagePicture renderObject) => renderObject._release();
 }
 
 class RenderPagePicture extends RenderBox {
-  RenderPagePicture(ui.Image this._image, this._fit, this._alignment);
+  RenderPagePicture(ui.Image this._image, this._fit, this._alignment, this._part, this._colors);
 
   ui.Image? _image;
   set image(ui.Image v) {
@@ -47,6 +54,20 @@ class RenderPagePicture extends RenderBox {
   set alignment(Alignment v) {
     if (v == _alignment) return;
     _alignment = v;
+    markNeedsPaint();
+  }
+
+  Rect _part;
+  set part(Rect v) {
+    if (v == _part) return;
+    _part = v;
+    markNeedsPaint();
+  }
+
+  ColorFilter? _colors;
+  set colors(ColorFilter? v) {
+    if (v == _colors) return;
+    _colors = v;
     markNeedsPaint();
   }
 
@@ -74,13 +95,15 @@ class RenderPagePicture extends RenderBox {
   void paint(PaintingContext context, Offset offset) {
     final image = _image;
     if (image == null || size.isEmpty) return;
-    final whole = Size(image.width.toDouble(), image.height.toDouble());
-    final fitted = applyBoxFit(_fit, whole, size);
+    final w = image.width, h = image.height, from = Rect.fromLTRB(_part.left * w, _part.top * h, _part.right * w, _part.bottom * h);
+    final fitted = applyBoxFit(_fit, from.size, size);
     context.canvas.drawImageRect(
       image,
-      _alignment.inscribe(fitted.source, Offset.zero & whole),
+      _alignment.inscribe(fitted.source, from),
       _alignment.inscribe(fitted.destination, offset & size),
-      Paint()..filterQuality = FilterQuality.medium,
+      Paint()
+        ..filterQuality = FilterQuality.medium
+        ..colorFilter = _colors,
     );
   }
 }

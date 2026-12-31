@@ -102,6 +102,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Share a page.** On phones and tablets, hold a page and tap Share… to send its picture to another app.
 - **Time and battery while reading.** Settings › Reader › Always show time and battery puts them at the bottom of the page. A computer without a battery shows the time.
 - **Private reading.** The eye button in History keeps what you read, search and open out of History and the recent lists until Hon closes. What you add or mark as read yourself still counts.
+- **Page look.** While reading, trim a scan's empty borders, or show its pages gray or inverted. Each title keeps its own. Dim pages and warm their colors for all of them.
 
 ### Changed
 - **One kind of menu on computers.** Every list of choices opens at once under what you clicked, and never covers it. One click switches from a menu to another, and the arrow keys and letters work in it.
@@ -143,6 +144,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 ### Fixed
 - Waits and time limits no longer run over by seconds while many sources are answering.
 
+- Retry on a page whose file couldn't be read shows it once the file is back.
 - Your place in a chapter is the last page that showed, not one you passed before it loaded.
 - With two pages side by side they touch in the middle, without a gap in a wide window.
 - A browser check passed for a site without HTTPS is no longer asked for again and again.

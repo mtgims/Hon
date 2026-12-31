@@ -504,6 +504,36 @@ Future<T?> showPanel<T>(BuildContext context,
   );
 }
 
+/// A sheet as high as its rows, over a page that stays as light as it was: for what changes it.
+Future<void> showClearSheet(BuildContext context, WidgetBuilder builder) {
+  final ios = iosStyle(context), p = Palette(context);
+  return showModalBottomSheet<void>(
+    sheetAnimationStyle: Motion.popup,
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    barrierColor: Colors.transparent,
+    backgroundColor: ios ? Colors.transparent : null,
+    elevation: ios ? 0 : null,
+    showDragHandle: !ios,
+    constraints: BoxConstraints(maxWidth: 560, maxHeight: MediaQuery.sizeOf(context).height * .6),
+    builder: (c) {
+      final rows = SingleChildScrollView(padding: EdgeInsets.fromLTRB(16, ios ? 16 : 0, 16, 16), child: builder(c));
+      if (!ios) return SafeArea(top: false, child: rows);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(Glass.inset * 2, 0, Glass.inset * 2, Glass.inset * 2),
+        child: Material(
+          color: p.s.surfaceContainerLow,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sheet)),
+          child: rows,
+        ),
+      );
+    },
+  );
+}
+
 /// Beside what it changes, at the window's end: on computers, where a sheet would hide it.
 class SidePanel extends StatelessWidget {
   const SidePanel({super.key, required this.title, required this.onClose, this.actions = const [], this.footer, this.line = true, required this.child});

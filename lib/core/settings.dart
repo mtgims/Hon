@@ -166,6 +166,10 @@ const options = <Opt>[
   Opt('reader.fit', 'Reader', 'Page fit', SType.choice, 'contain', main: true, choices: {
     'contain': 'Whole page', 'width': 'Fit width', 'height': 'Fit height', 'none': 'Original size',
   }),
+  Opt('reader.trim', 'Reader', 'Trim empty borders', SType.toggle, false),
+  Opt('reader.tone', 'Reader', 'Page colors', SType.choice, 'original', choices: {'original': 'Original', 'gray': 'Gray', 'inverted': 'Inverted'}),
+  Opt('reader.dim', 'Reader', 'Dim pages, %', SType.slider, 0.0, min: 0, max: 80, divisions: 16),
+  Opt('reader.warm', 'Reader', 'Warm colors, %', SType.slider, 0.0, min: 0, max: 100, divisions: 20),
   Opt('reader.background', 'Reader', 'Background', SType.color, 0xFF000000, main: true),
   Opt('reader.gap', 'Reader', 'Gap between pages (continuous)', SType.slider, 0.0, min: 0, max: 64, divisions: 32),
   Opt('reader.maxWidth', 'Reader', 'Max page width, % (continuous)', SType.slider, 100.0, min: 20, max: 100, divisions: 16),
@@ -547,7 +551,7 @@ class Settings extends ChangeNotifier with Store {
 
   // Of this device, or of what was already asked on it: a backup's don't replace them.
   static const _ofDevice = {
-    ..._place, 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'sync.filters', 'sync.searches', 'sync.extensions', 'update.skip', 'update.checked', 'about.seen',
+    ..._place, 'reader.dim', 'reader.warm', 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'sync.filters', 'sync.searches', 'sync.extensions', 'update.skip', 'update.checked', 'about.seen',
   };
   static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved'};
 

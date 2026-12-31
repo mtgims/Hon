@@ -49,13 +49,13 @@ mixin _StripView on _ReaderBase {
   /// The light between chapters, behind the pages.
   void _paintGlows(Canvas canvas, Size size) {
     if (!scroll.hasClients) return;
-    final h = _gapHeight;
+    final h = _gapHeight, colors = readerColors(app.settings);
     for (final (k, c) in reading.chapters.indexed.skip(1)) {
       final top = reading.offsetOf(reading.slotOf(c, 0) - 1, _strip, h) - scroll.offset;
       if (top + 1.5 * h < 0 || top - h / 2 > size.height) continue;
       final g = glows.between(reading.chapters[k - 1], c);
       if (g == null) continue;
-      drawGlow(canvas, g.images[0], Rect.fromLTWH(0, top - h / 2, size.width, h * 2), g.fade.value);
+      drawGlow(canvas, g.images[0], Rect.fromLTWH(0, top - h / 2, size.width, h * 2), g.fade.value, colors);
       // Each page's edge, running out over most of the way to the other.
       final tall = h * .8, last = reading.chapters[k - 1].session;
       Rect edge(ReaderSession s, int page, double top) {
@@ -64,8 +64,8 @@ mixin _StripView on _ReaderBase {
       }
 
       final above = top - app.settings.d('reader.gap') * wz;
-      drawGlow(canvas, g.images[1], edge(last, last.count - 1, above - tall * edgeBehind), g.fade.value);
-      drawGlow(canvas, g.images[2], edge(c.session, 0, top + h - tall * (1 - edgeBehind)), g.fade.value);
+      drawGlow(canvas, g.images[1], edge(last, last.count - 1, above - tall * edgeBehind), g.fade.value, colors);
+      drawGlow(canvas, g.images[2], edge(c.session, 0, top + h - tall * (1 - edgeBehind)), g.fade.value, colors);
     }
   }
 

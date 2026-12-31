@@ -102,6 +102,7 @@ mixin _ReaderBars on _ReaderBase {
           false
         ),
       ],
+      (Icons.tonality, tr('Page look'), tr('Look'), (_) => _lookSheet(), false),
       (
         switch (s.s('reader.orientation')) {
           'portrait' => Icons.stay_current_portrait,
@@ -310,6 +311,7 @@ mixin _ReaderBars on _ReaderBase {
                 tooltip: auto ? tr('Stop auto-advance') : tr('Start auto-advance'),
                 icon: Icon(auto ? Icons.pause : Icons.play_arrow),
                 onPressed: _toggleAuto),
+            IconButton(tooltip: tr('Page look'), isSelected: lookOpen, icon: const Icon(Icons.tonality), onPressed: () => _showLook(!lookOpen)),
             IconButton(
                 tooltip: tr('Reader settings'), isSelected: settingsOpen, icon: const Icon(Icons.tune), onPressed: () => _showSettings(!settingsOpen)),
             if (isDesktop(context))
@@ -324,7 +326,7 @@ mixin _ReaderBars on _ReaderBase {
           if (_listOver)
             _panel(ReaderChapters(chapter.gallery, onRead: _readChapter, onKeep: _keepList, onShown: _closePanels)),
           const Spacer(),
-          if (settingsOpen) _panel(_settingsPanel()),
+          if (settingsOpen || lookOpen) _panel(_settingsPanel()),
         ]),
       ),
       Material(
@@ -400,15 +402,17 @@ mixin _ReaderBars on _ReaderBase {
             FieldRow(
               key: const ValueKey('own reader.coverAlone'),
               title: opt('reader.coverAlone').label,
+              small: true,
               control: AppSwitch(value: s.coverAloneFor(g), onChanged: (v) => s.pickCoverAlone(g, v)),
             ),
         ],
+        ...ownLook(g, trims: !webtoon),
       ]),
       OptList('Reader', title: tr('All titles'), except: webtoon ? _paged : _strip),
     ];
   }
 
-  static const _paged = {'reader.double', 'reader.coverAlone', 'reader.joinStrips', 'reader.fit', 'reader.wholePage', 'reader.keepZoom', 'reader.wheel'};
+  static const _paged = {'reader.trim', 'reader.double', 'reader.coverAlone', 'reader.joinStrips', 'reader.fit', 'reader.wholePage', 'reader.keepZoom', 'reader.wheel'};
   static const _strip = {'reader.gap', 'reader.maxWidth', 'reader.wideFull', 'reader.stripSteady', 'reader.autoSmooth'};
 
   /// Applied as they change, on computers.
@@ -419,12 +423,19 @@ mixin _ReaderBars on _ReaderBase {
         child: SizedBox(
           width: SidePanel.width,
           child: SidePanel(
-            title: tr('Reader settings'),
-            onClose: () => _showSettings(false),
-            child: ListView(primary: false, padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: _settings()),
+            title: lookOpen ? tr('Page look') : tr('Reader settings'),
+            onClose: _closePanels,
+            child: ListView(
+              key: ValueKey(lookOpen),
+              primary: false,
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+              children: lookOpen ? [PageLook(widget.gallery, trims: !webtoon)] : _settings(),
+            ),
           ),
         ),
       );
+
+  void _lookSheet() => unawaited(showClearSheet(context, (_) => PageLook(widget.gallery, trims: !webtoon)));
 
   /// Applied as they change, on phones and tablets.
   void _sheet() => showListPanel<void>(

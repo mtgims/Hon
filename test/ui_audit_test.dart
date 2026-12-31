@@ -1618,6 +1618,12 @@ Future<void> tourPages(Audit a) async {
   }
   isDesktop(t.element(find.byType(ReaderScreen))) ? await t.tap(find.byTooltip(tr('Close'))) : root.pop();
   await settle(t);
+  // Named by its label on Android, by its tooltip as an icon.
+  await t.tap([find.text(tr('Look')), find.byTooltip(tr('Page look'))].map((f) => f.hitTestable()).firstWhere((f) => f.evaluate().isNotEmpty).first);
+  await settle(t, 6);
+  await a.check('Reader › page look');
+  isDesktop(t.element(find.byType(ReaderScreen))) ? await t.tap(find.byTooltip(tr('Close'))) : root.pop();
+  await settle(t);
   await a.menusHere();
   root.pop();
   await settle(t);

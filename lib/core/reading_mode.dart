@@ -6,7 +6,9 @@ enum SeriesChoice {
   mode('seriesModes', 'reader.mode'),
   fit('seriesFits', 'reader.fit'),
   pages('seriesPages', 'reader.double'),
-  cover('seriesCovers', 'reader.coverAlone', {'alone', 'paired'});
+  cover('seriesCovers', 'reader.coverAlone', {'alone', 'paired'}),
+  trim('seriesTrims', 'reader.trim', {'on', 'off'}),
+  tone('seriesTones', 'reader.tone');
 
   const SeriesChoice(this.store, this.option, [this._values]);
   final String store, option;
@@ -87,4 +89,16 @@ extension ReadingModes on Settings {
   /// Always the title's own, a single gallery's too: it says how this one was scanned.
   void pickCoverAlone(Gallery g, bool alone) =>
       setSeriesChoices(SeriesChoice.cover, {g.seriesKey: alone == b('reader.coverAlone') ? null : alone ? 'alone' : 'paired'});
+
+  /// Whether the empty borders of [g]'s pages are left out. As [toneFor], always the title's own:
+  /// it says how this one was scanned or colored.
+  bool trimFor(Gallery g) => switch (seriesChoice(SeriesChoice.trim, g.seriesKey)) {
+        final own? => own == 'on',
+        null => b('reader.trim'),
+      };
+  void pickTrim(Gallery g, bool on) => setSeriesChoices(SeriesChoice.trim, {g.seriesKey: on == b('reader.trim') ? null : on ? 'on' : 'off'});
+
+  /// The colors [g]'s pages are drawn in.
+  String toneFor(Gallery g) => seriesChoice(SeriesChoice.tone, g.seriesKey) ?? s('reader.tone');
+  void pickTone(Gallery g, String tone) => setSeriesChoices(SeriesChoice.tone, {g.seriesKey: tone == s('reader.tone') ? null : tone});
 }

@@ -60,7 +60,7 @@ mixin _PagerView on _ReaderBase {
 
   Widget _cueView() {
     final (c, _) = _cueFor!;
-    return FadeTransition(opacity: _cueShown, child: ChapterCue(c, beside: zoomed ? 0 : _beside, missing: _cueMissing, background: background));
+    return FadeTransition(opacity: _cueShown, child: _shaded(ChapterCue(c, beside: zoomed ? 0 : _beside, missing: _cueMissing, background: background)));
   }
 
   void disposePager() {
@@ -261,7 +261,7 @@ mixin _PagerView on _ReaderBase {
       },
       child: Stack(fit: StackFit.expand, children: [
         if (_cueFor case (final c, final i) when glowing)
-          RepaintBoundary(child: CustomPaint(painter: GlowBehind(() => glows.behind(c, i), _cueShown, glows))),
+          RepaintBoundary(child: CustomPaint(painter: GlowBehind(() => glows.behind(c, i), _cueShown, glows, readerColors(s)))),
         pv,
         if (_cueFor != null && !bars) IgnorePointer(child: _cueView()),
       ]),

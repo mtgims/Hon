@@ -6,8 +6,8 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/page_glow.dart';
 import '../core/reading.dart';
+import 'page_look.dart';
 import 'tokens.dart';
-import 'widgets.dart';
 
 /// One or more pictures drawn as light around pages, coming in once they are ready.
 class Glow {
@@ -62,7 +62,7 @@ class Glows extends ChangeNotifier {
     try {
       final colors = <PageColors>[];
       for (final (c, i) in pages) {
-        final got = await _colors(page(c, i));
+        final got = await colorsOfPage(page(c, i), 48);
         if (got == null || _gone) return;
         colors.add(got);
       }
@@ -91,28 +91,6 @@ class Glows extends ChangeNotifier {
     return done.future;
   }
 
-  /// The page decoded small; null when it can't be had.
-  static Future<PageColors?> _colors(ImageProvider page) async {
-    final stream = BoxImage(page, width: 48, height: 1 << 20, fit: BoxFit.contain, page: true).resolve(ImageConfiguration.empty);
-    final done = Completer<ui.Image?>();
-    final listener = ImageStreamListener((info, _) {
-      if (!done.isCompleted) done.complete(info.image.clone());
-      info.dispose();
-    }, onError: (_, _) {
-      if (!done.isCompleted) done.complete(null);
-    });
-    stream.addListener(listener);
-    final image = await done.future;
-    stream.removeListener(listener);
-    if (image == null) return null;
-    try {
-      final px = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
-      return px == null ? null : PageColors(px.buffer.asUint8List(px.offsetInBytes, px.lengthInBytes), image.width, image.height);
-    } finally {
-      image.dispose();
-    }
-  }
-
   @override
   void dispose() {
     _gone = true;
@@ -124,24 +102,26 @@ class Glows extends ChangeNotifier {
   }
 }
 
-void drawGlow(Canvas canvas, ui.Image image, Rect to, double opacity) => canvas.drawImageRect(
+void drawGlow(Canvas canvas, ui.Image image, Rect to, double opacity, ColorFilter? colors) => canvas.drawImageRect(
     image,
     Offset.zero & Size(image.width.toDouble(), image.height.toDouble()),
     to,
     Paint()
       ..filterQuality = FilterQuality.medium
+      ..colorFilter = colors
       ..color = Color.fromRGBO(0, 0, 0, opacity));
 
 /// A page's glow filling the reader behind it, [opacity] strong.
 class GlowBehind extends CustomPainter {
   final Glow? Function() glow;
   final Animation<double> opacity;
-  GlowBehind(this.glow, this.opacity, Listenable glows) : super(repaint: Listenable.merge([glows, opacity]));
+  final ColorFilter? colors;
+  GlowBehind(this.glow, this.opacity, Listenable glows, this.colors) : super(repaint: Listenable.merge([glows, opacity]));
 
   @override
   void paint(Canvas canvas, Size size) {
     if (opacity.value == 0) return;
-    if (glow() case final g?) drawGlow(canvas, g.images.first, Offset.zero & size, opacity.value * g.fade.value);
+    if (glow() case final g?) drawGlow(canvas, g.images.first, Offset.zero & size, opacity.value * g.fade.value, colors);
   }
 
   @override

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' show Size;
 
+import 'page_trim.dart';
 import 'reading_mode.dart' show tallPage;
 
 /// [coverAlone] keeps page 1 on its own. Each of [strips] goes with the page before it (see
@@ -149,16 +150,44 @@ class ReaderSession {
     return true;
   }
 
+  /// The borders found around the pages, left out while [trim] is on.
+  final cuts = <int, PageCut>{};
+  bool trim = false;
+
+  /// Two pages side by side start at the right.
+  bool rtl = false;
+
+  /// What is left out of page [i] as it shows now. Two pages side by side stay whole where they
+  /// meet, for a drawing over both, and as high as each other.
+  PageCut cutOf(int i) {
+    final own = cuts[i];
+    if (!trim || own == null) return noCut;
+    final at = spreadOf(i), spread = at < spreads.length ? spreads[at] : [i];
+    if (spread.length > 2 || spread.skip(1).any(_joined.contains)) return noCut;
+    if (spread.length < 2) return own;
+    final first = spread.first == i, other = cuts[first ? spread.last : spread.first] ?? own;
+    final leftOne = first != rtl;
+    return (left: leftOne ? own.left : 0, top: math.min(own.top, other.top), right: leftOne ? 0 : own.right, bottom: math.min(own.bottom, other.bottom));
+  }
+
+  /// Page [i]'s size in the file without what is left out of it.
+  Size? shownSize(int i) {
+    final s = sizes[i], c = cutOf(i);
+    return s == null ? null : Size(s.width * (1 - c.left - c.right), s.height * (1 - c.top - c.bottom));
+  }
+
   Set<int> joined(bool joinStrips) => joinStrips ? strips : const {};
 
   /// Drawings across two pages, of the pages measured so far.
   Set<int> get _wide => {for (final MapEntry(:key, :value) in sizes.entries) if (value.width > value.height && !strips.contains(key)) key};
 
   List<List<int>> spreads = [];
+  Set<int> _joined = const {};
 
   /// Pairs the pages into spreads. True when they changed, so the page's spread may have moved.
   bool layOut({required bool two, required bool coverAlone, required bool joinStrips}) {
-    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: joined(joinStrips), wide: two ? _wide : const {}, shifted: _shifted);
+    _joined = joined(joinStrips);
+    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: _joined, wide: two ? _wide : const {}, shifted: _shifted);
     if (_same(next, spreads)) return false;
     spreads = next;
     return true;
@@ -213,8 +242,12 @@ class ReaderSession {
   /// A page (with its strips) on a [view]-sized screen in a fit other than whole page; before it
   /// loads, the screen's size.
   Size fitSize(List<int> g, String fit, Size view) {
-    final r = g.every(heights.containsKey) ? g.fold(0.0, (a, i) => a + heights[i]!) : null;
-    final px = sizes[g.first];
+    final px = shownSize(g.first);
+    final r = !g.every(heights.containsKey)
+        ? null
+        : g.length == 1 && px != null
+            ? px.height / px.width
+            : g.fold(0.0, (a, i) => a + heights[i]!);
     if (r == null) return view;
     return switch (fit) {
       'width' => Size(view.width, view.width * r),

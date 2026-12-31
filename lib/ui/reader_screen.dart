@@ -14,6 +14,7 @@ import '../core/local_pages.dart';
 import '../core/naming.dart';
 import '../core/models.dart';
 import '../core/page_glow.dart';
+import '../core/page_trim.dart';
 import '../core/reader_session.dart';
 import '../core/reading.dart';
 import '../core/reading_mode.dart';
@@ -29,6 +30,7 @@ import 'settings_screen.dart' show OptList, OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'page_look.dart';
 import 'reader_clock.dart';
 import 'reader_chapters.dart';
 import 'reader_glow.dart';
@@ -49,7 +51,6 @@ Map<String, String> get modeShortNames => {
       'webtoon': tr('Continuous'),
     };
 
-Opt opt(String key) => options.firstWhere((o) => o.key == key);
 
 /// The reader's screen while what it shows is fetched (a series, a chapter, an archive's pages):
 /// up at once with a spinner, then the reader; what went wrong shows here, with Retry.
@@ -153,9 +154,9 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   bool sharp = false;
   bool get bars => menu || edge || panelOpen;
 
-  /// On computers: the reader's settings and the chapters, one of them at a time over the page.
-  bool settingsOpen = false, listOpen = false;
-  bool get panelOpen => settingsOpen && isDesktop(context) || _listOver;
+  /// On computers: the reader's settings, the pages' look and the chapters, one of them at a time over the page.
+  bool settingsOpen = false, listOpen = false, lookOpen = false;
+  bool get panelOpen => (settingsOpen || lookOpen) && isDesktop(context) || _listOver;
 
   /// The wheel turned over a panel.
   bool wheelTaken = false;
@@ -175,6 +176,8 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   String get fit => app.settings.fitFor(widget.gallery);
 
   Color get background => Color(app.settings.i('reader.background'));
+
+  Widget _shaded(Widget child) => switch (readerColors(app.settings)) { final f? => ColorFiltered(colorFilter: f, child: child), null => child };
 
   /// A chapter of a series, whose others can be read from here.
   bool get _ofSeries => widget.chapters != null;
@@ -211,6 +214,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void _shiftPages();
   void _toggleAuto();
   void _showSettings(bool on);
+  void _showLook(bool on);
   void _toggleList();
   void _keepList();
   void _closePanels();
@@ -228,7 +232,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void _zoomedTo(bool on, {bool moving = false});
   Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false, Alignment alignment = Alignment.center});
   bool _two(Size view);
-  Widget _gapView(GapSlot g) => ChapterGap(reading, g, background: background);
+  Widget _gapView(GapSlot g) => _shaded(ChapterGap(reading, g, background: background));
 }
 
 class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _ReaderBars, _PageMenu {
@@ -326,9 +330,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true);
     // In steps, so resizing a window doesn't decode again for every pixel.
     int px(double v) => (v * _dpr / 128).ceil() * 128;
-    final w = webtoon ? stripWidth(c, i) : viewW;
+    final w = webtoon ? stripWidth(c, i) : viewW, cut = c.session.cutOf(i);
     return BoxImage(image(c, i),
-        width: !webtoon && fit == 'height' ? any : px(w), height: webtoon || fit == 'width' ? any : px(viewH), fit: BoxFit.contain, page: true);
+        width: !webtoon && fit == 'height' ? any : px(w / (1 - cut.left - cut.right)),
+        height: webtoon || fit == 'width' ? any : px(viewH / (1 - cut.top - cut.bottom)), fit: BoxFit.contain, page: true);
   }
 
   /// A page's size in the file, whatever it was decoded at.
@@ -553,7 +558,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   final _ahead = <ImageProvider, (ImageStream, ImageStreamListener)>{};
 
   void _preload() {
-    final want = {for (final (c, i) in reading.near(app.settings.i('reader.preload'))) _decoded(c, i): (c, i)};
+    final want = {for (final (c, i) in reading.near(app.settings.i('reader.preload'))) if (_cutKnown(c, i)) _decoded(c, i): (c, i)};
     _ahead.removeWhere((provider, held) {
       if (want.containsKey(provider)) return false;
       held.$1.removeListener(held.$2);
@@ -595,8 +600,54 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     }
   }
 
+  /// Whether what is left out of a page is known, or nothing is; else its borders are looked for.
+  bool _cutKnown(ReadChapter c, int i) {
+    final s = c.session;
+    if (!s.trim || s.cuts.containsKey(i)) return true;
+    if (pageCuts[image(c, i)] case final cut?) {
+      s.cuts[i] = cut;
+      return true;
+    }
+    unawaited(_findCut(c, i));
+    return false;
+  }
+
+  /// Pages whose borders are being looked for, and those that couldn't be had for it.
+  final _cutting = <String>{}, _uncut = <String>{};
+
+  Future<void> _findCut(ReadChapter c, int i) async {
+    final key = ImageCacheDisk.pageKey(c.gallery, i);
+    if (_uncut.contains(key) || !_cutting.add(key)) return;
+    final page = image(c, i);
+    final colors = await colorsOfPage(page, trimWidth);
+    final cut = colors == null ? null : await findBorder(colors);
+    if (!mounted) return;
+    _cutting.remove(key);
+    if (cut == null) {
+      _uncut.add(key);
+      return _failedAt(c, i);
+    }
+    pageCuts[page] = cut;
+    if (pageCuts.length > 4000) pageCuts.remove(pageCuts.keys.first);
+    setState(() => c.session.cuts[i] = cut);
+    if (fileSizes[page] case final size?) _measured(c, i, size);
+    _preload();
+  }
+
+  void _forgetCut(String key) {
+    _uncut.remove(key);
+    for (final c in reading.chapters) {
+      c.session.cuts.removeWhere((i, _) => ImageCacheDisk.pageKey(c.gallery, i) == key);
+    }
+  }
+
   void _measured(ReadChapter c, int i, Size size) {
     if (!mounted || !reading.chapters.contains(c)) return;
+    if (!c.session.heights.containsKey(i) && !_cutKnown(c, i)) {
+      // Here now, if it couldn't be had before.
+      if (_uncut.remove(ImageCacheDisk.pageKey(c.gallery, i))) unawaited(_findCut(c, i));
+      return;
+    }
     final before = webtoon ? stripPlace : null;
     if (!reading.measured(c, i, size)) return;
     setState(() {});
@@ -952,7 +1003,16 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (!on) return _closePanels();
     setState(() {
       settingsOpen = true;
-      listOpen = false;
+      listOpen = lookOpen = false;
+    });
+  }
+
+  @override
+  void _showLook(bool on) {
+    if (!on) return _closePanels();
+    setState(() {
+      lookOpen = true;
+      listOpen = settingsOpen = false;
     });
   }
 
@@ -963,7 +1023,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (open) return _closePanels();
     setState(() {
       listOpen = true;
-      settingsOpen = false;
+      settingsOpen = lookOpen = false;
     });
   }
 
@@ -976,7 +1036,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void _closePanels() {
     if (listOpen && _wanted is ChapterEntry) _wanted = null;
-    setState(() => settingsOpen = listOpen = false);
+    setState(() => settingsOpen = listOpen = lookOpen = false);
     _keys.requestFocus();
   }
 
@@ -1021,23 +1081,33 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     });
     BoxImage.forget(page);
     _broken.remove(page.key);
+    pageCuts.remove(page);
+    _forgetCut(page.key);
     setState(() => retryTick[page.key] = (retryTick[page.key] ?? 0) + 1);
   }
 
   @override
   Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false, Alignment alignment = Alignment.center}) {
     final key = ImageCacheDisk.pageKey(c.gallery, i);
+    // One already shown whole stays so until its borders are found.
+    final waits = !_cutKnown(c, i) && !c.session.heights.containsKey(i);
     return MetaData(metaData: _PageMark(c, i), child: ReaderPageImage(
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
-      provider: _decoded(c, i, full: full),
+      provider: waits ? smallPage(image(c, i), trimWidth) : _decoded(c, i, full: full),
       fit: fit,
       alignment: alignment,
-      ready: !webtoon && this.fit == 'contain' || c.session.heights.containsKey(i),
+      cut: c.session.cutOf(i),
+      colors: readerColors(app.settings, tone: app.settings.toneFor(widget.gallery)),
+      ready: !waits && !webtoon && this.fit == 'contain' || c.session.heights.containsKey(i),
       label: '${i + 1}',
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),
       onFailed: () => _failedAt(c, i),
-      onRetry: () => setState(() => retryTick[key] = (retryTick[key] ?? 0) + 1),
+      onRetry: () => setState(() {
+        _uncut.remove(key);
+        BoxImage.forget(image(c, i));
+        retryTick[key] = (retryTick[key] ?? 0) + 1;
+      }),
       whyUnread: c.pages == null ? null : (e) => app.library.whyUnread(c.gallery.seriesKey, e),
       elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
       onElsewhere: (s) => Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
@@ -1045,8 +1115,20 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     ));
   }
 
+  bool _trimmed = false;
+
   Widget _content() {
     final s = app.settings;
+    final trim = !webtoon && s.trimFor(widget.gallery);
+    for (final c in reading.chapters) {
+      c.session
+        ..trim = trim
+        ..rtl = mode == 'rtl';
+    }
+    if (trim != _trimmed) {
+      _trimmed = trim;
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _preload() : null);
+    }
     if (mode != _lastMode) {
       // Also hit when the mode changes in the settings sheet.
       if (_lastMode != null) {
@@ -1078,7 +1160,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       builder: (context, _) {
         final window = MediaQuery.sizeOf(context).width;
         return Scaffold(
-        backgroundColor: background,
+        backgroundColor: readerShade(app.settings, background),
         body: Focus(
           autofocus: true,
           focusNode: _keys,

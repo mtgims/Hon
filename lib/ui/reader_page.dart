@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/chapter_filter.dart' show missingLabel;
 import '../core/l10n.dart';
+import '../core/page_trim.dart';
 import '../core/reading.dart';
 import '../sources/source.dart';
 import 'feed.dart' show checkSourceOf, openCheckButton;
@@ -247,6 +248,10 @@ class ReaderPageImage extends StatefulWidget {
 
   final Alignment alignment;
 
+  /// What is left out of it, and the colors it's drawn in.
+  final PageCut cut;
+  final ColorFilter? colors;
+
   /// The box has the page's own shape; until then the picture isn't drawn in it.
   final bool ready;
   final String label;
@@ -266,6 +271,8 @@ class ReaderPageImage extends StatefulWidget {
       required this.provider,
       required this.fit,
       this.alignment = Alignment.center,
+      this.cut = noCut,
+      this.colors,
       required this.ready,
       required this.label,
       this.source,
@@ -289,6 +296,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
   /// What's drawn: the last picture that came. It stays while another size of the page is on its way.
   ImageInfo? _info;
   Object? _error;
+  bool _drawn = false;
   bool _told = false;
   late final _listener = ImageStreamListener(_came, onError: (e, _) => unawaited(_failed(e)));
 
@@ -332,6 +340,11 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
       _asked = widget.provider;
       _stream = widget.provider.resolve(createLocalImageConfiguration(context));
       _told = _listening = false;
+      if (!_drawn) {
+        // Small, to find its borders: not to be seen.
+        _info?.dispose();
+        _info = null;
+      }
       _kept = null;
       _listen();
       // Only now: when it's the same load, it goes on.
@@ -387,8 +400,11 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
   Widget build(BuildContext context) {
     if (_error case final e?) return _problem(e);
     final info = _info;
-    if (info != null && widget.ready) return PagePicture(info.image, fit: widget.fit, alignment: widget.alignment);
-    return _loading();
+    if (info == null || !widget.ready) return _loading();
+    _drawn = true;
+    final cut = widget.cut;
+    return PagePicture(info.image,
+        fit: widget.fit, alignment: widget.alignment, part: Rect.fromLTRB(cut.left, cut.top, 1 - cut.right, 1 - cut.bottom), colors: widget.colors);
   }
 
   Widget _loading() => LayoutBuilder(
