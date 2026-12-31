@@ -137,6 +137,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 - Searching every source is faster: sites that need a browser check, or that failed last time, no longer hold up the others.
+- Best versions shows its first answers sooner, and scrolling stays smoother while a search is still going: it opens the most likely copies first.
 - On Android, searching again no longer waits several seconds for many sites on some networks.
 - Several browser checks at once no longer fail each other, and Hon says a site wants a person only when it does.
 - When a site wants you to pass its check before a chapter, the reader now has a button to open it, not only Retry.

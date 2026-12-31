@@ -675,8 +675,11 @@ void main() {
       expect(s.row(s.bestRows.single)!.copies, hasLength(3));
       expect([for (final f in full) f.samples.isNotEmpty], [true, true]);
       expect(short.samples, isEmpty, reason: 'it has fewer chapters, however wide its pages');
+      app.settings.set('versions.rank', 'quality');
+      await pumpEventQueue(times: 200);
+      expect(short.samples, isNotEmpty, reason: 'the widest pages are best now, so any copy could be');
       s.dispose();
-      for (final f in full) {
+      for (final f in [...full, short]) {
         f.sample.complete();
       }
     });
