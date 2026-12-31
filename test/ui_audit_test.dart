@@ -1580,6 +1580,12 @@ Future<void> tourPages(Audit a) async {
   await t.tap(find.byTooltip(tr('Reader settings')).hitTestable().first);
   await settle(t, 6);
   await a.check('Reader › settings');
+  if (find.byType(ChoiceField<String>).hitTestable() case final field when field.evaluate().isNotEmpty) {
+    await t.tap(field.first);
+    await settle(t, 2);
+    await a.check('Reader › settings › choices of a field');
+    await a.close();
+  }
   isDesktop(t.element(find.byType(ReaderScreen))) ? await t.tap(find.byTooltip(tr('Close'))) : root.pop();
   await settle(t);
   await a.menusHere();
