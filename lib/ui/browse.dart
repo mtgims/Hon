@@ -561,16 +561,15 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     final layout = GridLayout.covers(context), h = GridLayout.heightOf(context, layout, w);
     final p = Palette(context), text = Theme.of(context).textTheme;
     final versions = app.settings.b('versions.show') && sources.length > 1;
-    final nothingOn = [session.part(SearchSession.nothingPart), session.part(SearchSession.bestPart)];
-    bool nothing() => session.nothing && session.bestRows.isEmpty;
+    final emptyOn = [session.part(SearchSession.nothingPart)];
     // Sections one by one, built as they scroll in: a phone can have a hundred sources.
     return GridLayout(
       layout: layout,
       child: CustomScrollView(slivers: [
         SliverToBoxAdapter(
           child: Watch(
-            on: nothingOn,
-            builder: (context, _) => nothing()
+            on: emptyOn,
+            builder: (context, _) => session.empty
                 ? EmptyState(Icons.search_off, tr('Nothing found'),
                     action: offer
                         ? FilledButton.tonal(onPressed: widget.onCatalogue ?? _openCatalogue, child: Text(tr('Search the catalogue')))
@@ -581,9 +580,9 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
         if (versions) SliverPadding(padding: EdgeInsets.fromLTRB(edge, edge, edge, 0), sliver: BestVersions(session)),
         SliverPadding(
           padding: withBarRoom(context, EdgeInsets.only(top: versions ? 0 : edge, bottom: edge)),
-          sliver: Watch(on: nothingOn, builder: (context, _) {
+          sliver: Watch(on: emptyOn, builder: (context, _) {
             // Then only the sources that failed or are still searching say so.
-            final listed = nothing() ? [for (final s in sources) if (session.unanswered(s.id)) s] : sources;
+            final listed = session.empty ? [for (final s in sources) if (session.unanswered(s.id)) s] : sources;
             return SliverList.builder(
         itemCount: listed.length + (leftOut > 0 ? 1 : 0),
         itemBuilder: (context, i) {

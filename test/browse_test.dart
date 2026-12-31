@@ -9,6 +9,7 @@ import 'package:hon/core/settings.dart';
 import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/main.dart';
 import 'package:hon/sources/source.dart';
+import 'package:hon/ui/best_versions.dart' show BestCard;
 import 'package:hon/ui/browse.dart';
 import 'package:hon/ui/widgets.dart' show Watch;
 import 'package:hon/ui/gallery_card.dart' show GalleryCard;
@@ -62,7 +63,8 @@ class FeedSource extends Source {
 
 /// Answers only when the test lets it, counting how many search at the same time.
 class HeldSource extends FeedSource {
-  HeldSource(String id, this.held) : super(id, 'Held $id');
+  HeldSource(String id, this.held, {this.title}) : super(id, 'Held $id');
+  final String? title;
   final List<Completer<void>> held;
   static var running = 0, most = 0;
   @override
@@ -73,7 +75,7 @@ class HeldSource extends FeedSource {
     held.add(c);
     await c.future;
     running--;
-    return ResultPage([Gallery(source: id, id: 'g', title: '$name result', pages: 3)]);
+    return ResultPage([Gallery(source: id, id: 'g', title: title ?? '$name result', pages: 3)]);
   }
 }
 
@@ -331,6 +333,32 @@ void main() {
     held[1].complete();
     await t.pump(const Duration(milliseconds: 200));
     expect(find.text('Held s1 result'), findsOneWidget);
+    expect(rebuilt, 0, reason: "s0's card is left alone");
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a new Best versions row leaves the sources' rows alone", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 1600), style: 'material');
+    final held = <Completer<void>>[];
+    app.sources
+      ..clear()
+      ..['s0'] = HeldSource('s0', held, title: 'Iron Harbor')
+      ..['s1'] = HeldSource('s1', held, title: 'Iron Harbor');
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'harbor')))));
+    await t.pump();
+    held[0].complete();
+    await t.pump(const Duration(milliseconds: 200));
+    final first = Gallery(source: 's0', id: 'g', title: '').key;
+    expect(find.byKey(ValueKey(first)), findsOneWidget);
+    expect(find.byType(BestCard), findsNothing);
+    var rebuilt = 0;
+    debugOnRebuildDirtyWidget = (e, _) {
+      if (e.widget case GalleryCard(key: ValueKey(:final value)) when value == first) rebuilt++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    held[1].complete();
+    await t.pumpAndSettle();
+    expect(find.byType(BestCard), findsOneWidget);
     expect(rebuilt, 0, reason: "s0's card is left alone");
     await t.pumpWidget(const SizedBox());
   });

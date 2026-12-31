@@ -181,7 +181,7 @@ class SearchSession extends ChangeNotifier with Store {
   /// [done] changed.
   static const donePart = #done;
 
-  /// [nothing] changed.
+  /// [nothing] or [empty] changed.
   static const nothingPart = #nothing;
 
   /// Which Best versions rows there are, or their order.
@@ -413,6 +413,12 @@ class SearchSession extends ChangeNotifier with Store {
   bool get nothing {
     read(nothingPart);
     return _nothing;
+  }
+
+  /// [nothing], and no Best versions rows either (from titles searched under other names).
+  bool get empty {
+    read(nothingPart);
+    return _nothing && _rows.isEmpty;
   }
 
   /// Works out [nothing] again. While it's so, each answer also changes who is [unanswered].
@@ -655,6 +661,7 @@ class SearchSession extends ChangeNotifier with Store {
     ];
     final parts = <Object>[];
     if (!listEquals([for (final r in rows) r.key], [for (final r in _rows) r.key])) parts.add(bestPart);
+    if (_nothing && rows.isEmpty != _rows.isEmpty) parts.add(nothingPart);
     final byKey = {for (final r in rows) r.key: r};
     for (final k in {..._rowsByKey.keys, ...byKey.keys}) {
       final was = _rowsByKey[k], now = byKey[k];
