@@ -226,7 +226,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   Future<void> _fullscreen();
   void _tap(TapUpDetails d, {VoidCallback? zoom});
   void _zoomedTo(bool on, {bool moving = false});
-  Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false});
+  Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false, Alignment alignment = Alignment.center});
   bool _two(Size view);
   Widget _gapView(GapSlot g) => ChapterGap(reading, g, background: background);
 }
@@ -1017,12 +1017,13 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
-  Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false}) {
+  Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false, Alignment alignment = Alignment.center}) {
     final key = ImageCacheDisk.pageKey(c.gallery, i);
     return MetaData(metaData: _PageMark(c, i), child: ReaderPageImage(
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
       provider: _decoded(c, i, full: full),
       fit: fit,
+      alignment: alignment,
       ready: !webtoon && this.fit == 'contain' || c.session.heights.containsKey(i),
       label: '${i + 1}',
       source: app.sources[c.gallery.source],

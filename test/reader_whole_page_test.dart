@@ -2,6 +2,7 @@
 import 'dart:io';
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
@@ -176,4 +177,24 @@ void main() {
     expect(drawn(), 2, reason: 'pages 4 and 5');
     await t.pumpWidget(const SizedBox());
   });
+
+  for (final mode in ['ltr', 'rtl']) {
+    testWidgets('two pages side by side touch in the middle of a wide window ($mode)', (t) async {
+      await open(t, [page, (400, 700)], size: const Size(1800, 800),
+          settings: {'reader.double': 'always', 'reader.coverAlone': false, 'reader.mode': mode, 'reader.background': 0xFFFFFFFF, 'reader.pageNumber': false});
+      late Uint8List row;
+      await t.runAsync(() async {
+        final view = t.binding.renderViews.single;
+        final shot = await (view.debugLayer! as OffsetLayer).toImage(const Rect.fromLTWH(0, 400, 1800, 1));
+        row = (await shot.toByteData())!.buffer.asUint8List();
+      });
+      final dark = [for (var x = 0; x < 1800; x++) if (row[x * 4] < 40) x];
+      // 800 high, they are 563.4 and 457.1 wide.
+      final (left, right) = mode == 'ltr' ? (563, 457) : (457, 563);
+      expect(dark.first, closeTo(900 - left, 1));
+      expect(dark.last, closeTo(900 + right - 1, 1));
+      expect(dark.length, dark.last - dark.first + 1, reason: 'no gap');
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 }

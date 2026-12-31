@@ -184,15 +184,15 @@ mixin _PagerView on _ReaderBase {
       );
     } else {
       picture = _pictureOf(c, order);
+      // Two pages meet in the middle, as a drawing over both needs.
+      Alignment side(List<int> g) =>
+          order.length == 1 ? Alignment.center : g == order.first ? Alignment.centerRight : Alignment.centerLeft;
       page = Row(children: [
         for (final g in order)
           Expanded(
-            child: Align(
-              alignment: order.length == 1
-                  ? Alignment.center
-                  : g == order.first ? Alignment.centerRight : Alignment.centerLeft,
-              child: g.length == 1 ? SizedBox.expand(child: _img(c, g[0], BoxFit.contain, full: full)) : _stacked(c, g, full: full),
-            ),
+            child: g.length == 1
+                ? SizedBox.expand(child: _img(c, g[0], BoxFit.contain, full: full, alignment: side(g)))
+                : Align(alignment: side(g), child: _stacked(c, g, full: full)),
           ),
       ]);
     }

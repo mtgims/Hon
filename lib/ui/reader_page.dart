@@ -244,6 +244,9 @@ class ReaderPageImage extends StatefulWidget {
   final ImageProvider provider;
   final BoxFit fit;
 
+  /// Where the picture is in a box of another shape.
+  final Alignment alignment;
+
   /// The box has the page's own shape; until then the picture isn't drawn in it.
   final bool ready;
   final double? width, height;
@@ -262,6 +265,7 @@ class ReaderPageImage extends StatefulWidget {
       {super.key,
       required this.provider,
       required this.fit,
+      this.alignment = Alignment.center,
       required this.ready,
       this.width,
       this.height,
@@ -311,6 +315,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
   Widget build(BuildContext context) => Image(
         image: widget.provider,
         fit: widget.fit,
+        alignment: widget.alignment,
         width: widget.width,
         height: widget.height,
         gaplessPlayback: true,
