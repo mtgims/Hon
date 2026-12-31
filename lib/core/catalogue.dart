@@ -471,7 +471,7 @@ typedef CatalogueFetch = Future<Uint8List> Function(Uri uri, {Object? jsonBody})
 CatalogueFetch netFetch(Net net) => (uri, {jsonBody}) async {
       final r = await net.send(jsonBody == null ? 'GET' : 'POST', uri,
           jsonBody: jsonBody, headers: const {'user-agent': catalogueAgent});
-      if (r.status != 200) throw NetException('${uri.host}: HTTP ${r.status}', r.status);
+      if (r.status != 200) throw NetException('${uri.host}: ${whyStatus(r.status)}', r.status);
       if (r.bytes.length > _maxAnswer) throw NetException('${uri.host}: reply too large');
       return r.bytes;
     };

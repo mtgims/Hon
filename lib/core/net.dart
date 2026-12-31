@@ -15,6 +15,16 @@ class NetException implements Exception {
   String toString() => message;
 }
 
+/// What an answer of [status] means for the reader, to go after what was asked for and a colon.
+String whyStatus(int status) => switch (status) {
+      401 => tr('the site wants you signed in ({status})', {'status': status}),
+      404 || 410 => tr('gone from the site ({status})', {'status': status}),
+      429 => tr('the site asks to slow down ({status})', {'status': status}),
+      >= 400 && < 500 => tr('the site refuses it ({status})', {'status': status}),
+      >= 500 => tr('the site has trouble, try again later ({status})', {'status': status}),
+      _ => tr('the site sent an unexpected answer ({status})', {'status': status}),
+    };
+
 /// A site asked for no requests until [until], too long to wait out: nothing was sent.
 class AskedToWait extends NetException {
   final DateTime until;
@@ -50,7 +60,7 @@ class Resp {
       : status == 403 && isBlockPage(status, text)
           ? NetworkRefused()
           : status >= 400
-              ? NetException(tr('the server sent error {status}', {'status': status}), status)
+              ? NetException(whyStatus(status), status)
               : bytes.isEmpty
                   ? NetException(tr('the server sent nothing'), status)
                   : null;
@@ -175,7 +185,7 @@ class Net {
       final res = await _plainGet(uri);
       if (res.status != 200) {
         await res.drain();
-        throw NetException('${uri.host}: HTTP ${res.status}', res.status);
+        throw NetException('${uri.host}: ${whyStatus(res.status)}', res.status);
       }
       final length = int.tryParse(res.header('content-length') ?? '') ?? 0;
       final total = length > 0 ? length : 0;
@@ -206,7 +216,7 @@ class Net {
       final res = await _plainGet(uri);
       if (res.status != 200) {
         await res.drain();
-        throw NetException('${uri.host}: HTTP ${res.status}', res.status);
+        throw NetException('${uri.host}: ${whyStatus(res.status)}', res.status);
       }
       return await _read(res, uri, maxBytes);
     } on Exception catch (e) {

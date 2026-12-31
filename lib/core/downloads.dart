@@ -649,9 +649,8 @@ class Downloads extends ChangeNotifier with Store {
     return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && _wantedBy(e) == null && !isDiskFull(e)).run((attempt) async {
       final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
       final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
-      if (r.noImage case final NetworkRefused e) throw e;
-      if (r.status >= 400 || r.bytes.isEmpty) {
-        throw NetException(r.status >= 400 ? tr('Page {page}: server sent error {status}', {'page': i + 1, 'status': r.status}) : tr('Page {page}: server sent nothing', {'page': i + 1}));
+      if (r.noImage case final e?) {
+        throw e is NetworkRefused ? e : NetException(tr('Page {page}: {error}', {'page': i + 1, 'error': e.message}), e.status);
       }
       final bytes = await wholePage(await src.fixPage(u, r.bytes));
       final ext = imageExt(bytes, u.path);

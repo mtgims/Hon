@@ -88,6 +88,29 @@ void main() {
     expect(h.libraryFiles(), contains('${FakeSite.extensionId}/Paper Lanterns [3]/001 Chapter 1.cbz'));
   });
 
+  test('a page the site answers with an error says what that means, in the reader and in Downloads', () async {
+    final (h, app, src, series) = await ready('3');
+    app.downloads.retries = 0;
+    app.net.retries = 0;
+    final chapter = series.chapterOf(series.chapters.first);
+    app.downloads.add(chapter);
+    for (final (status, says) in [
+      (401, 'the site wants you signed in (401)'),
+      (403, 'the site refuses it (403)'),
+      (404, 'gone from the site (404)'),
+      (410, 'gone from the site (410)'),
+      (500, 'the site has trouble, try again later (500)'),
+      (503, 'the site has trouble, try again later (503)'),
+    ]) {
+      h.site.failing['/img/3/c1/'] = status;
+      app.downloads.retryFailed();
+      await settled(app.downloads);
+      expect(app.downloads.tasks.single.error, matches(RegExp('^Page [1-9]: ${RegExp.escape(says)}\$')));
+      await expectLater(app.images.get('p$status', (int attempt) => src.pageUrl(chapter, 0, attempt: attempt), source: src.id),
+          throwsA(isA<NetException>().having((e) => e.message, 'message', says)));
+    }
+  });
+
   test('a page that arrives cut off is fetched again, and the chapter holds the whole one', () async {
     final (h, app, _, series) = await ready('3');
     app.downloads.retryWait = (_) => Duration.zero;
