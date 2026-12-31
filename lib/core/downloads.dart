@@ -208,6 +208,9 @@ class Downloads extends ChangeNotifier with Store {
   bool Function(String key) deleted = (_) => false;
   void Function(String key) onWanted = (_) {};
 
+  /// A page kept from reading it, if it came from that address.
+  Future<Uint8List?> Function(Gallery g, int i, Uri from) readPage = (_, _, _) async => null;
+
   /// Waits between a page's tries.
   Duration Function(int attempt) retryWait = Retry.doubling;
 
@@ -647,12 +650,11 @@ class Downloads extends ChangeNotifier with Store {
     final g = t.gallery;
     Uint8List? cut;
     return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && _wantedBy(e) == null && !isDiskFull(e)).run((attempt) async {
-      final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
-      final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
-      if (r.noImage case final e?) {
-        throw e is NetworkRefused ? e : NetException(tr('Page {page}: {error}', {'page': i + 1, 'error': e.message}), e.status);
-      }
-      final bytes = await wholePage(await src.fixPage(u, r.bytes));
+      final original = settings.b('dl.original');
+      final u = await src.pageUrl(g, i, attempt: attempt, original: original);
+      // The original may have the name of the smaller one that was read.
+      final had = attempt > 0 || original ? null : await readPage(g, i, u);
+      final bytes = await wholePage(had ?? await _fetchPage(src, i, u, stop));
       final ext = imageExt(bytes, u.path);
       if (ext.isEmpty) throw NetException(tr('Page {page}: server sent no image', {'page': i + 1}));
       final part = cutOff(bytes);
@@ -677,6 +679,14 @@ class Downloads extends ChangeNotifier with Store {
       }
       if (part) t.cutPages.add(i + 1);
     }, stop: stop);
+  }
+
+  Future<Uint8List> _fetchPage(Source src, int i, Uri u, Stop stop) async {
+    final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
+    if (r.noImage case final e?) {
+      throw e is NetworkRefused ? e : NetException(tr('Page {page}: {error}', {'page': i + 1, 'error': e.message}), e.status);
+    }
+    return src.fixPage(u, r.bytes);
   }
 
   Future<void> _toCbz(Directory dir, String to, Stop stop, TitleWrite w) async {

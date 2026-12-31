@@ -61,6 +61,17 @@ class FakeSource extends Source {
   Gallery? parseLink(String text) => null;
 }
 
+/// Its pages come with something to take off, once.
+class _FixingSource extends FakeSource {
+  _FixingSource(super.port);
+  var fixed = 0;
+  @override
+  Future<Uint8List> fixPage(Uri url, Uint8List bytes) async {
+    fixed++;
+    return Uint8List.fromList([...bytes, 0]);
+  }
+}
+
 /// A series whose chapter list the test can grow. Chapter 2 leaves its page count to [chapter].
 class SeriesSource extends FakeSource {
   SeriesSource(super.port);
@@ -397,6 +408,29 @@ void main() {
       }
       await a.flush();
     }
+
+    test('pages read just before are not fetched again for a download, nor put together twice; an original is', () async {
+      final a = await fresh();
+      final src = a.sources['fake'] = _FixingSource(server.port);
+      Gallery g(String id) => Gallery(source: 'fake', id: id, title: id, pages: 3);
+      Future<Uint8List> read(Gallery g, int i) =>
+          a.images.get(ImageCacheDisk.pageKey(g, i), (attempt) => src.pageUrl(g, i, attempt: attempt), fix: src.fixPage, source: 'fake');
+      final seen = [for (var i = 0; i < 2; i++) await read(g('1'), i)];
+      expect((hits, src.fixed), (2, 2));
+      a.downloads.add(g('1'));
+      await settle(a);
+      expect(a.downloads.tasks.single.status, DlStatus.done, reason: a.downloads.tasks.single.error);
+      expect((hits, src.fixed), (3, 3));
+      final saved = [for (final page in (await a.library.pages(a.library.byKey[g('1').key]!)).take(2)) await page.read()];
+      expect(saved, seen);
+
+      a.settings.set('dl.original', true);
+      await read(g('2'), 0);
+      hits = 0;
+      a.downloads.add(g('2'));
+      await settle(a);
+      expect(hits, 3);
+    });
 
     test('pause + immediate resume never downloads a page twice', () async {
       final a = await fresh();

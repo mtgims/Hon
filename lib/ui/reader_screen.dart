@@ -309,7 +309,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   ImageProvider image(ReadChapter c, int i) {
     if (c.pages != null) return pageImage(c.pages![i]);
     final g = c.gallery;
-    return AppImage('${g.key}#$i', (attempt) => _source(g).pageUrl(g, i, attempt: attempt),
+    return AppImage(ImageCacheDisk.pageKey(g, i), (attempt) => _source(g).pageUrl(g, i, attempt: attempt),
         fix: (u, b) => _source(g).fixPage(u, b), check: () => _source(g).listedPageUrl(g, i), source: g.source, stop: c.stop);
   }
 
@@ -998,7 +998,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   Widget _img(ReadChapter c, int i, BoxFit fit, {bool full = false}) {
-    final key = '${c.gallery.key}#$i';
+    final key = ImageCacheDisk.pageKey(c.gallery, i);
     return MetaData(metaData: _PageMark(c, i), child: ReaderPageImage(
       key: ValueKey('$key-${retryTick[key] ?? 0}'),
       provider: _decoded(c, i, full: full),

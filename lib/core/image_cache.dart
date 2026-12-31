@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import 'image_size.dart';
+import 'models.dart';
 import 'net.dart';
 import 'settings.dart';
 import 'work.dart';
@@ -22,6 +23,21 @@ class ImageCacheDisk {
 
   /// The picture [key]'s place had under its last address, until the new one is in.
   File _before(String key) => File('${_f(key).path}.before');
+
+  /// The key of a gallery's page [i], counted from 0.
+  static String pageKey(Gallery g, int i) => '${g.key}#$i';
+
+  /// The page as kept from reading it, already put together ([Source.fixPage]), if it came from [u].
+  Future<Uint8List?> readPage(Gallery g, int i, Uri u) async {
+    final f = _f(pageKey(g, i));
+    try {
+      if (!await f.exists()) return null;
+      final kept = _Cached.read(await f.readAsBytes());
+      return kept.from == _name(u) ? kept.bytes : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
 
   /// A cover's address changed: what was fetched from [from] stands in for [to] until that has
   /// loaded, since the site may be out of reach.
