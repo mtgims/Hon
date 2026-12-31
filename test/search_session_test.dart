@@ -67,6 +67,18 @@ class HeldPages extends SeriesSource {
   }
 }
 
+/// Its sample pages load once [sample] opens.
+class SamplesHeld extends HeldPages {
+  SamplesHeld(String id, List<Gallery> full) : super(id, id, full, answered: true, paged: true);
+  final sample = Completer<void>();
+  @override
+  Future<Gallery> chapter(Gallery series, String chapterId) async {
+    samples.add(chapterId);
+    await sample.future;
+    return Gallery(source: id, id: '${series.id}/$chapterId', title: series.title);
+  }
+}
+
 /// Waits on its site's browser check, as an extension does, until the test passes it.
 class AtCheck extends FeedSource {
   AtCheck(String id) : super(id, id);
@@ -110,6 +122,19 @@ class Counted extends Gallery {
   String get title {
     reads++;
     return super.title;
+  }
+}
+
+/// Notes each series page asked for in [opened], and answers once [gate] opens.
+class PagesNoted extends SiteLike {
+  PagesNoted(String id, List<Gallery> pages, this.opened, {super.loose}) : super(id, id, pages);
+  final List<String> opened;
+  final gate = Completer<void>();
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async {
+    opened.add('$id/${g.id}');
+    await gate.future;
+    return super.detail(g, stop: stop);
   }
 }
 
@@ -566,6 +591,81 @@ void main() {
     expect(await grouped([a, const [], c]), [['a', 'c']]);
     expect(await grouped([a, b]), [['a', 'b']]);
     expect(await grouped([a, b, c]), [['a', 'b'], ['a', 'c']]);
+  });
+
+  group('the likely copies first:', () {
+    final opened = <String>[];
+    setUp(opened.clear);
+    SearchSession among(List<Source> sources, String text) {
+      app.sources
+        ..clear()
+        ..addAll({for (final x in sources) x.id: x});
+      return best(sources, text)..start();
+    }
+
+    test("the title's page goes before others that waited longer, and all are opened in the end", () async {
+      app.settings.set('versions.quality', false);
+      final many = [
+        for (var i = 0; i < 40; i++) PagesNoted('m$i', [series('m$i', 'Other $i', numbers: upTo(3))], opened, loose: true),
+      ];
+      final late = PagesNoted('z', [series('z', 'Solo Leveling', numbers: upTo(3))], opened);
+      final s = among([...many, late], 'Solo Leveling');
+      await pumpEventQueue();
+      expect(opened.length, lessThan(40), reason: 'not all at once');
+      many.first.gate.complete();
+      await pumpEventQueue();
+      expect(opened.last, 'z/solo-leveling');
+      for (final m in many.skip(1)) {
+        m.gate.complete();
+      }
+      late.gate.complete();
+      await pumpEventQueue(times: 200);
+      expect(opened.toSet(), hasLength(41));
+      s.dispose();
+    });
+
+    test('a name learned from one copy moves up the page of another that carries it', () async {
+      app.settings.set('versions.quality', false);
+      final many = [
+        for (var i = 0; i < 60; i++) PagesNoted('m$i', [series('m$i', 'Other $i', numbers: upTo(3))], opened, loose: true),
+      ];
+      final spanish = PagesNoted('s', [series('s', 'Solo Yo Subo de Nivel', numbers: upTo(3))], opened, loose: true);
+      final bridge = PagesNoted('b', [series('b', 'Solo Leveling', numbers: upTo(3))..names = const [AltName('Solo Yo Subo de Nivel', 'es')]], opened);
+      final s = among([bridge, ...many, spanish], 'Solo Leveling');
+      await pumpEventQueue();
+      expect(opened, isNot(contains('s/solo-yo-subo-de-nivel')));
+      bridge.gate.complete();
+      await pumpEventQueue();
+      many.first.gate.complete();
+      await pumpEventQueue();
+      expect(opened.skip(opened.length - 2), contains('s/solo-yo-subo-de-nivel'));
+      s.dispose();
+    });
+
+    test('a copy whose page alone gives the name searched still gets its row', () async {
+      app.settings.set('versions.quality', false);
+      final known = PagesNoted('a', [series('a', 'Kumo Desu ga', numbers: upTo(5))], opened)..gate.complete();
+      final hidden = PagesNoted('b', [series('b', 'Something Else', alt: 'Kumo Desu ga', numbers: upTo(9))], opened, loose: true)..gate.complete();
+      final s = among([known, hidden], 'Kumo Desu ga');
+      await pumpEventQueue(times: 100);
+      expect([for (final k in s.bestRows) s.row(k)!.copies.map((x) => x.source).toList()], [['a', 'b']]);
+      expect(s.row(s.bestRows.single)!.head.source, 'b');
+      s.dispose();
+    });
+
+    test('only copies whose pages could decide are looked at', () async {
+      final full = [for (final id in ['a', 'b']) SamplesHeld(id, [series(id, 'Solo Leveling', numbers: upTo(20))])];
+      final short = SamplesHeld('c', [series('c', 'Solo Leveling', numbers: upTo(4))]);
+      final s = among([...full, short], 'Solo Leveling');
+      await pumpEventQueue(times: 200);
+      expect(s.row(s.bestRows.single)!.copies, hasLength(3));
+      expect([for (final f in full) f.samples.isNotEmpty], [true, true]);
+      expect(short.samples, isEmpty, reason: 'it has fewer chapters, however wide its pages');
+      s.dispose();
+      for (final f in full) {
+        f.sample.complete();
+      }
+    });
   });
 
   test('a grouping that fails keeps the groups it had, and the next one groups every copy again', () async {

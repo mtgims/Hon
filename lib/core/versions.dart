@@ -347,6 +347,12 @@ class NameMatch {
 
   static const _far = 5;
 
+  /// Whether [g] is titled as searched, by any of its names, but for a typo.
+  bool named(Gallery g) => closeness(g) <= 2;
+
+  /// Whether no name of [g] has what was searched.
+  bool far(Gallery g) => closeness(g) >= _far;
+
   /// 0 when the main title is what was searched, 1 when another name is, 2 when a name is but for
   /// a typo, 3 when one has all of it, 4 when one does but for typos, else [_far].
   int closeness(Gallery g) => _of[g] ??= _closeness(g);

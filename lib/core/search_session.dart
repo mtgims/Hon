@@ -146,7 +146,7 @@ bool _sameList<T>(List<T> a, List<T> b) {
 /// at most every [batch], so a row is rebuilt for its own source's answer and not for the others'.
 ///
 /// With [copies], it also works out Best versions as answers come in: the first results' series
-/// pages, the title under its other names, the copies grouped by title on another isolate, and
+/// pages (the likely ones first, [_levelOf]), the title under its other names, the copies grouped by title on another isolate, and
 /// each shown row's copies compared. Each of those happens once per batch, never while drawing.
 class SearchSession extends ChangeNotifier with Store {
   SearchSession(this.sources, this.query,
@@ -156,8 +156,8 @@ class SearchSession extends ChangeNotifier with Store {
     _filters = Listenable.merge([for (final k in _filterParts) settings.part(k)])..addListener(_refilter);
     library.addListener(_libraryChanged);
     if (copies case final c?) {
-      _loader = CopyLoader(c)..addListener(_bestChanged);
-      _other = NameSearch.search(c, _loader!, query.text, changed: _foundChanged);
+      _loader = CopyLoader(c, turns: _turns)..addListener(_bestChanged);
+      _other = NameSearch.search(c, _loader!, query.text, changed: _foundChanged)..order = _quickest;
       _groups = CopyGroups(_loader!, away: away, changed: _bestChanged);
       _bestSettings = Listenable.merge([for (final k in _bestParts) settings.part(k)])..addListener(_bestSettingsChanged);
     }
@@ -230,9 +230,91 @@ class SearchSession extends ChangeNotifier with Store {
 
   /// Series pages asked for and not in yet.
   final _pages = <String>{};
+
+  /// Series and sample pages at once: more keep the processor from drawing.
+  static const _loads = 32;
+  final _turns = Turns(_loads, patience: const Duration(seconds: 2), spare: 8);
+
+  static const _unlikely = 3;
+
+  /// How soon the series page of [g], a source's result number [i] of [n], is wanted: 0 when it's
+  /// the title by a name known so far, or titled as searched; 1 the first of a few that show
+  /// nothing of the words, which the site found by a name it doesn't show; 2 titled with the words
+  /// among others; else [_unlikely].
+  int _levelOf(Gallery g, int i, int n) {
+    if (_isTitle(g) || _match.named(g)) return 0;
+    return !_match.far(g) ? 2 : (i == 0 && n <= 3 ? 1 : _unlikely);
+  }
+
+  bool _isTitle(Gallery g) => _other!.names?.matchesFacts(_groups!.factsOf(g)) ?? false;
+
+  void _open(Gallery g, int level, void Function(Gallery? d) then) {
+    if (_loader!.has(g) || !_pages.add(g.key)) return;
+    unawaited(_loader!.fetch(g, level: level).then((d) {
+      _pages.remove(g.key);
+      if (_stop.stopped) return;
+      if (d != null) _workOut(d);
+      then(d);
+    }));
+  }
+
+  /// What Best versions will want to know of [g], worked out as it comes in: a whole batch's at
+  /// once holds up a frame.
+  void _workOut(Gallery g) {
+    _match.closeness(g);
+    _loader!.languagesOf(g);
+    if (_isTitle(g) || !_match.far(g)) {
+      final by = settings.b('versions.byLanguage') ? _loader!.languagesOf(g) ?? const {''} : const {''};
+      for (final l in by) {
+        _loader!.copy(g, language: l);
+      }
+    }
+  }
+
+  /// When each source answered.
+  final _answeredAt = <String, Duration>{};
+  final _began = Stopwatch()..start();
+
+  /// Sources in the user's languages, or in several, first; of those, the quickest to answer.
+  List<String> _quickest(Set<String> ids) {
+    final mine = copies!.myLanguages(chapters: true);
+    final by = {
+      for (final id in ids)
+        id: (
+          switch (copies!.sources[id]?.languages) { [final l] when mine.isNotEmpty && !mine.contains(baseLanguage(l)) => 1, _ => 0 },
+          _answeredAt[id] ?? Duration.zero,
+        ),
+    };
+    return [...ids]..sort((a, b) {
+        final x = by[a]!, y = by[b]!;
+        return x.$1 != y.$1 ? x.$1 - y.$1 : x.$2.compareTo(y.$2);
+      });
+  }
+
+  /// Each source's results by name as they were last looked at.
+  final _looked = <String, List<Gallery>>{};
+
+  /// Opens the first results of the searches by name that don't say they're the title: their
+  /// series pages may.
+  void _openFound() {
+    final other = _other!;
+    for (final MapEntry(key: id, value: l) in other.results.entries) {
+      if (identical(_looked[id], l)) continue;
+      _looked[id] = l;
+      if (other.found[id]?.isNotEmpty ?? false) continue;
+      for (final g in l.where((g) => g.isSeries && copies!.shown(g)).take(copies!.depth)) {
+        _open(g, _unlikely, (d) {
+          if (d == null) return;
+          other.pageIn(id, d);
+          _foundChanged();
+        });
+      }
+    }
+  }
+
   var _rows = <BestRow>[];
   final _rowsByKey = <String, BestRow>{};
-  final _open = <String, RowOpen>{};
+  final _shownAs = <String, RowOpen>{};
   BestStatus? _status;
 
   /// Every group, the closest to the words searched first, and the rows made of the compared ones.
@@ -349,7 +431,7 @@ class SearchSession extends ChangeNotifier with Store {
 
   /// Shows [open] of the row [key].
   void show(String key, RowOpen open) {
-    _open[key] = open;
+    _shownAs[key] = open;
     _bestChanged();
   }
 
@@ -386,9 +468,11 @@ class SearchSession extends ChangeNotifier with Store {
   void _answer(Source s, List<Gallery> items, Object? error) {
     if (_stop.stopped) return;
     _slow.remove(s.id);
+    _answeredAt[s.id] ??= _began.elapsed;
     error == null ? copies?.failing.remove(s.id) : copies?.failing.add(s.id);
     _answers[s.id] = (items: items, shown: error == null ? _shownOf(s.id, items) : const [], error: error);
     if (error == null) {
+      if (_bestOn) _answers[s.id]!.shown.forEach(_match.closeness);
       _sourcesChanged.add(s.id);
       _bestDirty = true;
     }
@@ -473,12 +557,7 @@ class SearchSession extends ChangeNotifier with Store {
         l.add((g, _groups!.factsOf(g)));
         continue;
       }
-      if (!loader.has(g) && _pages.add(g.key)) {
-        unawaited(loader.fetch(g).then((_) {
-          _pages.remove(g.key);
-          if (!_stop.stopped) _sourceChanged(id);
-        }));
-      }
+      _open(g, _levelOf(g, i, shown.length), (_) => _sourceChanged(id));
       final d = loader.fetched[g.key] ?? g;
       if (!_hidden(d)) l.add((d, _groups!.factsOf(d)));
     }
@@ -507,17 +586,12 @@ class SearchSession extends ChangeNotifier with Store {
       if (_answers[id] case (error: null, :final shown, items: _)) {
         final l = answers[id] = _copiesOf(id, shown);
         _bySource[id] = [for (final (g, _) in l) g];
-        // Each answer's as it comes: over every copy at once it held up a frame.
-        if (!other.known) {
-          for (final (g, _) in l) {
-            _match.closeness(g);
-          }
-        }
       } else {
         if (_bySource.remove(id) != null) answers[id] = const [];
       }
     }
     other.update(answers);
+    _openFound();
     final grouping = _groups!;
     grouping.update([
       for (final s in sources) _bySource[s.id] ?? const [],
@@ -590,7 +664,7 @@ class SearchSession extends ChangeNotifier with Store {
   BestRow _bestRow(VersionGroup whole, LanguageRow row, {required bool telling}) {
     final loader = _loader!, copies = row.group.copies;
     return BestRow(row.key, row.language, whole, copies, loader.compare(row.group, partial: true, language: row.language),
-        {for (final g in copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _open[row.key] ?? RowOpen.closed,
+        {for (final g in copies) if (loader.copy(g, language: row.language)?.$2 != null) g.key}, _shownAs[row.key] ?? RowOpen.closed,
         telling: telling);
   }
 
@@ -657,11 +731,11 @@ class SearchSession extends ChangeNotifier with Store {
   /// Until when Best versions waits to be brought up to date again, so that it takes no more than
   /// a small part of the time however many copies there are. Answers are told meanwhile.
   Timer? _resting;
-  static const _restMost = Duration(milliseconds: 500);
+  static const _restMost = Duration(milliseconds: 250);
 
   void _rest(Duration worked) {
     if (batch == Duration.zero || _stop.stopped) return;
-    final d = worked * 20;
+    final d = worked * 10;
     if (d <= batch) return;
     _resting = Timer(d < _restMost ? d : _restMost, () {
       if (_bestDirty) _mark(const []);

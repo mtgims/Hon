@@ -149,13 +149,17 @@ class Copies {
 typedef Compared = ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting, bool measuring});
 
 /// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
+/// With [turns], they load when it's their turn, and only pages that could decide which copy is
+/// the best are looked at.
 class CopyLoader extends ChangeNotifier {
-  CopyLoader(this.copies, {this.keep = true, Duration? within}) : _within = within ?? copies.sourceWithin {
+  CopyLoader(this.copies, {this.keep = true, Duration? within, this.turns}) : _within = within ?? copies.sourceWithin {
     copies.settings.addListener(_forget);
   }
 
   void _forget() => _stats.clear();
   final Copies copies;
+
+  final Turns? turns;
 
   /// [SeriesPages.get]'s.
   final bool keep;
@@ -173,33 +177,46 @@ class CopyLoader extends ChangeNotifier {
 
   /// [g]'s series page, once. [fresh]: again even when [g] has chapters (a library copy's may be
   /// old). Null when it couldn't be fetched, or not within [Copies.sourceWithin]: it still counts
-  /// once it comes.
-  Future<Gallery?> fetch(Gallery g, {bool fresh = false}) => _fetches.get(g.key, () async {
-        final src = copies.sources[g.source];
-        Gallery? d = src == null ? null : g;
-        if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
-          var late = false;
-          // Nobody else waits for a page that isn't kept.
-          final loading = keep ? null : _stop.child();
-          final page = copies.series.get(src, g, within: fresh ? null : Copies.keepFor, keep: keep, stop: loading).then<Gallery?>((d) {
-            if (late && !_stop.stopped) {
-              _pageIn(g, d);
-            }
-            return d;
-          }, onError: (Object _) => null);
-          try {
-            d = await _stop.within(page, _within, held: () => src.heldBack, onTimeout: () {
-              late = true;
-              loading?.stop();
-              return null;
-            });
-          } on Stopped {
-            return null;
-          }
+  /// once it comes. [level]: how soon, of [turns]; asked again at a lower one, it moves up.
+  Future<Gallery?> fetch(Gallery g, {bool fresh = false, int level = 0}) {
+    turns?.raise(g.key, level);
+    return _fetches.get(g.key, () async {
+      final t = turns;
+      if (t == null || !g.isSeries || !fresh && g.chapters.isNotEmpty) return _fetch(g, fresh);
+      try {
+        return await t.run(g.key, level, () => _fetch(g, fresh), stop: _stop, letGo: copies.sources[g.source]?.onCheck);
+      } on Stopped {
+        return null;
+      }
+    });
+  }
+
+  Future<Gallery?> _fetch(Gallery g, bool fresh) async {
+    final src = copies.sources[g.source];
+    Gallery? d = src == null ? null : g;
+    if (src != null && g.isSeries && (fresh || g.chapters.isEmpty)) {
+      var late = false;
+      // Nobody else waits for a page that isn't kept.
+      final loading = keep ? null : _stop.child();
+      final page = copies.series.get(src, g, within: fresh ? null : Copies.keepFor, keep: keep, stop: loading).then<Gallery?>((d) {
+        if (late && !_stop.stopped) {
+          _pageIn(g, d);
         }
-        _pageIn(g, d);
         return d;
-      });
+      }, onError: (Object _) => null);
+      try {
+        d = await _stop.within(page, _within, held: () => src.heldBack, onTimeout: () {
+          late = true;
+          loading?.stop();
+          return null;
+        });
+      } on Stopped {
+        return null;
+      }
+    }
+    _pageIn(g, d);
+    return d;
+  }
 
   void _pageIn(Gallery g, Gallery? d) {
     fetched[g.key] = d;
@@ -215,9 +232,29 @@ class CopyLoader extends ChangeNotifier {
 
   Future<void> _probe(Gallery d) => _probes.get(d.key, () async {
         final src = copies.sources[d.source];
-        probed[d.key] = src == null ? (px: 0, broken: false, slow: false) : await copies.probePages(src, d);
+        probed[d.key] = src == null ? (px: 0, broken: false, slow: false) : await _pagesOf(src, d);
         _changed();
       });
+
+  Future<PageProbe> _pagesOf(Source src, Gallery d, {bool all = false}) async {
+    final t = turns;
+    if (t == null) return copies.probePages(src, d, all: all);
+    try {
+      return await t.run('pages ${d.key}', 0, () => copies.probePages(src, d, all: all), stop: _stop, letGo: src.onCheck);
+    } on Stopped {
+      return (px: 0, broken: false, slow: false);
+    }
+  }
+
+  /// Looks at the pages of the best of [ranked] and of those only their pages tell from it: one
+  /// each, then closer. Whether any is still on its way.
+  bool _decide(VersionRanking by, List<(Gallery, VersionStats)> ranked) {
+    if (ranked.isEmpty) return false;
+    final tied = by.tied(ranked);
+    final unseen = [for (final g in {ranked.first.$1, ...tied}) if (!probed.containsKey(g.key)) g];
+    unseen.forEach(_probe);
+    return unseen.isNotEmpty || _measure(tied);
+  }
 
   /// Copies only their pages' width tells apart ([VersionRanking.tied]), all of whose sample pages
   /// are asked for: one page can be an odd one. Told together once they're in, so the best copy
@@ -234,7 +271,7 @@ class CopyLoader extends ChangeNotifier {
   Future<void> _measureAll(List<Gallery> fresh) async {
     final found = await Future.wait([
       for (final g in fresh)
-        if (copies.sources[g.source] case final src?) copies.probePages(src, g, all: true).then((p) => (g.key, p)),
+        if (copies.sources[g.source] case final src?) _pagesOf(src, g, all: true).then((p) => (g.key, p)),
     ]);
     for (final (k, p) in found) {
       // Nothing learned (a timeout): what the first page said stands.
@@ -251,7 +288,7 @@ class CopyLoader extends ChangeNotifier {
     await Future.wait([
       for (final g in gr.copies)
         fetch(g, fresh: g.key == fresh).then((d) {
-          if (d == null || !quality || (stop?.stopped ?? false)) return null;
+          if (d == null || !quality || turns != null || (stop?.stopped ?? false)) return null;
           return _probe(d);
         }),
     ]);
@@ -277,7 +314,7 @@ class CopyLoader extends ChangeNotifier {
     if (!fetched.containsKey(g.key)) return null;
     final d = fetched[g.key];
     if (d == null) return (g, null);
-    if (quality && !probed.containsKey(g.key)) {
+    if (quality && turns == null && !probed.containsKey(g.key)) {
       _probe(d); // turned on after it loaded
       return null;
     }
@@ -392,7 +429,8 @@ class CopyLoader extends ChangeNotifier {
       ranked: ranked,
       failed: [for (final k in known) if (k.$2 == null && seen.add(k.$1.source)) k.$1],
       waiting: waiting,
-      measuring: quality && waiting.isEmpty && _measure(ranking.tied(ranked)),
+      measuring: quality &&
+          (turns == null ? waiting.isEmpty && _measure(ranking.tied(ranked)) : waiting.length * 2 <= all.length && _decide(ranking, ranked)),
     );
   }
 
@@ -510,7 +548,7 @@ class NameSearch {
         _stop = Stop(),
         _run = null,
         _within = null,
-        _deep = null {
+        _deep = 0 {
     _stop.onStop(_over);
   }
 
@@ -542,6 +580,19 @@ class NameSearch {
   /// Names one source is asked, instead of [Copies.names].
   int? most;
 
+  /// The order the sources are asked in, when not as they answered.
+  List<String> Function(Set<String> ids)? order;
+
+  /// [d], the series page of one of [source]'s [results], is in, and may say it's the title.
+  void pageIn(String source, Gallery d) {
+    final had = results[source], names = _names;
+    if (_stop.stopped || had == null || names == null) return;
+    final got = results[source] = [for (final g in had) g.key == d.key ? d : g];
+    found[source] = [for (final g in got) if (names.matches(g)) g];
+    _set(source, true, [for (final g in got) if (copies.shown(g)) (g, CopyFacts(g))]);
+    _go();
+  }
+
   /// The names the title is known by so far.
   NameList? get names => _names;
 
@@ -553,8 +604,9 @@ class NameSearch {
   NameList? _names;
   final _asked = <String, Set<String>>{}, _running = <String>{}, _failed = <String>{}, _sources = <String>{};
 
-  /// Source id → every result its searches by name gave, the first few as series pages; empty
-  /// when its search failed. Those the user's filters hide are in it, and in [found].
+  /// Source id → every result its searches by name gave, the first few that are the title as
+  /// series pages; empty when its search failed. Those the user's filters hide are in it, and in
+  /// [found].
   final results = <String, List<Gallery>>{};
 
   /// Source id → its [results] that are the title.
@@ -675,7 +727,7 @@ class NameSearch {
 
   void _askMissing(NameList names) {
     final have = {for (final c in _matched) c.gallery.source};
-    for (final id in copies.failingLast(_sources, (id) => id)) {
+    for (final id in copies.failingLast(order?.call(_sources) ?? _sources, (id) => id)) {
       final s = copies.sources[id];
       if (s == null || _running.contains(id) || _failed.contains(id) || have.contains(id)) continue;
       final asked = _asked.putIfAbsent(id, () => {?(_holding ?? _query)});
