@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ffi';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -8,7 +9,7 @@ import 'package:qjs/qjs.dart';
 void main(List<String> args, SendPort ready) {
   final inbox = ReceivePort();
   ready.send(inbox.sendPort);
-  inbox.listen((m) => const JsHere(DoubleHost.create).start((m as List)[0] as List<Object?>, m[1] as SendPort));
+  inbox.listen((m) => const JsHere(DoubleHost.create, true).start((m as List)[0] as List<Object?>, m[1] as SendPort));
 }
 
 class Apart implements JsHome {
@@ -38,6 +39,9 @@ Object? describe(Object? v) => switch (v) {
       _ => v,
     };
 
+/// How low the calling thread's priority is, on Linux.
+final nice = DynamicLibrary.process().lookupFunction<Int32 Function(Int32, Uint32), int Function(int, int)>('getpriority');
+
 class DoubleHost extends JsLocalHost {
   final int factor;
   DoubleHost(this.factor);
@@ -48,6 +52,7 @@ class DoubleHost extends JsLocalHost {
 
   @override
   Future<Object?> run(String op, List<Object?> args) async {
+    if (op == 'localNice') return nice(0, 0);
     if (op == 'localKinds') return describe(args);
     if (op == 'localTyped') return JsUint8Array(Uint8List.fromList((args.first as List).cast()));
     if (op != 'localBoom' && op.startsWith('local')) return answer(op, args.first);

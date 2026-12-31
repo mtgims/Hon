@@ -48,11 +48,13 @@ class JsEngine {
   final _out = calloc<Pointer<Utf8>>();
   final _outLen = calloc<Int64>();
 
-  /// [stopFlag] is a stop counter, as in [watchStops].
-  JsEngine({JsLimits limits = const JsLimits(), Pointer<Int32>? stopFlag})
+  /// [stopFlag] is a stop counter, as in [watchStops]. [background]: threads that run it get a
+  /// lower priority on Linux and Android, for good, so only where they run nothing else.
+  JsEngine({JsLimits limits = const JsLimits(), Pointer<Int32>? stopFlag, bool background = false})
       : _e = qjsNew(limits.memory, limits.stack) {
     if (_e == nullptr) throw StateError('Could not start the JavaScript engine');
     qjsSetBudget(_e, limits.slice.inMilliseconds);
+    if (background) qjsSetBackground(_e);
     if (stopFlag != null) watchStops(stopFlag);
   }
 

@@ -9,7 +9,8 @@ import 'shared_transport.dart';
 import 'transport.dart';
 
 /// Another isolate group of this process, where extensions' engines run: it has a heap of its
-/// own, so their garbage never stops the app's isolates. [serveExtensions] is its other end.
+/// own, so their garbage never stops the app's isolates, and threads of its own, which run below
+/// the app's. [serveExtensions] is its other end.
 class ExtensionHome implements JsHome {
   final SendPort _port;
 
@@ -72,7 +73,7 @@ class ExtensionHome implements JsHome {
 Future<void> serveExtensions((SendPort ready, Transport Function()? platform) boot) async {
   final (ready, make) = boot;
   final shared = make == null ? null : await SharedTransport.start(make, onDied: Isolate.exit);
-  final here = JsHere(NetHost.from(shared?.factory));
+  final here = JsHere(NetHost.from(shared?.factory), true);
   final inbox = ReceivePort();
   inbox.listen((m) {
     switch (m) {

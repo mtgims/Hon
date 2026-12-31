@@ -77,6 +77,19 @@ Future<Object?> host(String op, List<Object?> args) async {
 
 void main() {
   keepTimerWaiting();
+  test('threads that run scripts have a lower priority where only workers run, and nowhere else', () async {
+    Future<List<Object?>> levels(JsHome home) async {
+      final w = await JsWorker.spawn(ext, home: home);
+      addTearDown(w.dispose);
+      return [for (var i = 0; i < 5; i++) ((await w.call('extension.raw', ['localNice', null])) as List)[2]];
+    }
+
+    final own = nice(0, 0);
+    expect(await levels(await Apart.open()), List.filled(5, 5));
+    expect(await levels(const JsHere(DoubleHost.create)), List.filled(5, own));
+    expect(nice(0, 0), own);
+  }, testOn: 'linux');
+
   group('beside the caller', () => workers(() async => const JsHere(DoubleHost.create)));
   group('in a heap of their own', () => workers(Apart.open));
 

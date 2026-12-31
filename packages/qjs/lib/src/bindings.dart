@@ -22,6 +22,9 @@ external void qjsUseStopFlag(Pointer<QjsEngineRef> e, Pointer<Int32> flag, int s
 @Native<Void Function(Pointer<QjsEngineRef>, Int64)>(symbol: 'qjs_set_budget')
 external void qjsSetBudget(Pointer<QjsEngineRef> e, int ms);
 
+@Native<Void Function(Pointer<QjsEngineRef>)>(symbol: 'qjs_set_background')
+external void qjsSetBackground(Pointer<QjsEngineRef> e);
+
 @Native<Int32 Function(Pointer<QjsEngineRef>, Pointer<Utf8>, Int64, Pointer<Utf8>, Pointer<Pointer<Utf8>>, Pointer<Int64>)>(
     symbol: 'qjs_eval')
 external int qjsEval(Pointer<QjsEngineRef> e, Pointer<Utf8> code, int len, Pointer<Utf8> filename,

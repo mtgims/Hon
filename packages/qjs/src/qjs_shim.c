@@ -8,6 +8,10 @@
 
 #include "quickjs.h"
 
+#if defined(__linux__)
+#include <sys/resource.h>
+#endif
+
 #if defined(_WIN32)
 #include <windows.h>
 #define QJS_API __declspec(dllexport)
@@ -43,6 +47,7 @@ typedef struct {
   int refused;  // an allocation was refused during this slice
   int64_t budget_ns;
   int64_t deadline_ns;
+  int background;
   int32_t cut;  // QJS_TIMEOUT or QJS_STOPPED when the last slice was interrupted
   uint8_t *out;
   size_t out_len, out_cap;
@@ -142,9 +147,21 @@ static void *qjs_realloc(void *opaque, void *ptr, size_t size) {
 
 static const JSMallocFunctions allocator = {qjs_calloc, qjs_malloc, qjs_free_block, qjs_realloc, block_size};
 
+// Linux and Android only, where setpriority(0) is this thread alone and what it starts later.
+// 5 still gets a fair share of a busy phone, and is below anything that draws.
+static void lower_thread(void) {
+#if defined(__linux__)
+  static __thread int lowered;
+  if (lowered) return;
+  lowered = 1;
+  setpriority(PRIO_PROCESS, 0, 5);
+#endif
+}
+
 // Every entry starts a slice: new deadline, and the current thread's stack, since a Dart
 // isolate can move between OS threads.
 static void begin(QjsEngine *e) {
+  if (e->background) lower_thread();
   JS_UpdateStackTop(e->rt);
   e->cut = 0;
   e->refused = 0;
@@ -312,6 +329,10 @@ QJS_API void qjs_use_stop_flag(QjsEngine *e, int32_t *flag, int32_t seen) {
 
 // Budget for each slice of work (one eval, call or round of jobs); 0 = unlimited.
 QJS_API void qjs_set_budget(QjsEngine *e, int64_t ms) { e->budget_ns = ms > 0 ? ms * 1000000 : 0; }
+
+// From now on every thread that runs this engine has a lower priority, and keeps it: only for
+// threads that do nothing else.
+QJS_API void qjs_set_background(QjsEngine *e) { e->background = 1; }
 
 QJS_API int32_t qjs_eval(QjsEngine *e, const char *code, int64_t len, const char *filename,
                          char **result, int64_t *result_len) {

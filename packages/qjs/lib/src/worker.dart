@@ -52,11 +52,15 @@ class JsHomeLost implements Exception {
 /// Beside this isolate, sharing its heap: a collection there stops this isolate too.
 class JsHere implements JsHome {
   final JsLocalHostFactory? local;
-  const JsHere([this.local]);
+
+  /// As in [JsEngine]: only in an isolate group that runs nothing but workers, since a group's
+  /// isolates share their threads.
+  final bool background;
+  const JsHere([this.local, this.background = false]);
 
   @override
   Future<void> start(List<Object?> boot, SendPort exit) =>
-      Isolate.spawn(_main, (boot, local), onExit: exit, errorsAreFatal: true);
+      Isolate.spawn(_main, (boot, local, background), onExit: exit, errorsAreFatal: true);
 }
 
 /// Gives the script's error a `code` it can check.
@@ -447,9 +451,9 @@ class JsWorker {
   }
 }
 
-void _main((List<Object?>, JsLocalHostFactory?) start) {
+void _main((List<Object?>, JsLocalHostFactory?, bool) start) {
   keepTimerWaiting();
-  final (boot, makeLocal) = start;
+  final (boot, makeLocal, background) = start;
   final [out as SendPort, scripts as List, memory as int, stack as int, slice as int, stopAddress as int, localConfig] = boot;
   final stop = Pointer<Int32>.fromAddress(stopAddress);
   final limits = JsLimits(memory: memory, stack: stack, slice: Duration(milliseconds: slice));
@@ -462,7 +466,7 @@ void _main((List<Object?>, JsLocalHostFactory?) start) {
   // Loading ignores stops: a stop is for work in flight, and a half-loaded engine would serve the
   // next calls. A stop that came during the load stops the first thing run after it.
   void load() {
-    js = JsEngine(limits: limits);
+    js = JsEngine(limits: limits, background: background);
     for (final s in scripts) {
       final [name as String, code as String] = s as List;
       js.eval(code, name: name);
