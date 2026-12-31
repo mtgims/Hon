@@ -309,6 +309,108 @@ class Pool {
   }
 }
 
+/// Runs a few jobs at once, the most wanted first: the lowest level, then the first to
+/// come. [raise] moves a waiting job up. One still running after [patience] gives its place to
+/// the next and goes on without it, as long as fewer than [spare] do.
+class Turns {
+  Turns(this._limit, {this.patience, this.spare = 0});
+  int _limit, _urgent = 0;
+  final Duration? patience;
+  final int spare;
+  final _waiting = <_Turn>[], _slow = <_Turn>[];
+  var _running = 0, _lent = 0;
+
+  /// A lower limit lets running jobs finish; a higher one starts waiting jobs at once. [urgent]:
+  /// the limit for jobs at level 0, when higher.
+  void setLimit(int n, {int urgent = 0}) {
+    _limit = n;
+    _urgent = urgent;
+    _next();
+  }
+
+  /// The job waiting with [key] is wanted at [level], if it wasn't sooner already.
+  void raise(String key, int level) {
+    for (final t in _waiting) {
+      if (t.key == key && level < t.level) t.level = level;
+    }
+  }
+
+  /// [job] when it's its turn. With [stop] stopped before that, it never runs and this throws
+  /// [Stopped]. [letGo]: [Pool.run]'s.
+  Future<T> run<T>(String key, int level, Future<T> Function() job, {required Stop stop, void Function() Function(void Function() free)? letGo}) async {
+    stop.check();
+    final turn = _Turn(key, level);
+    _waiting.add(turn);
+    final off = stop.onStop(() {
+      if (_waiting.remove(turn)) turn.start.completeError(Stopped(stop.reason!));
+      turn.timer?.cancel();
+    });
+    _next();
+    try {
+      await turn.start.future;
+    } catch (_) {
+      off();
+      rethrow;
+    }
+    if (patience case final p? when !stop.stopped) {
+      turn.timer = Timer(p, () {
+        _slow.add(turn);
+        _lend();
+      });
+    }
+    void Function()? back;
+    try {
+      stop.check();
+      back = letGo?.call(() => _free(turn));
+      return await job();
+    } finally {
+      back?.call();
+      off();
+      turn.timer?.cancel();
+      if (turn.lent) _lent--;
+      _free(turn);
+      _lend();
+    }
+  }
+
+  void _free(_Turn t) {
+    if (!t.held) return;
+    t.held = false;
+    _running--;
+    _next();
+  }
+
+  void _lend() {
+    while (_lent < spare && _slow.isNotEmpty) {
+      final t = _slow.removeAt(0);
+      if (!t.held) continue;
+      t.lent = true;
+      _lent++;
+      _free(t);
+    }
+  }
+
+  void _next() {
+    while (_waiting.isNotEmpty) {
+      final t = _waiting.reduce((a, b) => b.level < a.level ? b : a);
+      if (_running >= _limit && (t.level > 0 || _running >= _urgent)) return;
+      _waiting.remove(t);
+      t.held = true;
+      _running++;
+      t.start.complete();
+    }
+  }
+}
+
+class _Turn {
+  _Turn(this.key, this.level);
+  final String key;
+  int level;
+  bool held = false, lent = false;
+  Timer? timer;
+  final start = Completer<void>();
+}
+
 /// One load per key at a time, every caller getting its answer, and answers kept for [keep]
 /// (forever when null, not at all when zero). Failures are never kept.
 class Shared<K, V> {

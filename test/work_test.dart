@@ -348,6 +348,99 @@ void main() {
     });
   });
 
+  group('Turns', () {
+    late List<String> order;
+    late Map<String, Completer<void>> gates;
+    final stop = Stop();
+    setUp(() => (order, gates) = ([], {}));
+    Future<void> job(Turns t, String name, int level, {Stop? own}) => t.run(name, level, () {
+          order.add(name);
+          return (gates[name] = Completer<void>()).future;
+        }, stop: own ?? stop);
+
+    test('the most wanted waiting job starts next, and one raised goes before the others', () async {
+      final t = Turns(1);
+      final jobs = [job(t, 'first', 3), job(t, 'late', 3), job(t, 'later', 3), job(t, 'some', 2), job(t, 'wanted', 0)];
+      await pumpEventQueue();
+      expect(order, ['first']);
+      t.raise('later', 1);
+      t.raise('wanted', 2);
+      for (final next in ['wanted', 'later', 'some', 'late']) {
+        gates[order.last]!.complete();
+        await pumpEventQueue();
+        expect(order.last, next);
+      }
+      gates['late']!.complete();
+      await Future.wait(jobs);
+    });
+
+    test('a slow job gives its place to the next, as many as may, and takes none back when it ends', () async {
+      final t = Turns(2, patience: const Duration(milliseconds: 20), spare: 1);
+      final jobs = [for (final n in ['a', 'b', 'c', 'd', 'e']) job(t, n, 0)];
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(order, ['a', 'b', 'c'], reason: 'only one may go on without a place');
+      gates['a']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+      expect(order, ['a', 'b', 'c', 'd'], reason: "a's end lets b, slow too, give up its place");
+      gates['b']!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+      expect(order, ['a', 'b', 'c', 'd', 'e']);
+      for (final n in ['c', 'd', 'e']) {
+        gates[n]!.complete();
+      }
+      await Future.wait(jobs);
+      final more = [for (final n in ['x', 'y', 'z']) job(t, n, 0)];
+      await pumpEventQueue();
+      expect(order.sublist(5), ['x', 'y'], reason: 'the limit holds again');
+      for (final n in ['x', 'y', 'z']) {
+        gates[n]?.complete();
+        await pumpEventQueue();
+      }
+      await Future.wait(more);
+    });
+
+    test('a lower limit holds new jobs back but for the most wanted, and a higher one starts them', () async {
+      final t = Turns(3);
+      final jobs = [for (final n in ['a', 'b', 'c']) job(t, n, 2)];
+      t.setLimit(1, urgent: 4);
+      jobs.addAll([job(t, 'other', 2), job(t, 'title', 0)]);
+      await pumpEventQueue();
+      expect(order, ['a', 'b', 'c', 'title']);
+      t.setLimit(5);
+      await pumpEventQueue();
+      expect(order.last, 'other');
+      for (final g in gates.values) {
+        g.complete();
+      }
+      await Future.wait(jobs);
+    });
+
+    test('one stopped as its turn comes never runs either, and its place is free again', () async {
+      final t = Turns(1), own = Stop();
+      final gone = expectLater(job(t, 'gone', 0, own: own), throwsA(isA<Stopped>()));
+      own.stop();
+      await gone;
+      final next = job(t, 'next', 0);
+      await pumpEventQueue();
+      expect(order, ['next']);
+      gates['next']!.complete();
+      await next;
+    });
+
+    test('one stopped while it waits never runs, and the next goes on', () async {
+      final t = Turns(1), own = Stop();
+      final first = job(t, 'first', 0), gone = expectLater(job(t, 'gone', 0, own: own), throwsA(isA<Stopped>())), last = job(t, 'last', 0);
+      await pumpEventQueue();
+      own.stop();
+      await gone;
+      gates['first']!.complete();
+      await pumpEventQueue();
+      expect(order, ['first', 'last']);
+      gates['last']!.complete();
+      await Future.wait([first, last]);
+    });
+  });
+
   group('Shared', () {
     test('callers asking while a load is on its way get the one answer', () async {
       final shared = Shared<String, int>(keep: Duration.zero), gate = Completer<void>();
