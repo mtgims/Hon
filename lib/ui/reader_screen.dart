@@ -939,6 +939,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   void _closePanels() {
+    if (listOpen && _wanted is ChapterEntry) _wanted = null;
     setState(() => settingsOpen = listOpen = false);
     _keys.requestFocus();
   }

@@ -118,6 +118,22 @@ void main() {
     }
   });
 
+  testWidgets('a chapter still on its way when the page is clicked is not shown', (t) async {
+    await open(t, beside: false);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    await t.tap(button);
+    await settle(t);
+    site.waits['31'] = Completer();
+    await t.tap(row(31));
+    await settle(t);
+    await t.tapAt(const Offset(1300, 430));
+    await settle(t);
+    site.waits['31']!.complete();
+    await settle(t);
+    expect(app.history.of(chapter(31)), isNull);
+  });
+
   testWidgets('a chapter picked over the page closes the list; the wheel over it leaves the page', (t) async {
     await open(t, beside: false, page: 2);
     await t.sendKeyEvent(LogicalKeyboardKey.keyM);
