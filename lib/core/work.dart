@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:math';
 
 import 'package:extension_engine/extension_engine.dart' show Awake;
@@ -39,7 +40,7 @@ class Stop {
   }
 
   StopReason? _reason;
-  final _onStop = <void Function()>[];
+  final _onStop = <Object, void Function()>{};
   final _children = <Stop>[];
   Stop? _dropped;
 
@@ -67,7 +68,7 @@ class Stop {
     }
     if (_reason != null) return;
     _reason = reason;
-    for (final f in [..._onStop]) {
+    for (final f in [..._onStop.values]) {
       f();
     }
     _onStop.clear();
@@ -119,10 +120,11 @@ class Stop {
   void Function() onStop(void Function() f) {
     if (stopped) {
       f();
-    } else {
-      _onStop.add(f);
+      return () {};
     }
-    return () => _onStop.remove(f);
+    final key = Object();
+    _onStop[key] = f;
+    return () => _onStop.remove(key);
   }
 
   /// Waits [d], or less when stopped meanwhile, then throws [Stopped] if stopped.
@@ -317,8 +319,11 @@ class Turns {
   int _limit, _urgent = 0;
   final Duration? patience;
   final int spare;
-  final _waiting = <_Turn>[], _slow = <_Turn>[];
-  var _running = 0, _lent = 0;
+  /// The next one first: by level, then in the order they came.
+  final _waiting = SplayTreeSet<_Turn>((a, b) => a.level != b.level ? a.level - b.level : a.place - b.place);
+  final _byKey = <String, Set<_Turn>>{};
+  final _slow = <_Turn>[];
+  var _running = 0, _lent = 0, _came = 0;
 
   /// A lower limit lets running jobs finish; a higher one starts waiting jobs at once. [urgent]:
   /// the limit for jobs at level 0, when higher.
@@ -330,19 +335,30 @@ class Turns {
 
   /// The job waiting with [key] is wanted at [level], if it wasn't sooner already.
   void raise(String key, int level) {
-    for (final t in _waiting) {
-      if (t.key == key && level < t.level) t.level = level;
+    for (final t in _byKey[key] ?? const <_Turn>{}) {
+      if (level >= t.level) continue;
+      _waiting.remove(t);
+      t.level = level;
+      _waiting.add(t);
     }
+  }
+
+  bool _leave(_Turn t) {
+    if (!_waiting.remove(t)) return false;
+    final same = _byKey[t.key]!..remove(t);
+    if (same.isEmpty) _byKey.remove(t.key);
+    return true;
   }
 
   /// [job] when it's its turn. With [stop] stopped before that, it never runs and this throws
   /// [Stopped]. [letGo]: [Pool.run]'s.
   Future<T> run<T>(String key, int level, Future<T> Function() job, {required Stop stop, void Function() Function(void Function() free)? letGo}) async {
     stop.check();
-    final turn = _Turn(key, level);
+    final turn = _Turn(key, level, _came++);
     _waiting.add(turn);
+    (_byKey[key] ??= {}).add(turn);
     final off = stop.onStop(() {
-      if (_waiting.remove(turn)) turn.start.completeError(Stopped(stop.reason!));
+      if (_leave(turn)) turn.start.completeError(Stopped(stop.reason!));
       turn.timer?.cancel();
     });
     _next();
@@ -392,9 +408,9 @@ class Turns {
 
   void _next() {
     while (_waiting.isNotEmpty) {
-      final t = _waiting.reduce((a, b) => b.level < a.level ? b : a);
+      final t = _waiting.first;
       if (_running >= _limit && (t.level > 0 || _running >= _urgent)) return;
-      _waiting.remove(t);
+      _leave(t);
       t.held = true;
       _running++;
       t.start.complete();
@@ -403,8 +419,9 @@ class Turns {
 }
 
 class _Turn {
-  _Turn(this.key, this.level);
+  _Turn(this.key, this.level, this.place);
   final String key;
+  final int place;
   int level;
   bool held = false, lent = false;
   Timer? timer;

@@ -71,6 +71,18 @@ void main() {
   });
 
   group('Stop', () {
+    test('what waits for a stop is taken off alone, though the same is waited with twice', () {
+      final stop = Stop();
+      var told = 0;
+      void f() => told++;
+      final off = stop.onStop(f);
+      stop.onStop(f);
+      off();
+      off();
+      stop.stop();
+      expect(told, 1);
+    });
+
     test('a step that comes back after the stop throws, with the reason it was stopped for', () async {
       final stop = Stop(), wait = Completer<int>();
       final step = stop.step(wait.future);
@@ -349,6 +361,20 @@ void main() {
   });
 
   group('Turns', () {
+    test('a job moved up goes before those that came later, after those that came sooner', () async {
+      final turns = Turns(1), stop = Stop(), gate = Completer<void>(), ran = <String>[];
+      final jobs = [turns.run('first', 0, () => gate.future, stop: stop)];
+      for (final (k, level) in [('a', 1), ('late', 3), ('b', 1), ('late', 3), ('c', 0)]) {
+        jobs.add(turns.run(k, level, () async => ran.add('$k${ran.where((r) => r.startsWith(k)).length}'), stop: stop));
+      }
+      turns.raise('late', 1);
+      turns.raise('c', 2);
+      turns.raise('nobody', 0);
+      gate.complete();
+      await Future.wait(jobs);
+      expect(ran, ['c0', 'a0', 'late0', 'b0', 'late1']);
+    });
+
     late List<String> order;
     late Map<String, Completer<void>> gates;
     final stop = Stop();
