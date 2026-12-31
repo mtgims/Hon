@@ -279,6 +279,13 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     return (1 - (px.offset - _above) / _shrinks).clamp(0.0, 1.0) * _shown.value;
   }
 
+  /// How far up the page has taken what's behind the covers.
+  double get _up {
+    final px = widget.scroll;
+    if (!mounted || px == null || !px.hasClients) return 0;
+    return px.offset.clamp(0.0, _above + _shrinks) + _full * (1 - _shown.value);
+  }
+
   double _coversEnd = 0;
 
   /// After the frame, as the page may be building.
@@ -603,52 +610,56 @@ class _CoverBehindState extends State<CoverBehind> {
                 if (row == null) return const SizedBox();
                 final page = Theme.of(context).scaffoldBackgroundColor, t = row.title;
                 final height = box.maxHeight - c._room + c._bottom;
-                return Flow(
-                  delegate: _GoesUp(c._from!, Listenable.merge([widget.scroll, c._from!._slide]), height),
-                  children: [
-                    AnimatedOpacity(
-                      opacity: c._row == null ? 0 : 1,
-                      duration: Motion.of(Motion.slow),
-                      child: CoverLayers(
-                        of: t.key,
-                        child: FittedBox(
-                          fit: BoxFit.fill,
-                          child: SizedBox(
-                            width: _width,
-                            height: _width * height / box.maxWidth,
-                            child: KeptPicture(
-                              child: ClipRect(
-                                child: Stack(fit: StackFit.expand, children: [
-                                  // Short of the end, where the page's colour doesn't cover the last row whole.
-                                  Padding(
-                                    padding: const EdgeInsets.only(bottom: 1),
-                                    child: ClipRect(
-                                      child: Transform.scale(
-                                        scale: 1.25,
-                                        child: ImageFiltered(
-                                          imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7, tileMode: TileMode.decal),
-                                          child: GalleryCover(t.gallery, item: t.item, width: _width),
+                final top = c._from!, moves = Listenable.merge([widget.scroll, top._slide]);
+                return CustomPaint(
+                  foregroundPainter: _Veil(top, moves, page),
+                  child: Flow(
+                    delegate: _GoesUp(top, moves, height),
+                    children: [
+                      AnimatedOpacity(
+                        opacity: c._row == null ? 0 : 1,
+                        duration: Motion.of(Motion.slow),
+                        child: CoverLayers(
+                          of: t.key,
+                          child: FittedBox(
+                            fit: BoxFit.fill,
+                            child: SizedBox(
+                              width: _width,
+                              height: _width * height / box.maxWidth,
+                              child: KeptPicture(
+                                child: ClipRect(
+                                  child: Stack(fit: StackFit.expand, children: [
+                                    // Short of the end, where the page's colour doesn't cover the last row whole.
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 1),
+                                      child: ClipRect(
+                                        child: Transform.scale(
+                                          scale: 1.25,
+                                          child: ImageFiltered(
+                                            imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7, tileMode: TileMode.decal),
+                                            child: GalleryCover(t.gallery, item: t.item, width: _width),
+                                          ),
                                         ),
                                       ),
                                     ),
-                                  ),
-                                  DecoratedBox(
-                                    decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                          begin: Alignment.topCenter,
-                                          end: Alignment.bottomCenter,
-                                          stops: const [0, .6, 1],
-                                          colors: [page.withValues(alpha: .6), page.withValues(alpha: .6), page]),
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                            begin: Alignment.topCenter,
+                                            end: Alignment.bottomCenter,
+                                            stops: const [0, .6, 1],
+                                            colors: [page.withValues(alpha: .6), page.withValues(alpha: .6), page]),
+                                      ),
                                     ),
-                                  ),
-                                ]),
+                                  ]),
+                                ),
                               ),
                             ),
                           ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 );
               },
             ),
@@ -657,7 +668,7 @@ class _CoverBehindState extends State<CoverBehind> {
       );
 }
 
-/// Lower as the covers shrink, and gone with them.
+/// Up with the page, at its own size.
 class _GoesUp extends FlowDelegate {
   _GoesUp(this.top, Listenable moves, this.height) : super(repaint: moves);
   final _LibraryTopState top;
@@ -668,8 +679,7 @@ class _GoesUp extends FlowDelegate {
 
   @override
   void paintChildren(FlowPaintingContext context) {
-    final left = top.left;
-    if (left > 0) context.paintChild(0, transform: Matrix4.diagonal3Values(1, left, 1));
+    if (top.left > 0) context.paintChild(0, transform: Matrix4.translationValues(0, -top._up, 0));
   }
 
   @override
@@ -677,6 +687,23 @@ class _GoesUp extends FlowDelegate {
 
   @override
   bool shouldRepaint(_GoesUp old) => old.top != top;
+}
+
+/// The page's colour coming over it as the covers shrink: a see-through layer as large as the
+/// picture would be slow to draw.
+class _Veil extends CustomPainter {
+  _Veil(this.top, Listenable moves, this.page) : super(repaint: moves);
+  final _LibraryTopState top;
+  final Color page;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final left = top.left;
+    if (left > 0 && left < 1) canvas.drawRect(Offset.zero & size, Paint()..color = page.withValues(alpha: Curves.easeInOutSine.transform(1 - left)));
+  }
+
+  @override
+  bool shouldRepaint(_Veil old) => old.top != top || old.page != page;
 }
 
 /// The middle cover's colour behind the covers.

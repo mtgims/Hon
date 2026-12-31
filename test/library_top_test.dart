@@ -285,8 +285,8 @@ void main() {
     final whole = at().height;
     list(t).jumpTo(150);
     await t.pump();
-    expect(at().top, 0);
-    expect(at().height, inExclusiveRange(1, whole - 50));
+    expect(at().height, whole, reason: 'squashed');
+    expect(at().top, closeTo(-150, .1), reason: 'it goes up with the page');
     list(t).jumpTo(0);
     await t.pump();
 
