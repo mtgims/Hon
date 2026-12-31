@@ -11,6 +11,7 @@ import 'package:hon/core/net.dart';
 import 'package:hon/core/query.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
+import 'package:extension_engine/extension_engine.dart' show OnScreen;
 import 'package:path/path.dart' as p;
 
 import '../support/fake_site.dart';
@@ -252,6 +253,72 @@ void main() {
       await settled(downloads, within: const Duration(seconds: 10));
       expect(downloads.tasks.map((t) => t.error).toSet(), {'reached'});
       expect(src.asked - before, 3);
+    });
+  });
+
+  group('a site that wants its check passed first', () {
+    /// Three chapters queued with the site guarded, and another source's download, once all have been tried.
+    Future<(Harness, dynamic, Downloads, List<bool>)> waiting() async {
+      final (h, app, src, series) = await ready('1');
+      final shown = <bool>[];
+      app.extensions.browserCheck = (String name, Uri url, List<String> cookies, {required bool show, required bool person, required bool plain, required OnScreen onScreen}) async {
+        shown.add(show);
+        return show && h.site.passable ? (cookies: [{'name': 'cf_clearance', 'value': FakeSite.pass}], userAgent: 'Browser/1') : null;
+      };
+      final Downloads downloads = app.downloads..retries = 0;
+      h.site.guarded = true;
+      app.sources['other'] = _Failing();
+      for (final c in series.chapters) {
+        downloads.add(series.chapterOf(c));
+      }
+      downloads.add(Gallery(source: 'other', id: '1', title: 'Other', pages: 1));
+      await until(downloads, () => downloads.tasks.last.status == DlStatus.failed && !downloads.tasks.any((t) => t.status == DlStatus.running), within: const Duration(seconds: 20));
+      expect(src.id, FakeSite.extensionId);
+      return (h, app, downloads, shown);
+    }
+
+    test('keeps its downloads together until then, while another site\'s go on; one tries first', () async {
+      final (h, app, downloads, shown) = await waiting();
+      final mine = downloads.tasks.take(3).toList();
+      expect([for (final t in mine) (t.status, downloads.wants(t))], List.filled(3, (DlStatus.queued, 'browserCheck')));
+      expect(downloads.wanting, {FakeSite.extensionId: 'browserCheck'});
+      expect(downloads.tasks.where(downloads.ready), isEmpty);
+      final asked = h.site.hits.length;
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(h.site.hits.length, asked, reason: 'nothing is asked meanwhile');
+
+      h.site.passable = false;
+      app.extensions.showNextCheck(FakeSite.extensionId);
+      final before = shown.length;
+      downloads.tryAgain(FakeSite.extensionId);
+      await until(downloads, () => downloads.wanting.isNotEmpty, within: const Duration(seconds: 20));
+      expect(shown.sublist(before), [true], reason: 'one asked, not three');
+
+      h.site.passable = true;
+      app.extensions.showNextCheck(FakeSite.extensionId);
+      downloads.tryAgain(FakeSite.extensionId);
+      await settled(downloads, within: const Duration(seconds: 30));
+      expect([for (final t in mine) (t.status, t.error)], List.filled(3, (DlStatus.done, '')));
+      expect(downloads.wanting, isEmpty);
+    });
+
+    test('has them go on when the check was passed elsewhere in Hon', () async {
+      final (_, app, downloads, _) = await waiting();
+      app.extensions.showNextCheck(FakeSite.extensionId);
+      await app.sources[FakeSite.extensionId]!.search(SearchQuery(text: 'Iron'));
+      await settled(downloads, within: const Duration(seconds: 30));
+      expect(downloads.tasks.take(3).map((t) => t.status).toSet(), {DlStatus.done});
+    });
+
+    test('is asked again for a download added once the waiting ones are gone', () async {
+      final (h, app, downloads, _) = await waiting();
+      final series = downloads.tasks.first.gallery;
+      downloads.cancelUnfinished();
+      h.site.guarded = false;
+      downloads.add(series);
+      await settled(downloads, within: const Duration(seconds: 30));
+      expect(downloads.tasks.single.status, DlStatus.done);
+      expect(app.library.byKey, contains(series.key));
     });
   });
 

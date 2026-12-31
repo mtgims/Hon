@@ -102,6 +102,56 @@ class Downloads extends ChangeNotifier with Store {
         _ => null,
       };
 
+  /// Sources that give nothing more before the user passes a check (`browserCheck`) or signs in
+  /// (`login`): their tasks stay queued.
+  final _wants = <String, String>{};
+
+  /// The task that tries whether a source in [_wants] gives something now; null until one starts.
+  final _trying = <String, DlTask?>{};
+
+  /// What [t], queued, waits for the user to do at its source: `browserCheck` or `login`.
+  String? wants(DlTask t) => t.status == DlStatus.queued && !_trying.containsKey(t.gallery.source) ? _wants[t.gallery.source] : null;
+
+  /// The sources with tasks that wait for the user, and what each [wants].
+  Map<String, String> get wanting => {for (final t in tasks) t.gallery.source: ?wants(t)};
+
+  /// Nothing more of [source] starts before the user does [what]: `browserCheck` or `login`.
+  void needs(String source, String what) {
+    _wants[source] = what;
+    _trying.remove(source);
+    notifyListeners();
+  }
+
+  static String? _wantedBy(Object e) => switch (e) {
+        SourceException(code: final code? && ('browserCheck' || 'login')) => code,
+        _ => null,
+      };
+
+  /// The user did what [source] wants, or thinks so: one task tries, and the rest follow if it gets
+  /// something.
+  void tryAgain(String source) {
+    if (!_wants.containsKey(source) || _trying.containsKey(source)) return;
+    _trying[source] = null;
+    _changed();
+    _pump();
+  }
+
+  /// [t]'s source gave it something, or failed in another way.
+  void _letIn(DlTask t) {
+    final source = t.gallery.source;
+    if (_trying[source] != t) return;
+    _trying.remove(source);
+    _wants.remove(source);
+    _pump();
+  }
+
+  /// Whether [t] waits only for its turn.
+  bool ready(DlTask t) =>
+      t.status == DlStatus.queued &&
+      (!_wants.containsKey(t.gallery.source) || _trying.containsKey(t.gallery.source) && _trying[t.gallery.source] == null) &&
+      waitsUntil(t) == null &&
+      !waitsForWifi(t);
+
   /// Goes on when the first of the waits is over; none while no task waits.
   void _wake() {
     _again?.cancel();
@@ -211,6 +261,10 @@ class Downloads extends ChangeNotifier with Store {
       ]);
 
   void _changed() {
+    // With none left to wait, the next one asks its source as any other.
+    bool left(String source) => tasks.any((t) => t.gallery.source == source && (t.status == DlStatus.queued || t.status == DlStatus.running));
+    _wants.removeWhere((source, _) => !left(source));
+    _trying.removeWhere((source, _) => !_wants.containsKey(source));
     _save();
     _wake();
     notifyListeners();
@@ -359,16 +413,19 @@ class Downloads extends ChangeNotifier with Store {
     while (!held && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
-          .where((t) => t.status == DlStatus.queued && !_active.contains(t.gallery.key) && waitsUntil(t) == null && !waitsForWifi(t))
+          .where((t) => ready(t) && !_active.contains(t.gallery.key))
           .firstOrNull;
       if (t == null) return;
       t.status = DlStatus.running;
+      if (_trying.containsKey(t.gallery.source)) _trying[t.gallery.source] = t;
       final key = t.gallery.key;
       _active.add(key);
       final stop = t._run = Stop();
       // While the library's folder changes, it waits its turn again like a paused one.
       unawaited(_write(t, stop).catchError((Object e) => _failed(t, e)).whenComplete(() {
         _active.remove(key);
+        // Stopped before its source gave anything: another tries.
+        if (_trying[t.gallery.source] == t) _trying[t.gallery.source] = null;
         _forget(key);
         _changed();
         _pump();
@@ -437,6 +494,7 @@ class Downloads extends ChangeNotifier with Store {
           pool.run(() async {
             await _page(src, t, i, work, pages);
             t.done++;
+            _letIn(t);
             progressed(t);
           }, stop: pages).catchError((Object e) {
             if (e is Stopped) return;
@@ -457,6 +515,7 @@ class Downloads extends ChangeNotifier with Store {
       // Scan before marking it done: add() and the UI expect done tasks to be in the library.
       await library.scan(only: series != null ? [dir.parent.path] : [dir.path, '${dir.path}.cbz']);
       t.status = DlStatus.done;
+      _letIn(t);
     } on Stopped {
       // Paused ones wait their turn again; removed ones are gone.
       if (t.status == DlStatus.running) t.status = DlStatus.queued;
@@ -482,6 +541,10 @@ class Downloads extends ChangeNotifier with Store {
       t.status = DlStatus.queued;
       return _setPaused(true, diskFull: true);
     }
+    if (_wantedBy(e) case final what?) {
+      t.status = DlStatus.queued;
+      return needs(t.gallery.source, what);
+    }
     if (until != null) {
       _askedToWait[t.gallery.source] = until;
       t.status = DlStatus.queued;
@@ -489,6 +552,7 @@ class Downloads extends ChangeNotifier with Store {
       t
         ..status = DlStatus.failed
         ..error = '$e';
+      _letIn(t);
     }
   }
 
@@ -566,7 +630,7 @@ class Downloads extends ChangeNotifier with Store {
   Future<void> _page(Source src, DlTask t, int i, Directory dir, Stop stop) {
     final g = t.gallery;
     Uint8List? cut;
-    return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && !isDiskFull(e)).run((attempt) async {
+    return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && _wantedBy(e) == null && !isDiskFull(e)).run((attempt) async {
       final u = await src.pageUrl(g, i, attempt: attempt, original: settings.b('dl.original'));
       final r = await net.get(u, source: src.id, later: true, stop: stop, maxRetries: 0);
       if (r.noImage case final NetworkRefused e) throw e;

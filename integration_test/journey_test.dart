@@ -286,6 +286,28 @@ void main() {
     await quit(t, a);
   });
 
+  testWidgets('chapters of a site that wants a check wait together, and all come once it is passed from Downloads', (t) async {
+    final a = await launch(t);
+    await firstStart(t);
+    final repo = await a.extensions.preview(site.repoUrl);
+    a.extensions.addRepo(repo);
+    await a.extensions.install(repo.extensions.single, repo);
+    final src = a.sources[FakeSite.extensionId]!;
+    final garden = await src.detail((await src.search(SearchQuery(text: 'Moonlit Garden'))).items.single);
+    a.extensions.browserCheck = (name, url, cookies, {required show, required person, required plain, required onScreen}) async =>
+        show ? (cookies: [{'name': 'cf_clearance', 'value': FakeSite.pass}], userAgent: 'Browser/1') : null;
+    site.guarded = true;
+    await section(t, tr('Downloads'));
+    if (find.textContaining(tr('Queue')).hitTestable().evaluate().isNotEmpty) await tapOn(t, find.textContaining(tr('Queue')));
+    [for (final c in garden.chapters) garden.chapterOf(c)].forEach(a.downloads.add);
+    await seen(t, find.text(tr('{site} needs a browser check', {'site': FakeSite.extensionName})));
+    await until(t, () => 'waiting together', () => a.downloads.tasks.every((x) => a.downloads.wants(x) == 'browserCheck'));
+    await tapOn(t, find.text(tr('Open the check')));
+    await until(t, () => 'downloaded: ${a.downloads.tasks.map((x) => '${x.status.name} ${x.error}')}', () => a.downloads.tasks.length == 3 && a.downloads.tasks.every((x) => x.status == DlStatus.done));
+    expect(find.text(tr('Open the check')), findsNothing);
+    await quit(t, a);
+  });
+
   testWidgets('waiting downloads are put in order in Downloads, and come in that order after a restart', (t) async {
     var a = await launch(t);
     await firstStart(t);

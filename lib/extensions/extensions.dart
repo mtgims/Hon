@@ -269,6 +269,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
 
   /// Sites keep a pass for a while; this records when.
   void checkPassed(String id, String host) {
+    onLetIn(id);
     final i = installed[id];
     if (i == null) return;
     i.checks[host] = (passed: DateTime.now().millisecondsSinceEpoch, lasted: i.checks[host]?.lasted);
@@ -283,6 +284,9 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     i.checks[host] = (passed: null, lasted: DateTime.now().millisecondsSinceEpoch - was!.passed!);
     _saveChecks();
   }
+
+  /// Told when the user passed [id]'s check or signed in to it, for what waits for that.
+  void Function(String id) onLetIn = (_) {};
 
   /// If it comes within a minute.
   void showNextCheck(String id) => _showCheck[id] = DateTime.now().add(const Duration(minutes: 1));
@@ -777,6 +781,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     final signedIn = sources[id]?.signedIn ?? false;
     if (_signedIn[id] != signedIn) {
       _signedIn[id] = signedIn;
+      if (signedIn) onLetIn(id);
       notifyListeners();
     }
   }
@@ -1532,6 +1537,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     await secrets.set('ext.$id.secret.$key', value);
     final src = sources[id];
     if (src is ExtensionSource) src.ext.secrets = {...src.ext.secrets, key: value.trim()}..removeWhere((_, v) => v.isEmpty);
+    if (src != null && src.signedIn) onLetIn(id);
     notifyListeners();
   }
 

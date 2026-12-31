@@ -433,6 +433,7 @@ class App {
     downloads
       ..deleted = ((key) => !settings.b('dl.syncDeleted') && shelf.deleted.contains(key))
       ..onWanted = shelf.wanted;
+    extensions.onLetIn = downloads.tryAgain;
     downloads.chaptersToGet = (s) async {
       await a.openSeries(s.seriesKey);
       return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,

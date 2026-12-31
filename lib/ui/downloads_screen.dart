@@ -10,6 +10,8 @@ import '../core/models.dart';
 import '../core/settings.dart' show Settings;
 import '../core/shelf.dart';
 import 'beside.dart';
+import 'browse.dart' show openExtensionPage;
+import 'feed.dart' show openCheckButton;
 import 'gallery_card.dart';
 import 'kit/kit.dart';
 import 'library_screen.dart';
@@ -171,6 +173,7 @@ class _QueueScreenState extends State<_QueueScreen> {
             ]),
           ),
           ]);
+          final wanting = [for (final MapEntry(:key, :value) in d.wanting.entries) _Wanting(key, value)];
           final header = desk ? null : PaneHeader(key: _header, child: tools);
           MenuButton filter({bool named = false}) => MenuButton(Icons.filter_list, tr('Show: {what}', {'what': filters[show]!.$1}), label: named ? filters[show]!.$1 : null, () => [
                 for (final f in filters.entries)
@@ -198,21 +201,60 @@ class _QueueScreenState extends State<_QueueScreen> {
             body: desk
                 ? l.isEmpty
                     ? EmptyState(Icons.download_outlined, tr('No downloads here'))
-                    : _Table(l, width - 48, pick: _pick, selection: _selection)
+                    : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        if (wanting.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 4), child: Column(spacing: Gaps.min, children: wanting)),
+                        Expanded(child: _Table(l, width - 48, pick: _pick, selection: _selection)),
+                      ])
                 // Same list empty or not, so the header (and its switch) keeps its parent.
                 : ListView.separated(
                     padding: withBarRoom(context, const EdgeInsets.only(bottom: 12)),
-                    itemCount: (l.isEmpty ? 1 : l.length) + 1,
+                    itemCount: (l.isEmpty ? 1 : l.length) + 1 + wanting.length,
                     separatorBuilder: (_, i) => SizedBox(height: i < 1 ? 0 : 8),
                     itemBuilder: (_, at) => at == 0
                         ? header!
+                        : at <= wanting.length
+                        ? Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: wanting[at - 1])
                         : l.isEmpty
                             ? Padding(padding: const EdgeInsets.only(top: 80), child: EmptyState(Icons.download_outlined, tr('No downloads here')))
-                            : _Row(l[at - 1]),
+                            : _Row(l[at - 1 - wanting.length]),
                   ),
           );
         },
       );
+}
+
+/// What a source wants from the user before its downloads go on, and the way there.
+class _Wanting extends StatelessWidget {
+  const _Wanting(this.source, this.what);
+  final String source, what;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), text = Theme.of(context).textTheme.bodyMedium, src = app.sources[source], check = what == 'browserCheck';
+    final site = {'site': src?.name ?? source}, says = check ? tr('{site} needs a browser check', site) : tr('{site} needs a sign-in', site);
+    void again() => app.downloads.tryAgain(source);
+    return Material(
+      color: p.card,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: p.side),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
+        child: KeepWords(
+          // On one line, or the buttons go under it.
+          need: measureText(context, says, text, maxLines: 1).width,
+          lead: Padding(padding: const EdgeInsetsDirectional.only(end: 12), child: Icon(check ? Icons.verified_user_outlined : Icons.login, size: 20, color: p.muted)),
+          main: Text(says, style: text),
+          side: Wrap(alignment: WrapAlignment.end, spacing: Gaps.min, children: [
+            TextButton(onPressed: again, child: Text(tr('Try again'))),
+            // Where Hon can't show the check, its cookies are pasted on the extension's page.
+            if (check && app.web.missing == null)
+              openCheckButton(source, again)
+            else if (src != null)
+              FilledButton(onPressed: () => openExtensionPage(context, src), child: Text(check ? tr('Extension settings') : tr('Sign in…'))),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
 /// How a download is going.
@@ -222,6 +264,8 @@ String _state(BuildContext context, DlTask t) {
     // A series is asked for its chapters first.
     DlStatus.running => total == 0 ? tr('Starting…') : tr('{done} of {n} pages', {'done': t.done, 'n': total}),
     DlStatus.queued when app.downloads.waitsForWifi(t) => tr('Waiting for Wi-Fi'),
+    DlStatus.queued when app.downloads.wants(t) == 'login' => tr('Needs a sign-in'),
+    DlStatus.queued when app.downloads.wants(t) != null => tr('Needs a browser check'),
     DlStatus.queued => switch (app.downloads.waitsUntil(t)) {
         final u? => tr('The site asks to wait until {time}', {'time': TimeOfDay.fromDateTime(u).format(context)}),
         null => tr('Waiting'),

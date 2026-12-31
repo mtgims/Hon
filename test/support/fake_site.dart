@@ -61,6 +61,13 @@ class FakeSite {
   static const refusal = '<!DOCTYPE html><html><head><title>Attention Required! | Cloudflare</title></head><body>'
       '<div id="cf-error-details"><h1 data-translate="block_headline">Sorry, you have been blocked</h1></div></body></html>';
 
+  /// Whether the site's answers want a check passed first, as Cloudflare asks: a [pass] cookie.
+  bool guarded = false;
+  static const pass = 'let-in';
+
+  /// Whether whoever is shown the check passes it.
+  bool passable = true;
+
   /// While set, page images wait for it before answering.
   Completer<void>? holdPages;
 
@@ -185,6 +192,13 @@ var extension = {
         res.statusCode = 403;
         res.headers.contentType = ContentType.html;
         res.write(refusal);
+        return;
+      }
+      if (guarded && path.startsWith('/api/') && !r.cookies.any((c) => c.name == 'cf_clearance' && c.value == pass)) {
+        res.statusCode = 403;
+        res.headers.set('cf-mitigated', 'challenge');
+        res.headers.contentType = ContentType.html;
+        res.write('<!DOCTYPE html><title>Just a moment...</title>');
         return;
       }
       switch (path.split('/').where((s) => s.isNotEmpty).toList()) {

@@ -1074,6 +1074,12 @@ Future<void> tourSections(Audit a) async {
         await a.check('Downloads › queue, some selected');
         await t.sendKeyEvent(LogicalKeyboardKey.escape);
       }
+      app.downloads
+        ..needs(Site.series.source, 'browserCheck')
+        ..tasks.add(DlTask(Gallery(source: 'elsewhere', id: '1', title: 'Behind a sign-in', pages: 3)))
+        ..needs('elsewhere', 'login');
+      await settle(t);
+      await a.check('Downloads › queue, sites that need you');
       app.downloads.setPaused(true);
       await settle(t);
       await a.check('Downloads › queue, paused');

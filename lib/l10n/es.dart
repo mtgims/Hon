@@ -738,6 +738,8 @@ const es419 = <String, Object>{
   'Every title was checked': 'Se revisaron todos los títulos',
   'Not on the site any more': 'Ya no está en el sitio',
   'Needs a sign-in': 'Hay que iniciar sesión',
+  '{site} needs a sign-in': 'Hay que iniciar sesión en {site}',
+  '{site} needs a browser check': '{site} pide una verificación del navegador',
   'Needs a browser check': 'Pide una verificación del navegador',
   'The site asked to slow down': 'El sitio pidió ir más despacio',
   'The extension failed': 'Falló la extensión',
