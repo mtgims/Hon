@@ -369,7 +369,8 @@ class App {
     final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
         checksFile: JsonFile(p.join(data, 'browser-checks.json'), persist: persist),
-        storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage());
+        storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage(),
+        indexes: persist && cache.isNotEmpty ? Directory(p.join(cache, 'repos')) : null);
     extensions.onClientChanged = () {
       client = extensions.client;
       applyNet();

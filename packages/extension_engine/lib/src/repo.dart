@@ -106,12 +106,40 @@ class DownloadedExtension {
 class RepoClient {
   final NetConfig net;
   final int maxIndex, maxFile;
-  RepoClient({this.net = const NetConfig(), this.maxIndex = 2 << 20, this.maxFile = 8 << 20});
+
+  /// Where the last index of each signed repo stays, so one whose signature is still the same isn't
+  /// downloaded again. Only for pinned keys, which check it each time as if it had just come.
+  final Directory? kept;
+  RepoClient({this.net = const NetConfig(), this.maxIndex = 2 << 20, this.maxFile = 8 << 20, this.kept});
+
+  File _keptOf(Uri index) => File('${kept!.path}/${sha256.convert(utf8.encode('$index'))}.json');
+
+  /// The kept index of [index], if one of [pinned] signed it with [sig].
+  Future<Uint8List?> _still(Uri index, Uint8List sig, List<String> pinned) async {
+    try {
+      final f = _keptOf(index);
+      if (!await f.exists() || await f.length() > maxIndex) return null;
+      final bytes = await f.readAsBytes();
+      return pinned.any((k) => _verify(k, bytes, sig)) ? bytes : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<void> _keep(Uri index, Uint8List bytes) async {
+    final f = _keptOf(index), part = File('${f.path}.part');
+    try {
+      await kept!.create(recursive: true);
+      await part.writeAsBytes(bytes, flush: true);
+      await part.rename(f.path);
+    } on FileSystemException {
+      // It is downloaded again next time.
+    }
+  }
 
   /// [url] is the index, or the folder holding `index.json`.
   Future<Repo> fetch(String url, {List<String>? pinned}) async {
     final indexUrl = indexUri(url);
-    final bytes = await _get(indexUrl, maxIndex);
     Uint8List? sig;
     try {
       sig = base64.decode(utf8.decode(await _get(indexUrl.replace(path: '${indexUrl.path}.sig'), 4096)).trim());
@@ -120,6 +148,9 @@ class RepoClient {
     } on FormatException {
       throw RepoException(RepoException.badSignature, 'The repo signature is unreadable');
     }
+    final keeps = kept != null && !indexUrl.isScheme('file') && sig != null && pinned != null && pinned.isNotEmpty;
+    final still = keeps ? await _still(indexUrl, sig, pinned) : null;
+    final bytes = still ?? await _get(indexUrl, maxIndex);
 
     final Map<String, Object?> j;
     try {
@@ -181,6 +212,7 @@ class RepoClient {
           theme: themed ? theme : null,
           config: themed ? {...config.cast<String, Object?>(), if (!config.containsKey('icon') && m['icon'] is String) 'icon': m['icon']} : null));
     }
+    if (keeps && still == null) await _keep(indexUrl, bytes);
     return Repo(indexUrl, '${j['name'] ?? indexUrl.host}', sig == null ? const [] : keys, entries, themes: themes, signer: signer);
   }
 

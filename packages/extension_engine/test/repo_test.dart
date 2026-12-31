@@ -46,6 +46,8 @@ void publish(String dir, Map<String, String> code, {List<int>? signer, List<Stri
   if (signer != null) files['/$dir/index.json.sig'] = utf8.encode(base64.encode(ed25519Sign(signer, index)));
 }
 
+final hits = <String>[];
+
 void main() {
   late HttpServer server;
   late String base;
@@ -53,6 +55,7 @@ void main() {
   setUpAll(() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen((r) async {
+      hits.add(r.uri.path);
       final body = files[r.uri.path];
       if (body == null) r.response.statusCode = 404;
       if (body != null) r.response.add(body);
@@ -61,7 +64,10 @@ void main() {
     base = 'http://127.0.0.1:${server.port}';
   });
   tearDownAll(() => server.close(force: true));
-  setUp(files.clear);
+  setUp(() {
+    files.clear();
+    hits.clear();
+  });
 
   Matcher fails(String code) => throwsA(isA<RepoException>().having((e) => e.code, 'code', code));
 
@@ -118,6 +124,57 @@ void main() {
     expect((await client.fetch('$base/s')).signer, pub(seed));
     publish('u', {'one.site': ext('one.site', '1.0.0')});
     expect((await client.fetch('$base/u')).signer, isNull);
+  });
+
+  group('a signed index is kept', () {
+    late Directory dir;
+    late RepoClient keeping;
+    final pinned = [pub(seed)];
+    const index = '/k/index.json', sig = '/k/index.json.sig';
+    setUp(() async {
+      dir = await Directory.systemTemp.createTemp('repo-kept');
+      keeping = RepoClient(kept: dir);
+      publish('k', {'one.site': ext('one.site', '1.0.0')}, signer: seed);
+    });
+    tearDown(() => dir.delete(recursive: true));
+    Future<List<String>> versions([List<String>? by]) async => [for (final e in (await keeping.fetch('$base/k', pinned: by ?? pinned)).extensions) e.version];
+
+    test('and downloaded again only once its signature changed', () async {
+      expect(await versions(), ['1.0.0']);
+      expect(hits, unorderedEquals([index, sig]));
+      hits.clear();
+      expect(await versions(), ['1.0.0']);
+      expect(hits, [sig]);
+
+      hits.clear();
+      publish('k', {'one.site': ext('one.site', '1.0.1')}, signer: seed);
+      expect(await versions(), ['1.0.1']);
+      expect(hits, unorderedEquals([index, sig]));
+    });
+
+    test('but not used when the kept file was changed, nor for keys that did not sign it', () async {
+      await versions();
+      final f = dir.listSync().whereType<File>().single;
+      f.writeAsStringSync(f.readAsStringSync().replaceFirst('1.0.0', '6.6.6'));
+      hits.clear();
+      expect(await versions(), ['1.0.0']);
+      expect(hits, contains(index));
+
+      hits.clear();
+      await expectLater(versions([pub(otherSeed)]), fails('keyChanged'));
+      expect(hits, contains(index));
+      hits.clear();
+      expect((await keeping.fetch('$base/k')).extensions, hasLength(1));
+      expect(hits, contains(index), reason: 'a repo the user has not added yet has no keys to check a kept one by');
+    });
+
+    test('unless it is refused, or unsigned', () async {
+      publish('k', {'one.site': ext('one.site', '1.0.0')}, signer: otherSeed);
+      await expectLater(versions(), fails('keyChanged'));
+      publish('k', {'one.site': ext('one.site', '1.0.0')});
+      await keeping.fetch('$base/k');
+      expect(dir.listSync(), isEmpty);
+    });
   });
 
   test('pinned keys: a new key, a dropped signature or a changed index are refused', () async {

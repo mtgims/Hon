@@ -299,9 +299,9 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   final PlatformClient platformTransport;
 
   Extensions(this.dir, this.secrets, this.settings, this.sources,
-      {required this.file, this.checksFile, required this.storage, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient})
+      {required this.file, this.checksFile, required this.storage, Directory? indexes, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient})
       : platformTransport = platform,
-        repoClient = repoClient ?? ((net) => RepoClient(net: net));
+        repoClient = repoClient ?? ((net) => RepoClient(net: net, kept: indexes));
 
   /// Whether [id] says everything its site has is adult.
   bool isAdult(String id) => installed[id]?.manifest['adult'] == true;
