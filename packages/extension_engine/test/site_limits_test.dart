@@ -34,6 +34,7 @@ class Stepped {
 }
 
 void main() {
+  keepTimerWaiting();
   test('the app\'s requests count only against limits marked images', () async {
     final s = Stepped([limit('pages.test', 1, 0.3), limit('img.test', 1, 0.3, images: true)]);
     expect(await s.over(s.l.slot(at('pages.test'), app: true)), isTrue);

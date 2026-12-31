@@ -7,6 +7,7 @@ import 'package:qjs/qjs.dart';
 import 'package:test/test.dart';
 
 void main() {
+  keepTimerWaiting();
   late JsEngine js;
   setUp(() => js = JsEngine(limits: const JsLimits(slice: Duration(milliseconds: 500))));
   tearDown(() => js.dispose());

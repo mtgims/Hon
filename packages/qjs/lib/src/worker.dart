@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import 'engine.dart';
+import 'timers.dart';
 
 /// Answers `__qjs.op(name, args)` on the spawning isolate. Throwing rejects the script's
 /// promise; a [JsHostError] also sets the error's `code`.
@@ -420,6 +421,7 @@ class JsWorker {
 }
 
 void _main(_Boot boot) {
+  keepTimerWaiting();
   final out = boot.out;
   final stop = Pointer<Int32>.fromAddress(boot.stopAddress);
   final limits = JsLimits(memory: boot.memory, stack: boot.stack, slice: Duration(milliseconds: boot.slice));

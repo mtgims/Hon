@@ -10,6 +10,7 @@ import 'package:test/test.dart';
 void freeze(Duration d) => sleep(d);
 
 void main() {
+  keepTimerWaiting();
   test('a limit gives up once its time has passed, not before', () async {
     final sw = Stopwatch()..start();
     await expectLater(Awake.within(Completer<void>().future, const Duration(milliseconds: 300)), throwsA(isA<TimeoutException>()));

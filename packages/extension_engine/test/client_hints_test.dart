@@ -2,6 +2,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
 
 void main() {
+  keepTimerWaiting();
   // What those Chrome releases sent, as seen in their requests.
   test('the brand list is the one each Chrome release sends', () {
     String ua(String v, [String os = 'Windows NT 10.0; Win64; x64']) => 'Mozilla/5.0 ($os) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$v Safari/537.36';

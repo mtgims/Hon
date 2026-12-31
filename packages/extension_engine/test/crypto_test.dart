@@ -21,6 +21,7 @@ var extension = {
 ''';
 
 void main() {
+  keepTimerWaiting();
   late Extension e;
   setUp(() async => e = Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache()));
   tearDown(() => e.dispose());

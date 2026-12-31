@@ -91,6 +91,7 @@ var extension = {
 ''';
 
 void main() {
+  keepTimerWaiting();
   var tls = false;
   setUpAll(() async {
     plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);

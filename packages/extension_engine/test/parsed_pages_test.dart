@@ -1,11 +1,13 @@
 import 'dart:convert';
 import 'dart:ffi';
 
+import 'package:extension_engine/extension_engine.dart';
 import 'package:extension_engine/src/credentials.dart';
 import 'package:extension_engine/src/net.dart';
 import 'package:test/test.dart';
 
 void main() {
+  keepTimerWaiting();
   test('parsed pages are dropped once no select has used them for a while, and parse again when asked', () async {
     final net = NetHost(NetSetup(const NetConfig(keepParsed: Duration(milliseconds: 100)), const [], Credentials(nonce: 'n')));
     addTearDown(net.close);

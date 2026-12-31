@@ -154,6 +154,7 @@ var extension = {
 ''';
 
 void main() {
+  keepTimerWaiting();
   setUpAll(() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen(serve);

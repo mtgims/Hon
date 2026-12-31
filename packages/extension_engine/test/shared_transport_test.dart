@@ -46,6 +46,7 @@ class Exploding implements Transport {
 }
 
 void main() {
+  keepTimerWaiting();
   late HttpServer server;
   late String base;
   setUpAll(() async {

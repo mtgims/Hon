@@ -26,6 +26,7 @@ Matcher refused(String text) =>
     throwsA(isA<ExtensionException>().having((e) => e.code, 'code', 'load').having((e) => e.message, 'message', contains(text)));
 
 void main() {
+  keepTimerWaiting();
   final package = ExtensionPackage(code,
       icon: png, iconType: 'png', files: {'tags.json': bytes('{"genre":[1,2]}'), 'dir/note.txt': bytes('é'), 'raw.bin': Uint8List.fromList([0, 255])});
 

@@ -6,6 +6,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
 
 void main() {
+  keepTimerWaiting();
   const fast = Duration(milliseconds: 30);
 
   test('a file: the code now, then each change', () async {

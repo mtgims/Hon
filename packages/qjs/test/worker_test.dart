@@ -107,6 +107,7 @@ class DoubleHost extends JsLocalHost {
 }
 
 void main() {
+  keepTimerWaiting();
   late JsWorker w;
   final logs = <String>[];
   setUp(() async {

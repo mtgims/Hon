@@ -37,6 +37,7 @@ TransportResponse ok(String body) => TransportResponse(200, const {}, Stream.val
 Matcher fails(String code) => throwsA(isA<TransportException>().having((e) => e.code, 'code', code));
 
 void main() {
+  keepTimerWaiting();
   test('a connection the system closed is a network failure', () async {
     // As HttpClient.openUrl throws it on Android, once Hon was out of sight for a while.
     final t = HttpOverrides.runZoned(DartTransport.new, createHttpClient: (_) => _Closed());

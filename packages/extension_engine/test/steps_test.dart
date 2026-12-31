@@ -2,6 +2,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
 
 void main() {
+  keepTimerWaiting();
   test('keeps steps that took a while or failed, and drops quick ones that went well', () async {
     final s = Steps(worth: const Duration(milliseconds: 100));
     final from = s.now;

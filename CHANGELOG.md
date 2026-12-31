@@ -141,6 +141,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- Waits and time limits no longer run over by seconds while many sources are answering.
 
 - With two pages side by side they touch in the middle, without a gap in a wide window.
 - A browser check passed for a site without HTTPS is no longer asked for again and again.

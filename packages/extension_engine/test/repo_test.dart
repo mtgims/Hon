@@ -49,6 +49,7 @@ void publish(String dir, Map<String, String> code, {List<int>? signer, List<Stri
 final hits = <String>[];
 
 void main() {
+  keepTimerWaiting();
   late HttpServer server;
   late String base;
   final client = RepoClient();

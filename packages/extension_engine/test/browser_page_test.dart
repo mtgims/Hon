@@ -23,6 +23,7 @@ var extension = {
 ''';
 
 void main() {
+  keepTimerWaiting();
   late HttpServer server;
   late String base;
   setUpAll(() async {

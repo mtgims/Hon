@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:qjs/qjs.dart' show keepTimerWaiting;
+
 import 'transport.dart';
 
 /// One [Transport] on an isolate of its own, used by every extension isolate. A platform client
@@ -112,6 +114,7 @@ class _Client implements Transport {
 // Clients can't be counted: an extension's isolate may be killed without closing its client.
 // So the transport closes once no request has been running for a while.
 void _serve((SendPort, Transport Function(), int) boot) {
+  keepTimerWaiting();
   final (ready, make, idleMs) = boot;
   final inbox = ReceivePort();
   Transport? transport;

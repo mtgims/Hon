@@ -1,4 +1,4 @@
-export 'package:qjs/qjs.dart' show JsLimits;
+export 'package:qjs/qjs.dart' show JsLimits, keepTimerWaiting;
 
 export 'src/extension.dart' show BrowserCheckPass, BrowserRun, Extension, ExtensionCache, ExtensionCode, ExtensionException, IdleEngines, OnScreen, SelfTestResult;
 export 'src/package.dart' show ExtensionPackage;

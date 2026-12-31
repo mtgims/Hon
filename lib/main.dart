@@ -2,7 +2,7 @@ import 'dart:io';
 import 'dart:async';
 import 'dart:ui' show AppExitResponse, FramePhase, PointerDeviceKind;
 
-import 'package:extension_engine/extension_engine.dart' show Awake;
+import 'package:extension_engine/extension_engine.dart' show Awake, keepTimerWaiting;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart' show kTouchSlop;
 import 'package:flutter/scheduler.dart';
@@ -50,6 +50,7 @@ Future<void> main(List<String> args) async {
   _launchLinks = linksIn(args);
   desktopFont = desktopFontIn(args);
   HonBinding.ensureInitialized();
+  keepTimerWaiting();
   // Startup in the log, from Hon's first line to its first frame: --dart-define=HON_STARTUP=true
   const startup = bool.fromEnvironment('HON_STARTUP');
   final since = Stopwatch()..start();
