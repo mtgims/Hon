@@ -113,6 +113,13 @@ class _DropMenuState extends State<_DropMenu> {
   late final _nodes = [for (final i in _rows) FocusNode(debugLabel: i.label)];
   late final _now = _rows.indexWhere((i) => i.checked);
 
+  /// The row that's lit. Opened by a click there's none until the pointer or a key goes to one: a
+  /// light that starts at the choice made only jumps from there to the pointer.
+  late int _lit = _opensByKey ? math.max(0, _now) : -1;
+
+  static bool get _opensByKey => HardwareKeyboard.instance.logicalKeysPressed
+      .any({LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter, LogicalKeyboardKey.space}.contains);
+
   @override
   void initState() {
     super.initState();
@@ -130,8 +137,15 @@ class _DropMenuState extends State<_DropMenu> {
     super.dispose();
   }
 
+  void _light(int n) {
+    if (n == _lit) return;
+    setState(() => _lit = n);
+    _nodes[n].requestFocus();
+  }
+
   void _go(int to) {
-    final node = _nodes[to % _nodes.length]..requestFocus();
+    _light(to % _nodes.length);
+    final node = _nodes[_lit];
     for (final edge in [ScrollPositionAlignmentPolicy.keepVisibleAtEnd, ScrollPositionAlignmentPolicy.keepVisibleAtStart]) {
       if (node.context case final c?) unawaited(Scrollable.ensureVisible(c, alignmentPolicy: edge));
     }
@@ -139,7 +153,7 @@ class _DropMenuState extends State<_DropMenu> {
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     if (e is KeyUpEvent || _nodes.isEmpty) return KeyEventResult.ignored;
-    final at = _nodes.indexWhere((n) => n.hasFocus), keys = HardwareKeyboard.instance;
+    final at = _lit < 0 ? _now : _lit, keys = HardwareKeyboard.instance;
     switch (e.logicalKey) {
       case LogicalKeyboardKey.arrowDown:
         _go(at + 1);
@@ -167,19 +181,21 @@ class _DropMenuState extends State<_DropMenu> {
     final p = Palette(context), text = Theme.of(context).textTheme, n = _rows.indexOf(i), off = i.run == null;
     return Listener(
       // Only a pointer that moves: rows scrolled under a resting one leave the keys' choice alone.
-      onPointerHover: off ? null : (_) => _nodes[n].requestFocus(),
+      onPointerHover: off ? null : (_) => _light(n),
       child: Semantics(
         button: true,
         enabled: !off,
         selected: i.checked ? true : null,
         child: InkWell(
           focusNode: off ? null : _nodes[n],
-          autofocus: !off && n == _now,
+          autofocus: !off && n == _lit,
           canRequestFocus: !off,
-          hoverColor: Colors.transparent,
-          focusColor: p.s.onSurface.withValues(alpha: .1),
+          // The light is drawn here, as an ink's own fades in and out.
+          splashFactory: NoSplash.splashFactory,
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           onTap: off ? null : () => Navigator.pop(context, i),
-          child: ConstrainedBox(
+          child: Container(
+            color: !off && n == _lit ? p.s.onSurface.withValues(alpha: .1) : null,
             constraints: const BoxConstraints(minHeight: 36),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
@@ -226,7 +242,7 @@ class _DropMenuState extends State<_DropMenu> {
       ]),
     );
     return Focus(
-      autofocus: _now < 0,
+      autofocus: _lit < 0,
       onKeyEvent: _key,
       child: Semantics(
         scopesRoute: true,
@@ -261,28 +277,41 @@ class ChoiceField<T> extends StatefulWidget {
 }
 
 class _ChoiceFieldState<T> extends State<ChoiceField<T>> {
-  bool _focused = false, _hovered = false;
+  bool _focused = false, _hovered = false, _open = false;
 
-  void _open() => unawaited(showActions(context, width: context.size!.width, [
+  /// Picked with the pointer, it isn't marked as the keys' place.
+  bool _clicked = false;
+
+  Future<void> _show() async {
+    setState(() => _open = true);
+    await showActions(context, width: context.size!.width, [
         if (widget.label case final l? when !isDesktop(context)) MenuAct.header(l),
         for (final MapEntry(:key, :value) in widget.choices.entries)
           MenuAct(value, () => widget.onPicked(key), checked: key == widget.value),
-      ]));
+      ]);
+    if (mounted) setState(() => _open = false);
+  }
 
   @override
   Widget build(BuildContext context) => MetaData(
-        metaData: _Opens(_open),
+        metaData: _Opens(() => unawaited(_show())),
         child: Semantics(
           button: true,
           child: InkWell(
-            onTap: _open,
-            onFocusChange: (on) => setState(() => _focused = on),
+            onTapDown: (_) => setState(() => _clicked = true),
+            onTap: () => unawaited(_show()),
+            splashFactory: isDesktop(context) ? NoSplash.splashFactory : null,
+            overlayColor: isDesktop(context) ? const WidgetStatePropertyAll(Colors.transparent) : null,
+            onFocusChange: (on) => setState(() {
+              _focused = on;
+              if (!on && !_open) _clicked = false;
+            }),
             onHover: (on) => setState(() => _hovered = on),
             borderRadius: BorderRadius.circular(Radii.md),
             child: InputDecorator(
               decoration: InputDecoration(labelText: widget.label),
-              isFocused: _focused,
-              isHovering: _hovered,
+              isFocused: _focused && !_clicked,
+              isHovering: _hovered || _open,
               child: Row(children: [
                 Expanded(child: Text(widget.choices[widget.value] ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodyLarge)),
                 Icon(Icons.arrow_drop_down, color: Palette(context).muted),

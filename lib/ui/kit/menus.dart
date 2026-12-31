@@ -596,6 +596,9 @@ class MenuButton extends StatelessWidget {
   final String? label;
   final List<MenuAct> Function() items;
   final bool pill; // touch: keep the label
+
+  /// The menu is what a click shows: no ripple beside it.
+  static const _still = ButtonStyle(splashFactory: NoSplash.splashFactory, animationDuration: Duration.zero);
   const MenuButton(this.icon, this.tooltip, this.items, {super.key, this.label, this.pill = false});
   @override
   Widget build(BuildContext context) => Builder(builder: (c) {
@@ -606,12 +609,14 @@ class MenuButton extends StatelessWidget {
               ? Tooltip(
                   message: tooltip,
                   child: TextButton.icon(
+                      style: _still,
                       icon: Icon(icon, size: 18),
                       label: Row(mainAxisSize: MainAxisSize.min, children: [Text(label!), const Icon(Icons.arrow_drop_down, size: 18)]),
                       onPressed: open))
               : label != null && pill
                   ? PillButton(icon, label!, open, tooltip: tooltip)
-                  : IconButton(tooltip: tooltip, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: open),
+                  : IconButton(
+                      style: isDesktop(context) ? _still : null, tooltip: tooltip, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: open),
         );
       });
 }

@@ -135,6 +135,66 @@ void main() {
     expect(menu, findsNothing);
   });
 
+  Color? lit(WidgetTester t, String name) =>
+      t.widget<Container>(find.descendant(of: row(name), matching: find.byType(Container)).first).color;
+
+  testWidgets('opened by a click no row is lit until the pointer is on it, and then at once', (t) async {
+    await show(t, Align(alignment: Alignment.topLeft, child: button('Mode')));
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: t.getCenter(find.text('Mode')));
+    await mouse.down(t.getCenter(find.text('Mode')));
+    await mouse.up();
+    await t.pump();
+    await t.pump();
+    expect(menu, findsOneWidget);
+    for (var i = 0; i < 30; i++) {
+      for (final c in ['Apple', 'Banana', 'Blueberry', 'Cherry']) {
+        expect(lit(t, 'Mode $c'), isNull);
+      }
+      await t.pump(const Duration(milliseconds: 16));
+    }
+    await mouse.moveTo(t.getCenter(row('Mode Cherry')));
+    await t.pump();
+    expect(lit(t, 'Mode Cherry'), isNotNull);
+    await mouse.moveTo(t.getCenter(row('Mode Apple')));
+    await t.pump();
+    expect(lit(t, 'Mode Cherry'), isNull);
+    expect(lit(t, 'Mode Apple'), isNotNull);
+  });
+
+  testWidgets('opened by a key the choice made is lit from the first frame', (t) async {
+    await show(t, Align(alignment: Alignment.topLeft, child: button('Mode')));
+    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.pump();
+    await t.sendKeyDownEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    expect(lit(t, 'Mode Banana'), isNotNull);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.enter);
+    await t.pump();
+    expect(menu, findsOneWidget);
+  });
+
+  testWidgets('a field picked with the mouse is not marked as the place of the keys; with Tab it is', (t) async {
+    var now = 'a';
+    await show(t, StatefulBuilder(
+      builder: (_, set) => SizedBox(
+          width: 300, child: ChoiceField(value: now, choices: const {'a': 'First', 'b': 'Second'}, onPicked: (v) => set(() => now = v))),
+    ));
+    bool marked() => t.widget<InputDecorator>(find.byType(InputDecorator)).isFocused;
+    await click(t, t.getCenter(find.byType(InputDecorator)));
+    expect(marked(), isFalse);
+    expect(t.widget<InputDecorator>(find.byType(InputDecorator)).isHovering, isTrue, reason: 'it looks the same with its menu open');
+    await click(t, t.getCenter(row('Second')));
+    await t.pump();
+    expect(find.text('Second'), findsOneWidget);
+    expect(marked(), isFalse);
+    await t.pumpWidget(const SizedBox());
+    await show(t, SizedBox(width: 300, child: ChoiceField(value: 'a', choices: const {'a': 'First'}, onPicked: (_) {})));
+    await t.sendKeyEvent(LogicalKeyboardKey.tab);
+    await t.pump();
+    expect(marked(), isTrue);
+  });
+
   testWidgets('a right click has the menu at the pointer', (t) async {
     await show(t, Builder(
       builder: (c) => GestureDetector(
