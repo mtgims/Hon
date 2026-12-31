@@ -3,6 +3,8 @@ import 'dart:async';
 import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show setEquals;
+
 import 'chapter_filter.dart';
 import 'fold.dart';
 import 'models.dart';
@@ -693,6 +695,10 @@ class VersionRanking {
   final List<String> Function(String source)? languagesOf;
   const VersionRanking(
       {this.by = 'complete', this.prefer = const {}, this.avoid = const {}, this.languages = const {}, this.nameOf, this.languagesOf});
+
+  /// Whether [other] ranks the same copies alike.
+  bool same(VersionRanking other) =>
+      by == other.by && setEquals(prefer, other.prefer) && setEquals(avoid, other.avoid) && setEquals(languages, other.languages);
 
   bool _in(Set<String> s, Gallery g) => s.contains(g.source.toLowerCase()) || s.contains(nameOf?.call(g.source).toLowerCase());
 

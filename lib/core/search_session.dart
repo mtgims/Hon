@@ -236,6 +236,7 @@ class SearchSession extends ChangeNotifier with Store {
   final _turns = Turns(_loads, patience: const Duration(seconds: 2), spare: 8);
 
   Timer? _still;
+  var _moving = false;
 
   /// Fewer pages load while the results are scrolled, and until they've been still for a moment:
   /// one swipe seldom comes alone.
@@ -243,9 +244,13 @@ class SearchSession extends ChangeNotifier with Store {
     _still?.cancel();
     if (_stop.stopped) return;
     if (now) {
+      _moving = true;
       _turns.setLimit(_loadsScrolling, urgent: _urgentScrolling);
     } else {
-      _still = Timer(const Duration(seconds: 1), () => _turns.setLimit(_loads));
+      _still = Timer(const Duration(seconds: 1), () {
+        _moving = false;
+        _turns.setLimit(_loads);
+      });
     }
   }
 
@@ -743,15 +748,16 @@ class SearchSession extends ChangeNotifier with Store {
   }
 
   /// Until when Best versions waits to be brought up to date again, so that it takes no more than
-  /// a small part of the time however many copies there are. Answers are told meanwhile.
+  /// a small part of the time however many copies there are, and less while the results are
+  /// scrolled. Answers are told meanwhile.
   Timer? _resting;
-  static const _restMost = Duration(milliseconds: 250);
+  static const _restMost = Duration(milliseconds: 250), _restMoving = Duration(milliseconds: 600);
 
   void _rest(Duration worked) {
     if (batch == Duration.zero || _stop.stopped) return;
-    final d = worked * 10;
+    final d = _moving ? _restMoving : worked * 10;
     if (d <= batch) return;
-    _resting = Timer(d < _restMost ? d : _restMost, () {
+    _resting = Timer(_moving || d < _restMost ? d : _restMost, () {
       if (_bestDirty) _mark(const []);
     });
   }

@@ -656,6 +656,32 @@ void main() {
       s.dispose();
     });
 
+    testWidgets('the list is brought up to date less often while the results are scrolled', (t) async {
+      app.settings.set('versions.quality', false);
+      app.copies.compared = 20;
+      Future<int> updates({required bool scrolled}) async {
+        final sites = [for (var i = 0; i < 40; i++) HeldPages('s$i', 'S$i', [series('s$i', 'Solo Leveling ${i ~/ 2}', numbers: upTo(3))])];
+        app.sources
+          ..clear()
+          ..addAll({for (final x in sites) x.id: x});
+        final s = SearchSession(sites, SearchQuery(text: 'Solo Leveling'),
+            settings: app.settings, library: app.library, copies: app.copies, batch: const Duration(milliseconds: 5), away: false)
+          ..start();
+        if (scrolled) s.scrolling(true);
+        var n = 0;
+        s.part(SearchSession.bestPart).addListener(() => n++);
+        for (final x in sites) {
+          x.answer.complete();
+          await t.pump(const Duration(milliseconds: 40));
+        }
+        s.dispose();
+        return n;
+      }
+
+      expect(await updates(scrolled: true), inInclusiveRange(1, 3));
+      expect(await updates(scrolled: false), greaterThanOrEqualTo(5));
+    });
+
     test('a copy whose page alone gives the name searched still gets its row', () async {
       app.settings.set('versions.quality', false);
       final known = PagesNoted('a', [series('a', 'Kumo Desu ga', numbers: upTo(5))], opened)..gate.complete();

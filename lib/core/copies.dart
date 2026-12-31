@@ -148,6 +148,9 @@ class Copies {
 /// and whether the best ones' pages are being looked at closer.
 typedef Compared = ({List<(Gallery, VersionStats)> ranked, List<Gallery> failed, List<Gallery> waiting, bool measuring});
 
+/// A copy and what [CopyLoader.copy] says of it, null while it isn't in.
+typedef _Held = (Gallery, (Gallery, VersionStats?)?);
+
 /// Fetches copies' series pages and, when page quality is compared, a sample page; once each.
 /// With [turns], they load when it's their turn, and only pages that could decide which copy is
 /// the best are looked at.
@@ -281,13 +284,17 @@ class CopyLoader extends ChangeNotifier {
     _changed();
   }
 
+  /// The copies [load] asked for, with [turns].
+  final _wanted = <String>{};
+
   /// Everything [compare] needs for [gr]. Once [stop] is stopped, nothing more starts, and it
-  /// throws [Stopped] when what's running is in.
+  /// throws [Stopped] when what's running is in. With [turns], only what no earlier [load] asked
+  /// for: a search asks again at every update.
   Future<void> load(VersionGroup gr, {String? fresh, Stop? stop}) async {
     stop?.check();
     await Future.wait([
       for (final g in gr.copies)
-        fetch(g, fresh: g.key == fresh).then((d) {
+        if (turns == null || !has(g) && _wanted.add(g.key)) fetch(g, fresh: g.key == fresh).then((d) {
           if (d == null || !quality || turns != null || (stop?.stopped ?? false)) return null;
           return _probe(d);
         }),
@@ -416,10 +423,36 @@ class CopyLoader extends ChangeNotifier {
   /// stays even when its source has a better one.
   Compared? compare(VersionGroup gr, {bool partial = false, String language = '', String? keep}) {
     final all = [for (final g in gr.copies) (g, copy(g, language: language))];
+    final by = ranking(language: language), key = '${gr.copies.firstOrNull?.key}|$language';
+    if (_compared[key] case final was?
+        when was.partial == partial && was.keep == keep && was.quality == quality && was.by.same(by) && _same(was.all, all)) {
+      return was.now;
+    }
+    final now = _compare(all, by, partial, keep);
+    // While pages are measured, asking again is what tells when they're in.
+    if (now?.measuring ?? false) {
+      _compared.remove(key);
+    } else {
+      _compared[key] = (all: all, by: by, partial: partial, keep: keep, quality: quality, now: now);
+    }
+    return now;
+  }
+
+  static bool _same(List<_Held> a, List<_Held> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!identical(a[i].$1, b[i].$1) || !identical(a[i].$2?.$1, b[i].$2?.$1) || !identical(a[i].$2?.$2, b[i].$2?.$2)) return false;
+    }
+    return true;
+  }
+
+  /// What [compare] gave last, and from what.
+  final _compared = <String, ({List<_Held> all, VersionRanking by, bool partial, String? keep, bool quality, Compared? now})>{};
+
+  Compared? _compare(List<_Held> all, VersionRanking ranking, bool partial, String? keep) {
     final waiting = [for (final (g, k) in all) if (k == null) g];
     final known = [for (final (_, k) in all) ?k];
     if (waiting.isNotEmpty && (!partial || known.length < 2)) return null;
-    final ranking = this.ranking(language: language);
     final seen = <String>{};
     final ranked = [
       for (final c in ranking.rank([for (final k in known) if (k.$2 case final st?) (k.$1, st)]))

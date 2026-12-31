@@ -726,6 +726,28 @@ void main() {
       expect([a.asked.length, b.asked.length, c.asked.length, d.asked.length, e.asked.length], [3, 3, 0, 3, 1]);
     });
 
+    test('copies are ranked again only once one of them, or what counts as best, changed', () async {
+      app.settings.set('versions.quality', false);
+      for (final (id, n) in [('a', 9), ('b', 12), ('c', 5)]) {
+        app.sources[id] = SeriesSource(id, id, [series(id, 'T', numbers: upTo(n))]);
+      }
+      Gallery hit(String id) => Gallery(source: id, id: 't', title: 'T', kind: 'series');
+      final loader = CopyLoader(app.copies), gr = VersionGroup([hit('a'), hit('b'), hit('c')]);
+      addTearDown(loader.dispose);
+      List<String> best(Compared c) => [for (final (g, _) in c.ranked) g.source];
+      await loader.fetch(gr.copies[0]);
+      await loader.fetch(gr.copies[1]);
+      final two = loader.compare(gr, partial: true)!;
+      expect(best(two), ['b', 'a']);
+      expect(identical(loader.compare(VersionGroup([...gr.copies]), partial: true), two), isTrue);
+      await loader.fetch(gr.copies[2]);
+      final three = loader.compare(gr, partial: true)!;
+      expect(best(three), ['b', 'a', 'c']);
+      app.settings.set('versions.prefer', 'c');
+      app.settings.set('versions.avoid', 'b');
+      expect(best(loader.compare(gr, partial: true)!), ['a', 'c', 'b']);
+    });
+
     test('more pages are asked of the copies tied for best only, and told once; one copy per source', () async {
       final base = 'http://127.0.0.1:${server.port}';
       PageSource source(String id, int w, int chapters, {int copies = 1}) => app.sources[id] = PageSource(id, '$base/$w')
