@@ -19,6 +19,9 @@ import UniformTypeIdentifiers
     if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HonFiles") {
       HonFiles.register(with: registrar)
     }
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "HonBattery") {
+      HonBattery.register(with: registrar)
+    }
   }
 }
 
@@ -58,6 +61,37 @@ class HonLinks: NSObject, FlutterPlugin, FlutterSceneLifeCycleDelegate {
     guard let l = HonLinks.link(URLContexts) else { return false }
     channel.invokeMethod("open", arguments: l)
     return true
+  }
+}
+
+/// How full the battery is (lib/platform/battery.dart), when it changes and only while asked for.
+class HonBattery: NSObject, FlutterPlugin, FlutterStreamHandler {
+  private var heard: [NSObjectProtocol] = []
+
+  static func register(with registrar: FlutterPluginRegistrar) {
+    FlutterEventChannel(name: "hon/battery", binaryMessenger: registrar.messenger()).setStreamHandler(HonBattery())
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    let device = UIDevice.current
+    device.isBatteryMonitoringEnabled = true
+    let tell = {
+      // Below zero where there is none to ask, as in the simulator.
+      guard device.batteryLevel >= 0 else { return }
+      events([Int((device.batteryLevel * 100).rounded()), device.batteryState == .charging || device.batteryState == .full])
+    }
+    heard = [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification].map {
+      NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in tell() }
+    }
+    tell()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    heard.forEach(NotificationCenter.default.removeObserver)
+    heard = []
+    UIDevice.current.isBatteryMonitoringEnabled = false
+    return nil
   }
 }
 

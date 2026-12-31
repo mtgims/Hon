@@ -99,6 +99,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Reader settings on computers.** A button in the reader's bar opens them over the page, so you see each change as you make it.
 - **Shift pages by one.** When two pages that belong together are shown apart, Pages › Shift pages by one puts them side by side. The title keeps it. On computers the S key does the same.
 - **Share a page.** On phones and tablets, hold a page and tap Share… to send its picture to another app.
+- **Time and battery while reading.** Settings › Reader › Always show time and battery puts them at the bottom of the page. Computers show the time.
 
 ### Changed
 - **One kind of menu on computers.** Every list of choices opens at once under what you clicked, and never covers it. One click switches from a menu to another, and the arrow keys and letters work in it.

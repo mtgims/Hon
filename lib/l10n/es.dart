@@ -1413,6 +1413,8 @@ const es419 = <String, Object>{
   'Keep the zoom on the next page': 'Mantener el zoom en la página siguiente',
   'Hide system bars while reading': 'Ocultar las barras del sistema al leer',
   'Always show page number': 'Mostrar siempre el número de página',
+  'Always show time and battery': 'Mostrar siempre la hora y la batería',
+  'Battery {n}%': 'Batería: {n} %',
   'Resume where you left off': 'Seguir donde te quedaste',
   'Read on into the next chapter': 'Seguir leyendo en el capítulo siguiente',
   'Colors from the pages between chapters': 'Colores de las páginas entre capítulos',

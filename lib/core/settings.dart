@@ -182,6 +182,7 @@ const options = <Opt>[
   Opt('reader.keepZoom', 'Reader', 'Keep the zoom on the next page', SType.toggle, true),
   Opt('reader.fullscreen', 'Reader', 'Hide system bars while reading', SType.toggle, true),
   Opt('reader.pageNumber', 'Reader', 'Always show page number', SType.toggle, false),
+  Opt('reader.clock', 'Reader', 'Always show time and battery', SType.toggle, false),
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
   Opt('reader.askNext', 'Reader', 'Look for new chapters at the end', SType.toggle, true),

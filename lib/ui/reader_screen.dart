@@ -29,6 +29,7 @@ import 'settings_screen.dart' show OptList, OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
+import 'reader_clock.dart';
 import 'reader_chapters.dart';
 import 'reader_glow.dart';
 import 'reader_page.dart';
@@ -1083,6 +1084,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
               WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? stripToReading() : null);
             }
             final hides = isDesktop(context) && !bars && app.settings.b('reader.hidePointer');
+            const over = TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4), Shadow(blurRadius: 4)]);
+            final footer = [
+              if (app.settings.b('reader.pageNumber')) Text('${page + 1} / $count', style: over),
+              if (app.settings.b('reader.clock')) const ReaderClock(style: over),
+            ];
             return ValueListenableBuilder(
                 valueListenable: _resting,
                 builder: (_, resting, page) => MouseRegion(
@@ -1106,13 +1112,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                   ),
                 ),
               ),
-              if (app.settings.b('reader.pageNumber') && !bars && reading.gap == null)
+              if (footer.isNotEmpty && !bars && reading.gap == null)
                 Positioned(
                   bottom: 6, left: 0, right: 0,
                   child: IgnorePointer(
-                    child: Text('${page + 1} / $count',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4), Shadow(blurRadius: 4)])),
+                    child: Wrap(alignment: WrapAlignment.center, crossAxisAlignment: WrapCrossAlignment.center, spacing: Gaps.wide, children: footer),
                   ),
                 ),
               if (isDesktop(context)) ...[

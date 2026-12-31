@@ -1580,6 +1580,16 @@ Future<void> tourPages(Audit a) async {
   root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.single(1), pages: pages)));
   await settle(t, 6);
   await a.check('Reader');
+  t.binding.defaultBinaryMessenger.setMockStreamHandler(const EventChannel('hon/battery'), MockStreamHandler.inline(onListen: (_, s) => s.success([82, false])));
+  app.settings
+    ..set('reader.pageNumber', true)
+    ..set('reader.clock', true);
+  await settle(t);
+  await a.check('Reader › page number, time and battery');
+  app.settings
+    ..set('reader.pageNumber', null)
+    ..set('reader.clock', null);
+  await settle(t);
   await t.tapAt(t.getCenter(find.byType(ReaderScreen)));
   await settle(t, 4);
   await a.check('Reader › controls');

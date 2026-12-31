@@ -3,6 +3,7 @@ package io.reader.hon
 import android.content.Context
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
+import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 
 /**
@@ -26,6 +27,7 @@ object HonEngine {
         app = context.applicationContext
         // Pages a site needs run without a window too; the window swaps in its own while open.
         withoutWindow(e)
+        EventChannel(e.dartExecutor.binaryMessenger, "hon/battery").setStreamHandler(Battery(app))
         channel = MethodChannel(e.dartExecutor.binaryMessenger, "hon/background").apply {
             setMethodCallHandler { call, result ->
                 when (call.method) {
