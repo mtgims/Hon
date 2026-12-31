@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
 
+import 'support/apart.dart';
+
 const _browser = 'Mozilla/5.0 (Test browser)';
 const _code = r'''
 var extension = {
@@ -22,8 +24,9 @@ var extension = {
 };
 ''';
 
-void main() {
-  keepTimerWaiting();
+void main() => inBothHomes(pages);
+
+void pages(Future<ExtensionHome?> Function() home) {
   late HttpServer server;
   late String base;
   setUpAll(() async {
@@ -43,7 +46,7 @@ void main() {
   tearDownAll(() => server.close(force: true));
 
   Future<Extension> make({Future<String?> Function(BrowserRun)? run, Future<BrowserCheckPass?> Function(Uri, List<String>)? check}) async {
-    final e = Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserRun: run, onBrowserCheck: check == null ? null : (u, c, _, {required person}) => check(u, c));
+    final e = Extension(home: home, code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserRun: run, onBrowserCheck: check == null ? null : (u, c, _, {required person}) => check(u, c));
     addTearDown(e.dispose);
     return e;
   }

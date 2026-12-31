@@ -89,8 +89,9 @@ class NetConfig {
   final List<int>? trustedCertificates;
 
   /// The platform's own client for HTTPS (see [Transport]); a top-level function, since it is
-  /// sent to the extension's isolate and called there. Not used with a [proxy] or extra CAs,
-  /// which only Dart's client takes.
+  /// sent to the extension's isolate and called there, unless that one runs in an
+  /// ExtensionHome, which has a client of its own: then it only says to use it. Not used with a
+  /// [proxy] or extra CAs, which only Dart's client takes.
   final Transport Function()? platform;
 
   const NetConfig({

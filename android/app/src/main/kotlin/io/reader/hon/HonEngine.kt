@@ -1,6 +1,7 @@
 package io.reader.hon
 
 import android.content.Context
+import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
 import io.flutter.plugin.common.EventChannel
@@ -17,6 +18,9 @@ object HonEngine {
     private var engine: FlutterEngine? = null
     private lateinit var channel: MethodChannel
     private lateinit var app: Context
+
+    /** The extensions' engine: no window, only a heap of their own (lib/platform/extension_home.dart). */
+    private var extensions: FlutterEngine? = null
 
     /** Dart has read the library and answers "check" (lib/main.dart). */
     private var ready = false
@@ -35,6 +39,7 @@ object HonEngine {
                     "show" -> KeepRunning.show(app, call.argument<String>("text"), call.argument<String>("channel") ?: "")
                     "schedule" -> ChapterCheck.schedule(app, call.arguments as Int)
                     "watchNetwork" -> Network.watch(app) { channel.invokeMethod("metered", it) }
+                    "extensionHome" -> startExtensions()
                     "ready" -> {
                         ready = true
                         waiting.toList().forEach { it() }
@@ -46,6 +51,14 @@ object HonEngine {
             }
         }
         e.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint.createDefault())
+    }
+
+    private fun startExtensions() {
+        if (extensions != null) return
+        extensions = FlutterEngine(app, null, false).also {
+            it.dartExecutor.executeDartEntrypoint(DartExecutor.DartEntrypoint(
+                FlutterInjector.instance().flutterLoader().findAppBundlePath(), "package:hon/platform/extension_home.dart", "extensionHome"))
+        }
     }
 
     fun withoutWindow(e: FlutterEngine) {

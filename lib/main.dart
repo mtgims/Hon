@@ -25,6 +25,7 @@ import 'ui/first_start.dart';
 import 'platform/binding.dart';
 import 'platform/channels.dart';
 import 'platform/cronet.dart' show platformTransport;
+import 'platform/extension_home.dart';
 import 'platform/folders.dart';
 import 'platform/motion.dart';
 import 'platform/shared_storage.dart';
@@ -63,7 +64,7 @@ Future<void> main(List<String> args) async {
       }
     });
   }
-  await openHon(() => App.create(platformTransport: platformTransport, folders: systemFolders, storage: sharedStorage()),
+  await openHon(() => App.create(platformTransport: platformTransport, extensionHome: openExtensionHome, folders: systemFolders, storage: sharedStorage()),
       dataDir: () async => App.portableDir(Platform.resolvedExecutable) ?? (await systemFolders()).data, step: step);
 }
 

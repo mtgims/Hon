@@ -7,6 +7,7 @@ import 'package:qjs/qjs.dart';
 
 import 'awake.dart';
 import 'credentials.dart';
+import 'home.dart';
 import 'limits.dart';
 import 'net.dart';
 import 'repo.dart' show isSemVer;
@@ -372,6 +373,10 @@ class Extension {
     return port.sendPort;
   }
 
+  /// Where to run its engine, asked at each start; null, or a home that's lost, is beside the
+  /// app's isolate.
+  final Future<ExtensionHome?> Function()? home;
+
   Future<JsWorker>? _starting;
   Timer? _idle;
   int _inFlight = 0;
@@ -391,6 +396,7 @@ class Extension {
     List<Map<String, Object?>> cookies = const [],
     ExtensionStorage? storage,
     this.net = const NetConfig(),
+    this.home,
     this.limits = const JsLimits(),
     this.callTimeout = const Duration(seconds: 60),
     this.callCeiling = const Duration(minutes: 10),
@@ -666,7 +672,7 @@ class Extension {
     final starting = _starting;
     if (starting != null) return starting;
     final gen = ++_gen;
-    return _starting = (_code != null ? Future.value(_code!) : _load().then((c) => _code = c)).then((c) => _spawnWith(c, gen)).then((w) {
+    return _starting = (_code != null ? Future.value(_code!) : _load().then((c) => _code = c)).then((c) async => _spawnWith(c, gen, await home?.call())).then((w) {
       _worker = w;
       _starting = null;
       return w;
@@ -676,7 +682,7 @@ class Extension {
     });
   }
 
-  Future<JsWorker> _spawnWith(ExtensionCode c, int gen) {
+  Future<JsWorker> _spawnWith(ExtensionCode c, int gen, ExtensionHome? home) {
     if (_disposed) throw StateError('Extension disposed');
     _dropWorkerSteps();
     final creds = _credentials();
@@ -690,7 +696,7 @@ class Extension {
         files: c.files,
         slots: _slots(),
         blocked: {for (final e in siteLimits.blocked.entries) e.key: e.value.millisecondsSinceEpoch});
-    return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, onLocal: (m) {
+    return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, home: home, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
         case 'step':
@@ -853,16 +859,25 @@ class Extension {
   }
 
   static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
-      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal}) {
-    return JsWorker.spawn(code,
+      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, ExtensionHome? home}) async {
+    final config = net.toMessage();
+    Future<JsWorker> at(JsHome home) => JsWorker.spawn(code,
         name: '${manifest['id'] ?? 'extension'}.js',
         setup: [('<host>', _hostJs), ('<settings>', 'host.settings = ${jsonEncode(settings)};')],
         limits: limits,
         host: host,
-        home: JsHere(NetHost.from(net.config.platform)),
-        localConfig: net.toMessage(),
+        home: home,
+        localConfig: config,
         onLocalMessage: onLocal,
         onLog: onLog);
+    if (home != null && !home.lost) {
+      try {
+        return await at(home);
+      } on JsHomeLost {
+        // Then beside the app's isolate.
+      }
+    }
+    return at(JsHere(NetHost.from(net.config.platform)));
   }
 
   /// Loads [code] in a throwaway engine and returns its checked manifest.

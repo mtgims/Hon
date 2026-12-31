@@ -298,8 +298,32 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   /// Cronet or URLSession, made where the extensions' requests run.
   final PlatformClient platformTransport;
 
+  /// Opens a heap of their own for the engines, where the platform has one.
+  final Future<ExtensionHome?> Function()? openHome;
+  Future<ExtensionHome?>? _home;
+
+  /// Opened for the first engine. Once it's lost, or if it doesn't open, engines run beside the
+  /// app's isolate for as long as Hon runs.
+  Future<ExtensionHome?> _engineHome() => _home ??= () async {
+        try {
+          final home = await Telemetry.span('extensionHome', () async => openHome?.call());
+          unawaited(home?.gone.then((_) {
+            debugPrint("The extensions' engine home ended");
+            _home = Future.value();
+            // Running engines may have lost their network client with it. The next call starts them.
+            for (final src in {...running, ..._trials.values}) {
+              unawaited(src.ext.shutdown());
+            }
+          }));
+          return home;
+        } catch (e) {
+          debugPrint("The extensions' engine home didn't open: $e");
+          return null;
+        }
+      }();
+
   Extensions(this.dir, this.secrets, this.settings, this.sources,
-      {required this.file, this.checksFile, required this.storage, Directory? indexes, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient})
+      {required this.file, this.checksFile, required this.storage, Directory? indexes, RepoClient Function(NetConfig)? repoClient, PlatformClient platform = dartClient, this.openHome})
       : platformTransport = platform,
         repoClient = repoClient ?? ((net) => RepoClient(net: net, kept: indexes));
 
@@ -683,6 +707,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       },
       cookies: _cookies(id),
       net: net,
+      home: _engineHome,
       onCookies: persist ? (jar) => _keepCookies(id, jar) : null,
       agents: _agents(id),
       onAgents: persist ? (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))) : null,

@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
 
+import 'support/apart.dart';
+
 late HttpServer server;
 late String base;
 final hits = <String, List<DateTime>>{};
@@ -153,8 +155,9 @@ var extension = {
 };
 ''';
 
-void main() {
-  keepTimerWaiting();
+void main() => inBothHomes(extensions);
+
+void extensions(Future<ExtensionHome?> Function() home) {
   setUpAll(() async {
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     server.listen(serve);
@@ -170,6 +173,7 @@ void main() {
     logs.clear();
     cache = ExtensionCache();
     e = Extension(
+        home: home,
         code: ext,
         manifest: await Extension.readManifest(ext),
         cache: cache,
@@ -309,7 +313,7 @@ void main() {
     hits.remove('/echo');
     expect(await e.call('fail', ['$base/away']), ['hostNotListed', contains('localhost')]);
     expect(hits['/echo'], isNull);
-    final none = Extension(code: ext, manifest: {...e.manifest}..remove('fetchHosts'), cache: cache);
+    final none = Extension(home: home, code: ext, manifest: {...e.manifest}..remove('fetchHosts'), cache: cache);
     addTearDown(none.dispose);
     expect(await none.call('fail', ['$base/echo']), ['hostNotListed', contains('lists no hosts')]);
     await expectLater(
@@ -318,7 +322,7 @@ void main() {
   });
 
   test('size limit', () async {
-    final small = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(maxBody: 1 << 20));
+    final small = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(maxBody: 1 << 20));
     addTearDown(small.dispose);
     expect(await small.call('fail', ['$base/big']), ['tooLarge', contains('1 MB')]);
   });
@@ -333,23 +337,23 @@ void main() {
   });
 
   test("HTTPS goes through the platform's client when the app gives one; HTTP and proxies stay on Dart's", () async {
-    final platform = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _FakePlatform.new));
+    final platform = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: FakePlatform.new));
     addTearDown(platform.dispose);
     expect(await platform.call('text', ['https://limited.test/page']), [200, true, 'platform GET /page, set-cookie kept']);
     expect(((await platform.call('text', ['$base/missing'])) as List)[0], 404, reason: 'plain HTTP reached the real server');
-    expect(netTransport(const NetConfig(platform: _FakePlatform.new)), isA<RoutedTransport>());
-    expect(netTransport(const NetConfig(platform: _FakePlatform.new, proxy: '127.0.0.1:9')), isA<DartTransport>());
+    expect(netTransport(const NetConfig(platform: FakePlatform.new)), isA<RoutedTransport>());
+    expect(netTransport(const NetConfig(platform: FakePlatform.new, proxy: '127.0.0.1:9')), isA<DartTransport>());
   });
 
   test('rate limits from the manifest are enforced', () async {
-    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
+    final limited = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: FakePlatform.new));
     addTearDown(limited.dispose);
     final gaps = await startGaps(limited, 4);
     expect(gaps, everyElement(greaterThanOrEqualTo(199)));
   });
 
   test('a replay that reaches no site can skip the rate limits', () async {
-    final free = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}', rateLimited: false));
+    final free = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}', rateLimited: false));
     addTearDown(free.dispose);
     final sw = Stopwatch()..start();
     expect(await free.call('limited', ['http://127.0.0.1', 4]), [200, 200, 200, 200]);
@@ -357,7 +361,7 @@ void main() {
   });
 
   test('a rate limit can cover only some paths', () async {
-    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
+    final limited = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: FakePlatform.new));
     addTearDown(limited.dispose);
     final burst = await startGaps(limited, 3, '/burst');
     // Two may go in any 1.2 s, each still 0.2 s apart (the host's limit).
@@ -369,6 +373,7 @@ void main() {
   test('a rate limit can hold only while signed in, or only while not', () async {
     Future<int> gap(Map<String, String> secrets) async {
       final ext2 = Extension(
+          home: home,
           code: ext,
           manifest: {
             ...e.manifest,
@@ -382,7 +387,7 @@ void main() {
           },
           cache: cache,
           secrets: secrets,
-          net: const NetConfig(platform: _SendTimes.new));
+          net: const NetConfig(platform: FakePlatform.new));
       addTearDown(ext2.dispose);
       return (await startGaps(ext2, 2)).single;
     }
@@ -393,7 +398,7 @@ void main() {
   });
 
   test('the app can see how long a rate limit holds requests back', () async {
-    final limited = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    final limited = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
     addTearDown(limited.dispose);
     expect(limited.waiting, Duration.zero);
     var longest = Duration.zero;
@@ -410,20 +415,21 @@ void main() {
 
   test('a limit marked images holds the app\'s requests and the extension\'s in one window', () async {
     final shared = Extension(
+        home: home,
         code: ext,
         manifest: {
           ...e.manifest,
           'rateLimits': [{'host': 'limited.test', 'requests': 1, 'seconds': 0.4, 'images': true}],
         },
         cache: cache,
-        net: const NetConfig(platform: _SendTimes.new));
+        net: const NetConfig(platform: FakePlatform.new));
     addTearDown(shared.dispose);
     await shared.slot(Uri.parse('https://limited.test/page.jpg'));
     final t0 = DateTime.now().microsecondsSinceEpoch;
     final sent = (await shared.call('sent', [1]) as List).single as num;
     expect((sent - t0) ~/ 1000, greaterThanOrEqualTo(395));
 
-    final plain = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
+    final plain = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: FakePlatform.new));
     addTearDown(plain.dispose);
     await plain.call('sent', [1]);
     final sw = Stopwatch()..start();
@@ -433,6 +439,7 @@ void main() {
 
   test('time spent waiting for a rate limit doesn\'t count against a call\'s time', () async {
     final slow = Extension(
+        home: home,
         code: ext,
         manifest: {
           ...e.manifest,
@@ -440,13 +447,13 @@ void main() {
         },
         cache: cache,
         callTimeout: const Duration(milliseconds: 500),
-        net: const NetConfig(platform: _SendTimes.new));
+        net: const NetConfig(platform: FakePlatform.new));
     addTearDown(slow.dispose);
     expect((await slow.call('sent', [4]) as List).length, 4);
   });
 
   test('a Retry-After the extension got holds back the app\'s requests there, and the other way round', () async {
-    final busy = Extension(code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
+    final busy = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: NetConfig(proxy: '127.0.0.1:${server.port}'));
     addTearDown(busy.dispose);
     expect(await busy.call('text', ['http://127.0.0.1/busy']), [429, false, '']);
     final sw = Stopwatch()..start();
@@ -455,7 +462,7 @@ void main() {
 
     busy.retryAfter('limited.test', const Duration(milliseconds: 400));
     final t0 = DateTime.now().microsecondsSinceEpoch;
-    final fresh = Extension(code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: _SendTimes.new));
+    final fresh = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, net: const NetConfig(platform: FakePlatform.new));
     addTearDown(fresh.dispose);
     fresh.retryAfter('limited.test', const Duration(milliseconds: 400));
     final sent = (await fresh.call('sent', [1]) as List).single as num;
@@ -484,7 +491,7 @@ void main() {
   });
 
   test('a call that runs out of time says what it was waiting on', () async {
-    final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 1500));
+    final slow = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 1500));
     addTearDown(slow.dispose);
     await expectLater(
         slow.call('text', ['$base/slow']),
@@ -507,7 +514,7 @@ void main() {
   });
 
   test('a call that timed out stops its script when nothing else runs', () async {
-    final slow = Extension(code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 300));
+    final slow = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, callTimeout: const Duration(milliseconds: 300));
     addTearDown(slow.dispose);
     await expectLater(slow.call('later', ['$base/after-timeout', 900]),
         throwsA(isA<ExtensionException>().having((x) => x.code, 'code', ExtensionException.timeout)));
@@ -521,6 +528,7 @@ void main() {
     expect(e.running, isFalse);
     expect(await e.call('cache', ['k']), {'v': 1});
     final other = Extension(
+        home: home,
         code: ext.replaceFirst("id: 'test.site'", "id: 'other.site'"),
         manifest: {...e.manifest, 'id': 'other.site'},
         cache: cache);
@@ -566,7 +574,7 @@ void main() {
     expect(r[1].error!.message, 'The site changed');
     expect(r[2].error!.code, 'timeout');
     expect((await e.selfTest(only: ['lists items'])).single.passed, isTrue);
-    final none = Extension(code: 'var extension = {manifest: {}};', manifest: e.manifest, cache: cache);
+    final none = Extension(home: home, code: 'var extension = {manifest: {}};', manifest: e.manifest, cache: cache);
     addTearDown(none.dispose);
     expect(await none.selfTest(), isEmpty);
   });
@@ -576,6 +584,7 @@ void main() {
     expect(m, containsAll(['list', 'settings', 'spin']));
     expect(m, isNot(contains('manifest')));
     final klass = Extension(
+        home: home,
         code: 'class A { a() {} } class B extends A { b() {} } var extension = new B(); extension.manifest = {};',
         manifest: e.manifest,
         cache: cache);
@@ -584,7 +593,7 @@ void main() {
   });
 
   test('idle shutdown', () async {
-    final quick = Extension(code: ext, manifest: e.manifest, cache: cache, idleTimeout: const Duration(milliseconds: 100));
+    final quick = Extension(home: home, code: ext, manifest: e.manifest, cache: cache, idleTimeout: const Duration(milliseconds: 100));
     addTearDown(quick.dispose);
     await quick.call('settings');
     expect(quick.running, isTrue);
@@ -595,7 +604,7 @@ void main() {
 
   group('idle engines', () {
     List<Extension> make(int n, IdleEngines idle) {
-      final l = [for (var i = 0; i < n; i++) Extension(code: ext, manifest: e.manifest, cache: cache, idleEngines: idle)];
+      final l = [for (var i = 0; i < n; i++) Extension(home: home, code: ext, manifest: e.manifest, cache: cache, idleEngines: idle)];
       for (final x in l) {
         addTearDown(x.dispose);
       }
@@ -641,6 +650,7 @@ void main() {
     var reads = 0;
     var fail = true;
     final lazy = Extension(
+        home: home,
         load: () async {
           reads++;
           if (fail) throw ExtensionException(ExtensionException.load, 'Its file is missing');
@@ -677,18 +687,3 @@ Future<List<int>> startGaps(Extension x, int n, [String path = '/limited']) asyn
 }
 
 /// Stands in for Cronet: answers every HTTPS request with the time it reached the transport.
-class _SendTimes implements Transport {
-  @override
-  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>
-      TransportResponse(200, {'content-type': ['text/plain']}, Stream.value(utf8.encode('${DateTime.now().microsecondsSinceEpoch}')));
-  @override
-  void close() {}
-}
-
-class _FakePlatform implements Transport {
-  @override
-  Future<TransportResponse> send(String method, Uri uri, Map<String, String> headers, List<int>? body, Duration timeout) async =>
-      TransportResponse(200, {'content-type': ['text/plain'], 'set-cookie': ['a=1']}, Stream.value(utf8.encode('platform $method ${uri.path}, set-cookie kept')));
-  @override
-  void close() {}
-}

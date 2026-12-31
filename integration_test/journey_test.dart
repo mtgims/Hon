@@ -19,6 +19,7 @@ import 'package:hon/core/secrets.dart';
 import 'package:hon/core/sync_keys.dart' show LinkCode;
 import 'package:hon/core/work.dart' show Stop;
 import 'package:hon/main.dart' show startHon;
+import 'package:hon/platform/extension_home.dart';
 import 'package:hon/platform/shared_storage.dart';
 import 'package:hon/platform/pick_files.dart' show testPick, testPickFile;
 import 'package:hon/ui/beside.dart' show PickedBody;
@@ -51,7 +52,8 @@ void main() {
 
   Future<App> launch(WidgetTester t) async {
     App.testCatalogue = site.catalogueFor;
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
+    final a = await App.create(
+        dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), extensionHome: openExtensionHome, storage: sharedStorage());
     await startHon(a);
     await t.pump();
     return a;

@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
+
+import 'support/apart.dart';
 import 'package:test/test.dart' as t show test;
 
 import 'tls.dart';
@@ -90,8 +92,9 @@ var extension = {
 };
 ''';
 
-void main() {
-  keepTimerWaiting();
+void main() => inBothHomes(accounts);
+
+void accounts(Future<ExtensionHome?> Function() home) {
   var tls = false;
   setUpAll(() async {
     plain = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
@@ -135,6 +138,7 @@ void main() {
   Extension make({Map<String, String> secrets = const {'apiKey': 'k3y-0f-the-user'}, List<Map<String, Object?>> cookies = const [],
       ExtensionStorage? storage, Map<String, Object?> settings = const {}, bool trustTestCa = true}) {
     final e = Extension(
+        home: home,
         code: code,
         manifest: manifest,
         cache: ExtensionCache(),
@@ -171,7 +175,7 @@ void main() {
     const m = 'var extension = {manifest: {id: "x.y", name: "X", version: "1.0.0", hosts: ["a.com"], '
         'settings: [{key: "key", type: "password"}], login: {secrets: ["key"]}}};';
     final man = await Extension.readManifest(m);
-    final e = Extension(code: m, manifest: man, cache: ExtensionCache());
+    final e = Extension(home: home, code: m, manifest: man, cache: ExtensionCache());
     open.add(e);
     expect(e.loginSecrets, ['key']);
     expect(e.signedIn, isFalse);

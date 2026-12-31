@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:test/test.dart';
 
+import 'support/apart.dart';
+
 // A site behind a Cloudflare-style check: pages need the clearance cookie, and only with the
 // browser's User-Agent.
 const _browser = 'Mozilla/5.0 (Test browser)';
@@ -17,8 +19,9 @@ var extension = {
 };
 ''';
 
-void main() {
-  keepTimerWaiting();
+void main() => inBothHomes(checks);
+
+void checks(Future<ExtensionHome?> Function() home) {
   late HttpServer server;
   late String base;
   var answer = true;
@@ -53,12 +56,13 @@ void main() {
   setUp(() => answer = true);
 
   Future<Extension> make({Future<BrowserCheckPass?> Function(Uri, List<String>)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
-      Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve == null ? null : (u, c, _, {required person}) => solve(u, c), agents: agents ?? const {}, onAgents: onAgents);
+      Extension(home: home, code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve == null ? null : (u, c, _, {required person}) => solve(u, c), agents: agents ?? const {}, onAgents: onAgents);
 
   test('a check met while carrying a pass says how old the pass was', () async {
     final met = <(String, bool, Duration?, String)>[];
     final earned = DateTime.now().subtract(const Duration(hours: 2));
     final e = Extension(
+      home: home,
       code: _code,
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
@@ -78,6 +82,7 @@ void main() {
 
     final none = <bool>[];
     final f = Extension(
+      home: home,
       code: _code,
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
@@ -134,6 +139,7 @@ void main() {
     // Passed at www: the cookie covers the whole site, and so does the identity (the test
     // server stands in for site.test as a proxy).
     final w = Extension(
+      home: home,
       code: _code,
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
@@ -184,6 +190,7 @@ void main() {
 
   Future<Extension> timed(Future<BrowserCheckPass?> Function(OnScreen onScreen) solve) async {
     final e = Extension(
+      home: home,
       code: _code,
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
@@ -225,6 +232,7 @@ void main() {
     final gate = Completer<void>(), again = <String>[];
     var told = 0;
     final e = Extension(
+      home: home,
       code: _code,
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),

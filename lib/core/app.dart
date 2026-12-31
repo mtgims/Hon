@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:extension_engine/extension_engine.dart' show Awake, FileStorage, MemoryStorage;
+import 'package:extension_engine/extension_engine.dart' show Awake, ExtensionHome, FileStorage, MemoryStorage;
 
 import '../extensions/extensions.dart';
 import '../extensions/synced.dart';
@@ -280,12 +280,13 @@ class App {
       Secrets? secrets,
       bool persist = true,
       PlatformClient platformTransport = dartClient,
+      Future<ExtensionHome?> Function()? extensionHome,
       Future<SystemFolders> Function()? folders,
       SharedStorage? storage}) async {
     Db? db;
     try {
       return await _create((d) => db = d,
-          dataDir: dataDir, libraryDir: libraryDir, secrets: secrets, persist: persist, platformTransport: platformTransport, folders: folders, storage: storage);
+          dataDir: dataDir, libraryDir: libraryDir, secrets: secrets, persist: persist, platformTransport: platformTransport, extensionHome: extensionHome, folders: folders, storage: storage);
     } on Object {
       // Nothing holds on to it: Hon can be started again.
       await db?.close().then((_) {}, onError: (Object _) {});
@@ -299,6 +300,7 @@ class App {
       required Secrets? secrets,
       required bool persist,
       required PlatformClient platformTransport,
+      required Future<ExtensionHome?> Function()? extensionHome,
       required Future<SystemFolders> Function()? folders,
       required SharedStorage? storage}) async {
     final portable = dataDir == null ? portableDir(Platform.resolvedExecutable) : null;
@@ -366,7 +368,7 @@ class App {
     final images = ImageCacheDisk(Directory(p.join(cache, 'images')), net, settings);
     shelf.onCover = (from, to) => unawaited(images.moved(from, to).then((_) {}, onError: (_) {}));
     final extDir = Directory(p.join(data, 'extensions'));
-    final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport,
+    final extensions = Extensions(extDir, sec, settings, sources, platform: platformTransport, openHome: extensionHome,
         file: JsonFile(p.join(data, 'extensions.json'), persist: persist, away: true),
         checksFile: JsonFile(p.join(data, 'browser-checks.json'), persist: persist),
         storage: persist ? FileStorage(Directory(p.join(extDir.path, 'data'))) : MemoryStorage(),
