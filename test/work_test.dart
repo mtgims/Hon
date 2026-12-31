@@ -240,6 +240,54 @@ void main() {
       expect(order, ['held', 'a2', 'a3', 'a4']);
     });
 
+    test('a job hurried by its key is the next to start', () async {
+      final pool = Pool(1, newestFirst: true), order = <String>[], hold = Completer<void>();
+      Future<void> job(String name) => pool.run(() async {
+            order.add(name);
+            if (name == 'held') await hold.future;
+          }, apart: {name});
+      final jobs = [job('held')];
+      await pumpEventQueue();
+      jobs.addAll([job('a'), job('b'), job('c')]);
+      pool.hurry('b');
+      jobs.add(job('d'));
+      pool.hurry('nobody');
+      hold.complete();
+      await Future.wait(jobs);
+      expect(order, ['held', 'b', 'a', 'c', 'd']);
+    });
+
+    test('a job that lets go of its place frees it once, and still gives its answer', () async {
+      final pool = Pool(1), hold = Completer<int>(), second = Completer<void>(), order = <int>[];
+      late void Function() free;
+      var takenBack = false;
+      final first = pool.run(() => hold.future, letGo: (f) {
+        free = f;
+        return () => takenBack = true;
+      });
+      final others = [
+        for (var i = 2; i < 4; i++)
+          pool.run(() async {
+            order.add(i);
+            if (i == 2) await second.future;
+          }),
+      ];
+      await pumpEventQueue();
+      expect(order, isEmpty);
+      free();
+      free();
+      await pumpEventQueue();
+      expect(order, [2]);
+      hold.complete(7);
+      expect(await first, 7);
+      expect(takenBack, isTrue);
+      await pumpEventQueue();
+      expect(order, [2], reason: 'its place was free already');
+      second.complete();
+      await Future.wait(others);
+      expect(pool.running, 0);
+    });
+
     test('a job stopped while it waits never starts, and gives its place to the next', () async {
       final pool = Pool(1), hold = Completer<void>(), stop = Stop();
       final started = <String>[];

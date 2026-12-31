@@ -225,9 +225,20 @@ class Pool {
     _next();
   }
 
+  /// The first job waiting with [key] among its `apart` keys goes before every other.
+  void hurry(String key) {
+    final i = _waiting.indexWhere((w) => w.$2.contains(key));
+    if (i < 0) return;
+    final turn = _waiting[i];
+    _removeAt(i);
+    _waiting.insert(0, turn);
+    if (_goEnds) _fresh++;
+  }
+
   /// [job] once a place is free. With [stop] stopped before it starts, it never does and this
-  /// throws [Stopped].
-  Future<T> run<T>(Future<T> Function() job, {Stop? stop, Set<String> apart = const {}}) async {
+  /// throws [Stopped]. [letGo], called as it starts, is given what frees its place before it
+  /// ends, for a wait that needs none, and returns what takes that back.
+  Future<T> run<T>(Future<T> Function() job, {Stop? stop, Set<String> apart = const {}, void Function() Function(void Function() free)? letGo}) async {
     stop?.check();
     if (_waiting.isEmpty && _fits(apart)) {
       _take(apart);
@@ -254,12 +265,21 @@ class Pool {
       _next();
       await turn.$1.future; // the place is taken by _next
     }
-    try {
-      return await job();
-    } finally {
+    var held = true;
+    void free() {
+      if (!held) return;
+      held = false;
       _running--;
       if (apart.isNotEmpty) _busy.remove(apart);
       _next();
+    }
+
+    final off = letGo?.call(free);
+    try {
+      return await job();
+    } finally {
+      off?.call();
+      free();
     }
   }
 
