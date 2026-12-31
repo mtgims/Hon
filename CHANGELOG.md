@@ -143,6 +143,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 ### Fixed
 - Waits and time limits no longer run over by seconds while many sources are answering.
 
+- Your place in a chapter is the last page that showed, not one you passed before it loaded.
 - With two pages side by side they touch in the middle, without a gap in a wide window.
 - A browser check passed for a site without HTTPS is no longer asked for again and again.
 - A title no longer has one cover in the Library's list and another where it's drawn large.

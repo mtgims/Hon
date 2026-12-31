@@ -45,8 +45,12 @@ class _Series {
     spots.add((page, within));
   }
 
+  /// Pages not here yet, by chapter and page.
+  final coming = <(int, int)>{};
+
   Reading open(int i, {int start = 0, bool Function()? runOn, FindEnding? ending}) =>
-      Reading((gallery: chapter(i), pages: null), start: start, label: 'Chapter $i', find: find, record: record, runOn: runOn, ending: ending);
+      Reading((gallery: chapter(i), pages: null),
+          start: start, label: 'Chapter $i', find: find, record: record, seen: (c, p) => !coming.contains((numberOf(c.gallery), p)), runOn: runOn, ending: ending);
 }
 
 Future<void> idle() => Future<void>.delayed(Duration.zero);
@@ -101,6 +105,47 @@ void main() {
     r.show(r.slotOf(r.chapter, 3));
     expect(s.recorded, [(1, 1), (1, 4)]);
     expect(r.page, 3);
+  });
+
+  test('a page turned to is the place once it is there, not before', () {
+    final s = _Series(1, pages: 9), r = s.open(1)..arrange(paged: true);
+    s.coming.addAll([(1, 2), (1, 3), (1, 4)]);
+    r
+      ..show(r.at + 1)
+      ..show(r.at + 1)
+      ..show(r.at + 1)
+      ..show(r.at + 1)
+      ..recordWithin();
+    expect(s.recorded, [(1, 1)], reason: 'pages 2 to 4 never came');
+    s.coming.clear();
+    r.arrived(r.chapter, 2);
+    expect(s.recorded, [(1, 1)], reason: 'turned past before it came');
+    r.arrived(r.chapter, 4);
+    r.arrived(r.chapter, 4);
+    expect(s.recorded, [(1, 1), (1, 4)]);
+  });
+
+  test('of two pages side by side, the first alone is the place until the last one comes', () {
+    final s = _Series(1, pages: 5), r = s.open(1)..arrange(paged: true, two: true, coverAlone: true);
+    s.coming.addAll([(1, 3), (1, 4)]);
+    r.show(r.slotOf(r.chapter, 3));
+    expect(s.recorded, isEmpty);
+    s.coming.remove((1, 3));
+    r.arrived(r.chapter, 3);
+    expect(s.recorded, [(1, 3)], reason: "the chapter's end isn't there yet");
+    s.coming.clear();
+    r.arrived(r.chapter, 4);
+    expect(s.recorded, [(1, 3), (1, 4)]);
+  });
+
+  test('read on into the next chapter, the one left is read even if its last page never came', () async {
+    final s = _Series(2), r = s.open(1, start: 3)..arrange(paged: true);
+    await idle();
+    s.coming.add((1, 4));
+    r.show(r.at + 1);
+    await idle();
+    r.show(r.slotOf(r.chapters[1], 0));
+    expect(s.recorded, [(1, 4), (2, 0)]);
   });
 
   test("a jump to the chapter's end is a look: not the place, nor read, until the reader goes on", () async {

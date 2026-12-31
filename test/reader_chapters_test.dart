@@ -13,6 +13,7 @@ import 'package:hon/ui/kit/kit.dart' show SidePanel, chordLabel;
 import 'package:hon/ui/reader_chapters.dart';
 import 'package:hon/ui/reader_page.dart' show ReaderPageImage;
 import 'package:hon/ui/reader_screen.dart';
+import 'package:hon/ui/widgets.dart' show AppImage, fileSizes;
 import 'package:material_ui/material_ui.dart';
 
 import 'library_screen_test.dart' as l;
@@ -46,10 +47,17 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester t, {int at = 30, int page = 0, Size size = const Size(1400, 860), String layout = 'desktop', String mode = 'ltr', bool beside = true, int pages = 4}) async {
+  Future<void> open(WidgetTester t, {int at = 30, int page = 0, Size size = const Size(1400, 860), String layout = 'desktop', String mode = 'ltr', bool beside = true, int pages = 4, bool come = true}) async {
     await l.start(t, layout: layout, size: size);
     app.sources['plain'] = site = _Site();
     app.shelf.add(book);
+    fileSizes.clear();
+    // Pages that have come, so what's opened is read.
+    for (var n = 1; come && n <= 60; n++) {
+      for (var i = 0; i < pages; i++) {
+        fileSizes[AppImage(ImageCacheDisk.pageKey(chapter(n), i), (_) async => Uri())] = const Size(1000, 1400);
+      }
+    }
     app.settings
       ..set('reader.chaptersOpen', beside)
       ..pickMode(chapter(at), mode, tall: false);
@@ -561,10 +569,10 @@ void main() {
   });
 
   testWidgets('no chapters beside a page on a phone, in a narrow window, or for a single book', (t) async {
-    await open(t, layout: 'touch', size: const Size(390, 844));
+    await open(t, layout: 'touch', size: const Size(390, 844), come: false);
     expect(panel, findsNothing);
     await t.pumpWidget(const SizedBox());
-    await open(t, size: const Size(700, 800));
+    await open(t, size: const Size(700, 800), come: false);
     expect(panel, findsNothing);
     await t.pumpWidget(MaterialApp(key: UniqueKey(), home: ReaderScreen(l.single('x', 'One')..pages = 4)));
     await settle(t);

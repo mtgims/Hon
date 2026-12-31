@@ -108,7 +108,7 @@ final class GapSlot extends Slot {
 /// What the reader reads, apart from drawing it: a run of chapters, one after the other; where the reader is in it; and the chapters before and after, found and
 /// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
 class Reading extends ChangeNotifier {
-  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, this.ending, required this.record, this.sizeOf, bool Function()? runOn})
+  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, this.ending, required this.record, this.sizeOf, this.seen = _seenAlways, bool Function()? runOn})
       : _runOn = runOn ?? _always {
     final c = _sized(ReadChapter(first, label: label, start: start));
     chapters.add(c);
@@ -123,6 +123,7 @@ class Reading extends ChangeNotifier {
   }
 
   static bool _always() => true;
+  static bool _seenAlways(ReadChapter _, int _) => true;
 
   final FindNeighbour? find;
   final FindEnding? ending;
@@ -131,6 +132,10 @@ class Reading extends ChangeNotifier {
   /// A page's size in the file, when it was seen before: a chapter opened again has its pages'
   /// heights from the start.
   final Size? Function(ReadChapter chapter, int page)? sizeOf;
+
+  /// Whether a page can be read: loaded, or failed for good. Until then it isn't the reader's place;
+  /// [arrived] says when it is.
+  final bool Function(ReadChapter chapter, int page) seen;
 
   ReadChapter _sized(ReadChapter c) {
     if (sizeOf case final of?) {
@@ -166,6 +171,9 @@ class Reading extends ChangeNotifier {
   double? get within => _within;
   double? _within;
   bool _unrecorded = false;
+
+  /// The page turned to is recorded once it's [seen]; whether that's [_record]'s `quiet`.
+  bool? _awaited;
 
   /// Where a jump left from, to go back to, until the chapter changes.
   ({int page, double? within})? get jumpedFrom => _jumpedFrom;
@@ -305,7 +313,7 @@ class Reading extends ChangeNotifier {
     // Read on past a chapter: the ones passed were read to their end.
     for (var k = from; k < to; k++) {
       final passed = chapters[k];
-      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1 && !_looking)) record(passed.gallery, passed.count - 1, quiet: true);
+      if (passed.count > 0 && !(k == from && _readTo == passed.count - 1 && !_looking && _awaited == null)) record(passed.gallery, passed.count - 1, quiet: true);
     }
     // Back there by turning pages, there's nowhere to go back to.
     if (!identical(c, _chapter) || !jump && p == _jumpedFrom?.page) _jumpedFrom = null;
@@ -348,8 +356,20 @@ class Reading extends ChangeNotifier {
 
   void _record({bool quiet = false}) {
     _unrecorded = false;
+    _awaited = null;
     if (_looking) return;
-    record(_chapter.gallery, _readTo, within: _within, quiet: quiet);
+    // Of two pages side by side, the one that's there.
+    final last = _readTo, at = last == page || seen(_chapter, last) ? last : page;
+    final there = _chapter.count == 0 || seen(_chapter, at);
+    if (at != last || !there) _awaited = quiet;
+    if (!there) return;
+    record(_chapter.gallery, at, within: _within, quiet: quiet);
+  }
+
+  /// Page [i] of [c] is now [seen].
+  void arrived(ReadChapter c, int i) {
+    final quiet = _awaited;
+    if (quiet != null && identical(c, _chapter) && (i == page || i == _readTo)) _record(quiet: quiet);
   }
 
   /// Loads the chapter next to the reader's position when it is near enough to read on into it.

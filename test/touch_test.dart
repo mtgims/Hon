@@ -158,8 +158,14 @@ Finder readLabel(String s) => find.byWidgetPredicate((w) => w is ReadLabel && w.
 
 Gallery g(int i) => Gallery(source: 'none', id: '$i', title: 'Gallery $i', pages: 9, tags: [Tag.parse('tag:glasses')]);
 
-Widget reader() => MaterialApp(
-    home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 6), pages: [for (var i = 0; i < 6; i++) FilePage(File('/nonexistent/$i.png'))]));
+/// Six pages that have come.
+Widget reader() {
+  final files = [for (var i = 0; i < 6; i++) File('/nonexistent/$i.png')];
+  for (final f in files) {
+    fileSizes[FileImage(f)] = const Size(1000, 1400);
+  }
+  return MaterialApp(home: ReaderScreen(Gallery(source: 'none', id: '1', title: 'Reading', pages: 6), pages: [for (final f in files) FilePage(f)]));
+}
 
 Future<void> pinch(WidgetTester t, Offset mid, double from, double to) async {
   final a = await t.startGesture(mid - Offset(from / 2, 0), pointer: 7);

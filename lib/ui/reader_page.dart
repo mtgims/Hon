@@ -253,6 +253,7 @@ class ReaderPageImage extends StatefulWidget {
   final String label;
   final Source? source;
   final void Function(ImageInfo info) onSize;
+  final VoidCallback onFailed;
   final VoidCallback onRetry;
 
   /// Finds what to say for a file that couldn't be read.
@@ -272,6 +273,7 @@ class ReaderPageImage extends StatefulWidget {
       required this.label,
       this.source,
       required this.onSize,
+      required this.onFailed,
       required this.onRetry,
       this.whyUnread,
       this.elsewhere = const [],
@@ -293,6 +295,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
   /// Why its file couldn't be read, once that's known.
   Object? _why;
   Future<void> _failed(Object e) async {
+    WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? widget.onFailed() : null);
     if (e is! FileSystemException) return;
     final why = await widget.whyUnread?.call(e);
     if (mounted) setState(() => _why = why);

@@ -68,6 +68,22 @@ Future<void> close(WidgetTester t) async {
 final failure = find.textContaining('Page 1:');
 
 void main() {
+  testWidgets('a page that never came is not the place; one that failed is', (t) async {
+    final src = await boot(t);
+    await show(t, [1]);
+    await show(t, []);
+    expect(app.history.of(chapter), isNull, reason: 'closed while the site was still being asked');
+
+    await show(t, [2]);
+    src.asked.last.completeError(SourceException('Gone', code: 'notFound'));
+    for (var i = 0; i < 40 && failure.evaluate().isEmpty; i++) {
+      await settle(t);
+    }
+    expect(failure, findsOneWidget);
+    await close(t);
+    expect(app.history.of(chapter)?.page, 0);
+  });
+
   testWidgets('opened again after it closed, a page is asked for anew and never shows the load that was left', (t) async {
     final src = await boot(t);
     await show(t, [1]);

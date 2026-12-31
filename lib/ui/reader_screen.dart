@@ -264,6 +264,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       ending: widget.ending,
       record: app.history.record,
       sizeOf: (c, i) => fileSizes[image(c, i)],
+      seen: _pageThere,
       runOn: () => app.settings.b('reader.runOn'))
     ..onPrepended = _prepended
     ..onReplaced = _replaced
@@ -565,7 +566,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         final size = _fileSize(c, i, info);
         info.dispose();
         _measured(c, i, size);
-      }, onError: (_, _) => _broken.add('${c.gallery.key}#$i'));
+      }, onError: (_, _) => _failedAt(c, i));
       stream.addListener(held);
       _ahead[provider] = (stream, held);
     }
@@ -600,6 +601,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (!reading.measured(c, i, size)) return;
     setState(() {});
     if (before != null) stripResized(before);
+    reading.arrived(c, i);
   }
 
   @override
@@ -795,7 +797,13 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   final _broken = <String>{};
 
   @override
-  bool _pageThere(ReadChapter c, int i) => c.session.heights.containsKey(i) || _broken.contains('${c.gallery.key}#$i');
+  bool _pageThere(ReadChapter c, int i) => c.session.heights.containsKey(i) || _broken.contains(ImageCacheDisk.pageKey(c.gallery, i));
+
+  void _failedAt(ReadChapter c, int i) {
+    if (!mounted) return;
+    _broken.add(ImageCacheDisk.pageKey(c.gallery, i));
+    reading.arrived(c, i);
+  }
 
   /// Whether pages show in pairs, which can be moved by one.
   @override
@@ -1028,6 +1036,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       label: '${i + 1}',
       source: app.sources[c.gallery.source],
       onSize: (info) => _measured(c, i, _fileSize(c, i, info)),
+      onFailed: () => _failedAt(c, i),
       onRetry: () => setState(() => retryTick[key] = (retryTick[key] ?? 0) + 1),
       whyUnread: c.pages == null ? null : (e) => app.library.whyUnread(c.gallery.seriesKey, e),
       elsewhere: c.pages == null ? elsewhere(c.gallery, app.sources) : const [],
