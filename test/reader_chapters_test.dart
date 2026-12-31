@@ -9,8 +9,9 @@ import 'package:hon/core/models.dart';
 import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/sources/source.dart';
-import 'package:hon/ui/kit/kit.dart' show chordLabel;
+import 'package:hon/ui/kit/kit.dart' show SidePanel, chordLabel;
 import 'package:hon/ui/reader_chapters.dart';
+import 'package:hon/ui/reader_page.dart' show ReaderPageImage;
 import 'package:hon/ui/reader_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -69,20 +70,127 @@ void main() {
     await settle(t);
   }
 
-  testWidgets('the button puts the chapters beside the page, which makes room, and takes them away', (t) async {
+  final button = find.byTooltip('Chapters'), page = find.byType(PageView);
+  Rect strip(WidgetTester t) => t.getRect(find.byType(ReaderPageImage).first);
+
+  for (final mode in ['ltr', 'webtoon']) {
+    testWidgets('the chapters open over the page, which stays as it is, under a button that stays put ($mode)', (t) async {
+      await open(t, beside: false, mode: mode);
+      if (mode == 'webtoon') {
+        await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await t.sendKeyEvent(LogicalKeyboardKey.minus);
+        await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await settle(t);
+      }
+      final was = strip(t);
+      await bars(t);
+      final at = t.getRect(button);
+      await t.tap(button);
+      await settle(t);
+      expect(row(30), findsOneWidget, reason: 'from the one being read');
+      expect(strip(t), was);
+      expect(t.getRect(button), at);
+      expect(t.getRect(panel).top, greaterThanOrEqualTo(at.bottom));
+      await t.tap(button);
+      await settle(t);
+      expect(panel, findsNothing);
+      expect(strip(t), was);
+    });
+  }
+
+  testWidgets('a click on the page or Escape closes the list, and neither turns the page or leaves', (t) async {
+    await open(t, beside: false, page: 2);
+    for (final close in [
+      () => t.tapAt(const Offset(1300, 430)),
+      () => t.sendKeyEvent(LogicalKeyboardKey.escape),
+    ]) {
+      await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await settle(t);
+      await t.tap(button);
+      await settle(t);
+      expect(panel, findsOneWidget);
+      await close();
+      await settle(t);
+      expect(panel, findsNothing);
+      expect(find.bySemanticsLabel('Page 3 of 4'), findsOneWidget);
+      if (button.evaluate().isNotEmpty) await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await settle(t);
+    }
+  });
+
+  testWidgets('a chapter picked over the page closes the list; the wheel over it leaves the page', (t) async {
+    await open(t, beside: false, page: 2);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    await t.tap(button);
+    await settle(t);
+    final wheel = TestPointer(7, PointerDeviceKind.mouse)..hover(t.getCenter(panel));
+    await t.sendEventToBinding(wheel.scroll(const Offset(0, 60)));
+    await settle(t);
+    expect(find.bySemanticsLabel('Page 3 of 4'), findsOneWidget);
+    await t.tap(row(31));
+    await settle(t);
+    expect(panel, findsNothing);
+    expect(app.history.of(chapter(31))?.page, 0);
+  });
+
+  testWidgets('kept open, the chapters go beside the page, and the button and the way back stay put', (t) async {
     await open(t, beside: false);
-    expect(panel, findsNothing);
-    await bars(t);
-    await t.tap(find.byTooltip('Chapters'));
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
     await settle(t);
-    expect(row(30), findsOneWidget, reason: 'from the one being read');
-    expect(t.getRect(panel).right, t.getRect(find.byType(PageView)).left);
-    expect(t.getRect(find.byType(PageView)).right, 1400);
+    final at = t.getRect(button), back = t.getRect(find.byType(BackButton));
+    await t.tap(button);
+    await settle(t);
+    await t.tap(find.byTooltip('Keep the chapter list open'));
+    await settle(t);
     expect(app.settings.b('reader.chapters'), isTrue);
-    await t.tap(find.byTooltip('Chapters'));
+    expect(t.getRect(panel).right, t.getRect(page).left);
+    expect(t.getRect(page).right, 1400);
+    expect(t.getRect(button), at);
+    expect(t.getRect(find.byType(BackButton)), back);
+    await t.tapAt(const Offset(850, 430));
     await settle(t);
+    expect(panel, findsOneWidget, reason: 'a click on the page leaves it');
+    await t.tap(find.byTooltip('Keep the chapter list open'));
+    await settle(t);
+    expect(t.getRect(page).left, 0);
+    expect(panel, findsOneWidget, reason: 'over the page again');
+  });
+
+  testWidgets('a strip with room beside it stays as wide with the chapters kept open', (t) async {
+    await open(t, beside: false, mode: 'webtoon');
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    for (var i = 0; i < 3; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.minus);
+      await settle(t);
+    }
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await settle(t);
+    final was = strip(t).width;
+    expect(was, lessThan(1000));
+    app.settings.set('reader.chapters', true);
+    await settle(t);
+    expect(strip(t).width, closeTo(was, .5));
+    app.settings.set('reader.chapters', false);
+    await settle(t);
+    expect(strip(t).width, closeTo(was, .5));
+  });
+
+  testWidgets('the settings open over the page too, in place of the chapters', (t) async {
+    await open(t, beside: false, mode: 'webtoon');
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    final was = strip(t);
+    await t.tap(button);
+    await settle(t);
+    await t.tap(find.byTooltip('Reader settings'));
+    await settle(t);
+    expect(find.byType(SidePanel), findsOneWidget);
     expect(panel, findsNothing);
-    expect(t.getRect(find.byType(PageView)).left, 0);
+    expect(strip(t), was);
+    await t.tapAt(const Offset(500, 430));
+    await settle(t);
+    expect(find.byType(SidePanel), findsNothing);
   });
 
   for (final mode in ['ltr', 'webtoon']) {

@@ -141,10 +141,14 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   /// Pages are drawn from their full size: zoomed in, once the zoom is there. A page decoded on
   /// the way would hold up its frames.
   bool sharp = false;
-  bool get bars => menu || edge;
+  bool get bars => menu || edge || panelOpen;
 
-  /// Computers show the reader's settings beside the page.
-  bool settingsOpen = false;
+  /// On computers: the reader's settings and the chapters, one of them at a time over the page.
+  bool settingsOpen = false, listOpen = false;
+  bool get panelOpen => settingsOpen && isDesktop(context) || _listOver;
+
+  /// The wheel turned over a panel.
+  bool wheelTaken = false;
   final settingsFocus = FocusNode();
 
   /// Auto-advance is on.
@@ -164,7 +168,10 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
 
   /// A chapter of a series, whose others can be read from here.
   bool get _ofSeries => widget.chapters != null;
-  bool get _besideOn => app.settings.b('reader.chapters');
+
+  /// The chapters stay beside the page, which makes room.
+  bool get _listKept => _ofSeries && app.settings.b('reader.chapters') && ReaderChapters.fits(context);
+  bool get _listOver => listOpen && !_listKept && ReaderChapters.fits(context);
 
   bool get glowing => app.settings.b('reader.glow');
   late final glows = Glows(this,
@@ -185,6 +192,10 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void _setMode(String m);
   void _toggleAuto();
   void _showSettings(bool on);
+  void _toggleList();
+  void _keepList();
+  void _closePanels();
+  Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at);
   Future<void> _pickChapter();
   void _stopAuto();
 
@@ -501,6 +512,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   /// Another chapter of the series, picked from its list. The last one picked wins.
+  @override
   Future<void> _readChapter(Gallery series, ChapterEntry e, Spot? at) async {
     _wanted = e;
     if (e.gallery.key == chapter.gallery.key) return at == chapterStart ? jumpTo(0) : null;
@@ -642,6 +654,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   /// Wheel turns pages; Ctrl + wheel is left to the zoom viewer.
   void _wheel(PointerSignalEvent e) {
+    if (wheelTaken) {
+      wheelTaken = false;
+      return;
+    }
     if (e is PointerScrollEvent && webtoon && ctrl) {
       if (e.scrollDelta.dy != 0) stripZoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
       return;
@@ -752,8 +768,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     // The panel's own controls take the keys while one of them is picked.
-    if (settingsOpen && e.logicalKey == LogicalKeyboardKey.escape) {
-      if (e is KeyDownEvent) _showSettings(false);
+    if (panelOpen && e.logicalKey == LogicalKeyboardKey.escape) {
+      if (e is KeyDownEvent) _closePanels();
       return KeyEventResult.handled;
     }
     if (settingsFocus.hasFocus) return KeyEventResult.ignored;
@@ -803,6 +819,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// tap still zooms, and puts the bars back as they were. A mouse's clicks act at once.
   @override
   void _tap(TapUpDetails d, {VoidCallback? zoom}) {
+    if (panelOpen) {
+      _closePanels();
+      return _setMenu(false);
+    }
     final touch = !isDesktop(context), at = _onScreen(d.globalPosition);
     // A page zoomed by touch is being panned, not turned.
     final a = zoomed && touch ? 'menu' : _actionAt(at);
@@ -860,8 +880,34 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   void _showSettings(bool on) {
-    setState(() => settingsOpen = on);
-    if (!on) _keys.requestFocus();
+    if (!on) return _closePanels();
+    setState(() {
+      settingsOpen = true;
+      listOpen = false;
+    });
+  }
+
+  @override
+  void _toggleList() {
+    final open = _listKept || _listOver;
+    if (_listKept) app.settings.set('reader.chapters', false);
+    if (open) return _closePanels();
+    setState(() {
+      listOpen = true;
+      settingsOpen = false;
+    });
+  }
+
+  @override
+  void _keepList() {
+    listOpen = _listKept;
+    app.settings.set('reader.chapters', !_listKept);
+  }
+
+  @override
+  void _closePanels() {
+    setState(() => settingsOpen = listOpen = false);
+    _keys.requestFocus();
   }
 
   /// Where on the reader a tap was: tap zones are the screen's, not a page's, which may be halfway
@@ -948,7 +994,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   String? _lastMode;
-  double _lastW = 0;
+  double _lastW = 0, _lastWindow = 0;
 
   @override
   Widget build(BuildContext context) {
@@ -958,29 +1004,28 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     return ListenableBuilder(
       listenable: app.settings,
       builder: (context, _) {
-        final chapters = _ofSeries && _besideOn && ReaderChapters.fits(context), settings = settingsOpen && isDesktop(context);
-        // Over the page where it would leave too little of it.
-        final room = MediaQuery.sizeOf(context).width - (chapters ? ReaderChapters.width : 0) - SidePanel.width >= 460;
+        final window = MediaQuery.sizeOf(context).width;
         return Scaffold(
         backgroundColor: background,
         body: Focus(
           autofocus: true,
           focusNode: _keys,
           onKeyEvent: _key,
-          child: Stack(children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (chapters) ReaderChapters(chapter.gallery, onRead: _readChapter),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (_listKept) ReaderChapters(chapter.gallery, onRead: _readChapter, onKeep: _keepList, bar: _barStart(context)),
             Expanded(key: _view, child: LayoutBuilder(builder: (context, box) {
             viewW = box.maxWidth;
             viewH = box.maxHeight;
             if (!isDesktop(context)) unawaited(_askBarRoom(box.biggest));
             final turned = webtoon && _lastW > 0 && _lastW != viewW;
+            if (turned && window == _lastWindow) stripRoom(_lastW);
             _lastW = viewW;
+            _lastWindow = window;
             if (webtoon && (reading.at > 0 || reading.within != null) && (!scroll.hasClients || turned)) {
               _placing = true;
               WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? stripToReading() : null);
             }
-            final hides = isDesktop(context) && !bars && !settingsOpen && app.settings.b('reader.hidePointer');
+            final hides = isDesktop(context) && !bars && app.settings.b('reader.hidePointer');
             return ValueListenableBuilder(
                 valueListenable: _resting,
                 builder: (_, resting, page) => MouseRegion(
@@ -1037,9 +1082,6 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                 ),
             ])));
           })),
-            if (settings && room) _settingsPanel(),
-          ]),
-          if (settings && !room) Positioned(top: 0, bottom: 0, right: 0, child: _settingsPanel()),
           ]),
         ),
       );

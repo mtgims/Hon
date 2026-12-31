@@ -89,6 +89,12 @@ mixin _StripView on _ReaderBase {
     wx = 0;
   }
 
+  /// The room beside the strip changed from [from] wide: narrower than the screen, it stays as wide
+  /// as it was while that fits.
+  void stripRoom(double from) {
+    if (wz < 1) wz = math.min(1, wz * from / viewW);
+  }
+
   void _onScroll() {
     if (!webtoon || !scroll.hasClients || _placing) return;
     _held = false;

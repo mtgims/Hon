@@ -42,13 +42,9 @@ mixin _ReaderBars on _ReaderBase {
           ),
       ];
 
-  /// Beside the page where there's room, else in a panel over it.
+  /// At the page's side where there's room, else in a panel over it.
   Widget _chaptersButton(BuildContext context) => ReaderChapters.fits(context)
-      ? IconButton(
-          tooltip: tr('Chapters'),
-          isSelected: _besideOn,
-          icon: const Icon(Icons.list),
-          onPressed: () => app.settings.set('reader.chapters', !_besideOn))
+      ? IconButton(tooltip: tr('Chapters'), isSelected: _listKept || _listOver, icon: const Icon(Icons.list), onPressed: _toggleList)
       : IconButton(tooltip: tr('Chapters'), icon: const Icon(Icons.list), onPressed: () => unawaited(_pickChapter()));
 
   List<Widget> touchBars(BuildContext context) {
@@ -263,15 +259,13 @@ mixin _ReaderBars on _ReaderBase {
     // Beside the chapters there may be room only for the icons.
     final named = viewW >= 760;
     return [
-    Positioned(
-      top: 0, left: 0, right: 0,
-      child: Material(
+    Positioned.fill(child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Material(
         color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
         child: SafeArea(
           bottom: false,
           child: Row(children: [
-            const BackButton(),
-            if (_ofSeries) _chaptersButton(context),
+            if (_listKept) const SizedBox(width: 16) else _barStart(context),
             Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
             MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: !named ? null : modeNames[mode], () => [
                   for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
@@ -302,10 +296,16 @@ mixin _ReaderBars on _ReaderBase {
           ]),
         ),
       ),
-    ),
-    Positioned(
-      bottom: 0, left: 0, right: 0,
-      child: Material(
+      // Between the bars, over the page: it stays as it is.
+      Expanded(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (_listOver)
+            _panel(ReaderChapters(chapter.gallery, onRead: _readChapter, onKeep: _keepList, onShown: _closePanels)),
+          const Spacer(),
+          if (settingsOpen) _panel(_settingsPanel()),
+        ]),
+      ),
+      Material(
         color: Theme.of(context).colorScheme.surface.withValues(alpha: .94),
         child: SafeArea(
           top: false,
@@ -319,9 +319,15 @@ mixin _ReaderBars on _ReaderBase {
           ]),
         ),
       ),
-    ),
+    ])),
       ];
   }
+
+  /// The way back and the chapter list: in the same place with the list open, kept open or closed.
+  Widget _barStart(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [const BackButton(), if (_ofSeries) _chaptersButton(context)]);
+
+  /// What the wheel does over it is its own.
+  Widget _panel(Widget child) => Listener(onPointerSignal: (_) => wheelTaken = true, child: child);
 
   /// Applied as they change, on computers.
   Widget _settingsPanel() => Focus(

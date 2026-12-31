@@ -1600,15 +1600,13 @@ Future<void> tourPages(Audit a) async {
 
   root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages, chapters: (_, _) async => null)));
   await settle(t, 6);
-  if (!ReaderChapters.fits(t.element(find.byType(ReaderScreen)))) {
-    await t.tapAt(t.getCenter(find.byType(PageView)));
-    await settle(t, 4);
-    await t.tap(find.byTooltip(tr('Chapters')).hitTestable());
-    await settle(t, 6);
-    await a.check('Reader › chapters over the page');
-    root.pop();
-    await settle(t);
-  }
+  await t.tapAt(t.getCenter(find.byType(PageView)));
+  await settle(t, 4);
+  await t.tap(find.byTooltip(tr('Chapters')).hitTestable());
+  await settle(t, 6);
+  await a.check('Reader › chapters over the page');
+  ReaderChapters.fits(t.element(find.byType(ReaderScreen))) ? await t.tapAt(t.getCenter(find.byType(PageView))) : root.pop();
+  await settle(t);
   root.pop();
   await settle(t);
 

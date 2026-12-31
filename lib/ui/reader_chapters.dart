@@ -14,35 +14,10 @@ import 'picked_series.dart' show CoverAccent;
 import 'tokens.dart';
 import 'widgets.dart' show Watch;
 
-/// Beside the page on a desktop: the series being read, its chapters from [chapter] on, and a
-/// click to read another.
+/// At the page's left on a desktop: the series being read, its chapters from [chapter] on, and a
+/// click to read another. Over the page, or beside it when kept open.
 class ReaderChapters extends StatelessWidget {
-  const ReaderChapters(this.chapter, {super.key, required this.onRead});
-
-  /// The one being read.
-  final Gallery chapter;
-
-  /// Done once the chapter shows; what it throws is said here.
-  final Future<void> Function(Gallery series, ChapterEntry e, Spot? at) onRead;
-
-  static const width = 300.0;
-
-  static bool fits(BuildContext context) => isDesktop(context) && MediaQuery.sizeOf(context).width >= 800;
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette(context);
-    return Container(
-      width: width,
-      decoration: BoxDecoration(color: p.page, border: BorderDirectional(end: BorderSide(color: p.border))),
-      child: ReaderChapterList(chapter, onRead: onRead),
-    );
-  }
-}
-
-/// The series being read and its chapters, to read another: beside the page, or in a panel over it.
-class ReaderChapterList extends StatefulWidget {
-  const ReaderChapterList(this.chapter, {super.key, required this.onRead, this.onShown});
+  const ReaderChapters(this.chapter, {super.key, required this.onRead, required this.onKeep, this.onShown, this.bar});
 
   /// The one being read.
   final Gallery chapter;
@@ -52,6 +27,56 @@ class ReaderChapterList extends StatefulWidget {
 
   /// The chapter picked last shows.
   final VoidCallback? onShown;
+
+  /// Beside the page from now on, or over it again.
+  final VoidCallback onKeep;
+
+  /// Beside the page: the start of the reader's top bar, which stays where it was.
+  final Widget? bar;
+
+  static const width = 300.0;
+
+  static bool fits(BuildContext context) => isDesktop(context) && MediaQuery.sizeOf(context).width >= 800;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), kept = bar != null;
+    final keep = IconButton(
+      tooltip: tr('Keep the chapter list open'),
+      isSelected: kept,
+      icon: const Icon(Icons.push_pin_outlined, size: 20),
+      selectedIcon: const Icon(Icons.push_pin, size: 20),
+      onPressed: onKeep,
+    );
+    return Container(
+      width: width,
+      decoration: BoxDecoration(color: p.page, border: BorderDirectional(end: BorderSide(color: p.border))),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          ?bar,
+          Expanded(child: ReaderChapterList(chapter, onRead: onRead, onShown: onShown, action: keep)),
+        ]),
+      ),
+    );
+  }
+}
+
+/// The series being read and its chapters, to read another: beside the page, or in a panel over it.
+class ReaderChapterList extends StatefulWidget {
+  const ReaderChapterList(this.chapter, {super.key, required this.onRead, this.onShown, this.action});
+
+  /// The one being read.
+  final Gallery chapter;
+
+  /// Done once the chapter shows; what it throws is said here.
+  final Future<void> Function(Gallery series, ChapterEntry e, Spot? at) onRead;
+
+  /// The chapter picked last shows.
+  final VoidCallback? onShown;
+
+  /// After the series' name.
+  final Widget? action;
 
   @override
   State<ReaderChapterList> createState() => _ReaderChapterListState();
@@ -160,6 +185,7 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
                       builder: (context, _) => TitleText(displayTitle(s), maxLines: 3, style: text.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
                     ),
                   ),
+                  ?widget.action,
                 ]),
               ),
               if (_error case final e?)
