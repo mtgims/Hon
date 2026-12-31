@@ -156,6 +156,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // With a keyboard, Android would outline the whole app as the focused control.
+        if (Build.VERSION.SDK_INT >= 26) findViewById<View>(FLUTTER_VIEW_ID)?.defaultFocusHighlightEnabled = false
         // Android 15+ always draws behind the system bars; 14 and older only when asked, else the
         // gesture bar sits on a band of its own. Here, not from Dart: the engine can run before
         // this window exists, and the first frame is already laid out behind them.
