@@ -20,7 +20,6 @@ class SaveFile(private val activity: Activity, private val pickFiles: PickFiles)
 
     fun register(messenger: BinaryMessenger) {
         pickFiles.register(messenger)
-        shareFile.clear()
         MethodChannel(messenger, "hon/files").setMethodCallHandler { call, result ->
             when (call.method) {
                 "save" -> {}

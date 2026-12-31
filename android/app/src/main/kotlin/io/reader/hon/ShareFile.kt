@@ -2,6 +2,7 @@ package io.reader.hon
 
 import android.app.Activity
 import android.content.ClipData
+import android.content.Context
 import android.content.Intent
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.MethodCall
@@ -14,14 +15,10 @@ class ShareProvider : FileProvider()
 /**
  * Sends a file to another app through Android's share sheet (lib/platform/save_file.dart). The
  * other app reads it from the cache through a FileProvider that reaches only [DIR], for as long as
- * it likes, so the copies go when Hon next starts.
+ * it likes, so the copies go when Hon's process next starts, not its window.
  */
 class ShareFile(private val activity: Activity) {
     private val dir = File(activity.cacheDir, DIR)
-
-    fun clear() {
-        Thread { dir.deleteRecursively() }.start()
-    }
 
     fun share(call: MethodCall, result: MethodChannel.Result) {
         val name = File(call.argument<String>("name") ?: "page").name
@@ -51,5 +48,10 @@ class ShareFile(private val activity: Activity) {
 
     companion object {
         private const val DIR = "share"
+
+        fun clear(context: Context) {
+            val dir = File(context.cacheDir, DIR)
+            Thread { dir.deleteRecursively() }.start()
+        }
     }
 }

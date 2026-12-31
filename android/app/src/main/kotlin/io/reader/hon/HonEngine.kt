@@ -27,6 +27,7 @@ object HonEngine {
         app = context.applicationContext
         // Pages a site needs run without a window too; the window swaps in its own while open.
         withoutWindow(e)
+        ShareFile.clear(app)
         EventChannel(e.dartExecutor.binaryMessenger, "hon/battery").setStreamHandler(Battery(app))
         channel = MethodChannel(e.dartExecutor.binaryMessenger, "hon/background").apply {
             setMethodCallHandler { call, result ->

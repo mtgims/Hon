@@ -64,6 +64,26 @@ void main() {
     expect(inRow('Ready', find.byType(ProgressBar)), findsNothing);
   });
 
+  testWidgets('sites that need the user leave the list its room however many, and stay when the filter lists nothing', (t) async {
+    await open(t, size: const Size(940, 640));
+    for (var i = 0; i < 12; i++) {
+      app.downloads
+        ..tasks.add(DlTask(Gallery(source: 'site$i', id: '1', title: 'Behind $i', pages: 3)))
+        ..needs('site$i', 'login');
+    }
+    await t.pump();
+    expect(t.takeException(), isNull);
+    expect(row('Series').hitTestable(), findsOneWidget);
+    expect(find.text('site0 needs a sign-in').hitTestable(), findsOneWidget);
+    app.downloads.tasks.removeWhere((x) => x.status == DlStatus.failed);
+    await t.tap(find.text('All'));
+    await t.pumpAndSettle();
+    await t.tap(find.textContaining('Failed').last);
+    await t.pumpAndSettle();
+    expect(find.text('No downloads here'), findsOneWidget);
+    expect(find.text('site0 needs a sign-in'), findsOneWidget);
+  });
+
   testWidgets('its buttons pause, resume, try again and remove', (t) async {
     await open(t);
     await t.tap(inRow('Waits', find.byTooltip('Pause')));

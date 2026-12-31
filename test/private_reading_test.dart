@@ -8,6 +8,21 @@ import 'reading_mode_test.dart' show start;
 import 'touch_test.dart' show reader;
 
 void main() {
+  testWidgets('a computer shows it as a button that turns it off', (t) async {
+    await start(t);
+    t.view.physicalSize = const Size(1400, 900);
+    app.settings
+      ..set('ui.layout', 'desktop')
+      ..private = true;
+    await t.pumpWidget(const MaterialApp(home: Scaffold(body: HistoryScreen())));
+    await t.pump();
+    expect(find.text('Turn off private reading'), findsOneWidget);
+    await t.tap(find.text('Turn off private reading'));
+    await t.pump();
+    expect(app.settings.private, isFalse);
+    expect(find.text('Turn off private reading'), findsNothing);
+  });
+
   testWidgets("turned on in History's menu, History and the reader say so, and pages turned are not kept", (t) async {
     await start(t);
     await t.pumpWidget(const MaterialApp(home: HistoryScreen()));

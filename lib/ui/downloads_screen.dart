@@ -199,12 +199,15 @@ class _QueueScreenState extends State<_QueueScreen> {
             header: header == null ? null : _header,
             compact: [filter()],
             body: desk
-                ? l.isEmpty
-                    ? EmptyState(Icons.download_outlined, tr('No downloads here'))
-                    : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                        if (wanting.isNotEmpty) Padding(padding: const EdgeInsets.fromLTRB(24, 12, 24, 4), child: Column(spacing: Gaps.min, children: wanting)),
-                        Expanded(child: _Table(l, width - 48, pick: _pick, selection: _selection)),
-                      ])
+                ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    // Many sites scroll by themselves, or they would leave the list no room.
+                    if (wanting.isNotEmpty)
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 220),
+                        child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(24, 12, 24, 4), child: Column(spacing: Gaps.min, children: wanting)),
+                      ),
+                    Expanded(child: l.isEmpty ? EmptyState(Icons.download_outlined, tr('No downloads here')) : _Table(l, width - 48, pick: _pick, selection: _selection)),
+                  ])
                 // Same list empty or not, so the header (and its switch) keeps its parent.
                 : ListView.separated(
                     padding: withBarRoom(context, const EdgeInsets.only(bottom: 12)),
