@@ -11,6 +11,7 @@ import 'package:hon/core/downloads.dart';
 import 'package:hon/core/query.dart' show SearchQuery;
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
+import 'package:hon/platform/extension_home.dart';
 import 'package:hon/platform/shared_storage.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
@@ -25,7 +26,7 @@ void main() {
   testWidgets('a download ends with the screen off, past the time Android gives a service', (t) async {
     final site = await FakeSite.start(), dir = await Directory.systemTemp.createTemp('hon_e2e');
     App.testCatalogue = site.catalogueFor;
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), extensionHome: openExtensionHome, storage: sharedStorage());
     await startHon(a);
     await t.pump();
     // Five chapters of four pages: two minutes, with no answer that takes long.
@@ -75,7 +76,7 @@ void main() {
   testWidgets('Android ending the job that keeps Hon going fails no chapter, and they go on once it starts again', (t) async {
     final site = await FakeSite.start(), dir = await Directory.systemTemp.createTemp('hon_e2e');
     App.testCatalogue = site.catalogueFor;
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), extensionHome: openExtensionHome, storage: sharedStorage());
     await startHon(a);
     await t.pump();
     site.pace = const Duration(seconds: 2);

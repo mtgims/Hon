@@ -10,6 +10,7 @@ import 'package:hon/core/downloads.dart';
 import 'package:hon/core/query.dart' show SearchQuery;
 import 'package:hon/core/secrets.dart';
 import 'package:hon/main.dart' show startHon;
+import 'package:hon/platform/extension_home.dart';
 import 'package:hon/platform/shared_storage.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:path/path.dart' as p;
@@ -22,7 +23,7 @@ void main() {
   testWidgets('automatic downloads wait on mobile data and go on with Wi-Fi', (t) async {
     final site = await FakeSite.start(), dir = await Directory.systemTemp.createTemp('hon_e2e');
     App.testCatalogue = site.catalogueFor;
-    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), storage: sharedStorage());
+    final a = await App.create(dataDir: p.join(dir.path, 'data'), libraryDir: p.join(dir.path, 'Library'), secrets: Secrets(null), extensionHome: openExtensionHome, storage: sharedStorage());
     await startHon(a);
     await t.pump();
     final repo = await a.extensions.preview(site.repoUrl);
