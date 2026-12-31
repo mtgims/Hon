@@ -350,6 +350,133 @@ class _NextTo extends SingleChildLayoutDelegate {
 /// Not `Navigator.canPop`: that's also true for a page showing behind one being swiped away.
 bool hasPageBelow(BuildContext context) => ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
 
+/// For a list over what stays in sight. On phones a sheet over the lower part of the screen, which a
+/// pull makes taller, or a panel at the end of one held sideways; elsewhere as [showPanel].
+/// [builder]'s list takes the controller it's given.
+Future<T?> showListPanel<T>(BuildContext context, {required Widget Function(BuildContext, ScrollController?) builder}) {
+  if (isDesktop(context) || isTablet(context)) return showPanel<T>(context, builder: (c) => builder(c, null));
+  final view = MediaQuery.sizeOf(context);
+  if (view.width > view.height) {
+    return showDialog<T>(
+      animationStyle: Motion.popup,
+      context: context,
+      useRootNavigator: true,
+      useSafeArea: false,
+      builder: (c) => Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: SizedBox(
+          width: SidePanel.width + MediaQuery.paddingOf(c).right,
+          height: double.infinity,
+          child: Material(
+            color: Palette(c).s.surfaceContainerLow,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: const BorderRadiusDirectional.horizontal(start: Radius.circular(Radii.xl)),
+            child: SafeArea(left: false, minimum: const EdgeInsets.only(top: 12), child: builder(c, null)),
+          ),
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<T>(
+    sheetAnimationStyle: Motion.popup,
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    // The sheet moves by itself.
+    enableDrag: false,
+    backgroundColor: Colors.transparent,
+    elevation: 0,
+    builder: (_) => _PulledSheet(builder),
+  );
+}
+
+class _PulledSheet extends StatefulWidget {
+  const _PulledSheet(this.builder);
+  final Widget Function(BuildContext, ScrollController?) builder;
+
+  @override
+  State<_PulledSheet> createState() => _PulledSheetState();
+}
+
+class _PulledSheetState extends State<_PulledSheet> {
+  static const _gone = .25, _low = .6, _tall = .94, _fling = 300.0;
+  final _sheet = DraggableScrollableController();
+
+  @override
+  void dispose() {
+    _sheet.dispose();
+    super.dispose();
+  }
+
+  void _to(double size) {
+    size == _gone ? Navigator.pop(context) : unawaited(Motion.sheet(_sheet, size));
+  }
+
+  void _pulled(DragUpdateDetails d) => _sheet.jumpTo((_sheet.size - _sheet.pixelsToSize(d.delta.dy)).clamp(_gone + .01, _tall));
+
+  void _let(DragEndDetails d) {
+    final v = d.primaryVelocity ?? 0, now = _sheet.size;
+    if (v.abs() > _fling) return _to(v < 0 ? _tall : now > _low + .02 ? _low : _gone);
+    _to([_gone, _low, _tall].reduce((a, b) => (a - now).abs() <= (b - now).abs() ? a : b));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette(context), ios = iosStyle(context);
+    const inset = Glass.inset * 2;
+    return DraggableScrollableSheet(
+      controller: _sheet,
+      expand: false,
+      initialChildSize: _low,
+      minChildSize: _gone,
+      maxChildSize: _tall,
+      snap: true,
+      snapSizes: const [_low],
+      builder: (c, scroll) => Padding(
+        padding: ios ? const EdgeInsets.fromLTRB(inset, 0, inset, inset) : EdgeInsets.zero,
+        child: Material(
+          color: p.s.surfaceContainerLow,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(
+              borderRadius: ios ? BorderRadius.circular(Radii.sheet) : const BorderRadius.vertical(top: Radius.circular(Radii.xl))),
+          child: GestureDetector(
+            excludeFromSemantics: true,
+            onVerticalDragUpdate: _pulled,
+            onVerticalDragEnd: _let,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              AnimatedBuilder(
+                animation: _sheet,
+                builder: (_, _) {
+                  final tall = _sheet.isAttached && _sheet.size > (_low + _tall) / 2;
+                  return Semantics(
+                    button: true,
+                    label: tall ? tr('Make shorter') : tr('Make taller'),
+                    child: InkWell(
+                      onTap: () => _to(tall ? _low : _tall),
+                      child: SizedBox(
+                        height: 48,
+                        child: Center(
+                          child: Container(
+                            width: 36,
+                            height: 5,
+                            decoration: ShapeDecoration(color: p.s.onSurface.withValues(alpha: .3), shape: const StadiumBorder()),
+                          ),
+                        ),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              Expanded(child: widget.builder(c, scroll)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Bottom sheet on phones. On tablets a centered card, since a stretched sheet is hard to reach. A
 /// window of at most [window] on computers, which have no sheets.
 Future<T?> showPanel<T>(BuildContext context,

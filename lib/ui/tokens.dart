@@ -115,6 +115,11 @@ abstract final class Motion {
     on ? await c.animateTo(to, duration: d, curve: Curves.easeOut) : c.jumpTo(to);
   }
 
+  static Future<void> sheet(DraggableScrollableController c, double to, {Duration d = medium}) async {
+    if (!c.isAttached) return;
+    on ? await c.animateTo(to, duration: d, curve: Curves.easeOut) : c.jumpTo(to);
+  }
+
   static Future<void> page(PageController c, int to, {Duration d = medium}) async {
     if (!c.hasClients) return;
     on ? await c.animateToPage(to, duration: d, curve: Curves.easeOut) : c.jumpToPage(to);

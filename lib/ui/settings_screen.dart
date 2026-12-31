@@ -110,7 +110,14 @@ Map<String, String> choicesOf(Opt o) {
 /// Value, control and reset button.
 class OptTile extends StatelessWidget {
   final Opt o;
-  const OptTile(this.o, {super.key});
+
+  /// A choice kept somewhere else, as one title's own: what it is now, and what a pick does.
+  final (String, ValueChanged<String>)? own;
+  const OptTile(this.o, {super.key, this.own});
+
+  String get _choice => own?.$1 ?? app.settings.s(o.key);
+  void _choose(String v) => own != null ? own!.$2(v) : app.settings.set(o.key, v);
+  bool get _changed => own == null && !app.settings.isDefault(o.key);
 
   @override
   Widget build(BuildContext context) => o.key == 'dl.dir' && app.folder.storage != null
@@ -120,7 +127,7 @@ class OptTile extends StatelessWidget {
   Widget _build(BuildContext context) {
     final s = app.settings, desk = isDesktop(context);
     if (!desk) return _touch(context);
-    final reset = s.isDefault(o.key)
+    final reset = !_changed
         ? null
         : IconButton(icon: const Icon(Icons.undo, size: 17), padding: EdgeInsets.zero, tooltip: tr('Reset to default'), onPressed: () => s.set(o.key, null));
     Widget row(Widget control, {VoidCallback? onTap, bool wide = false, String? help}) => FieldRow(
@@ -164,11 +171,11 @@ class OptTile extends StatelessWidget {
         return row(
           wide: true,
           DropdownButtonFormField<String>(
-            key: ValueKey(s.s(o.key)),
-            initialValue: s.s(o.key),
+            key: ValueKey(_choice),
+            initialValue: _choice,
             isExpanded: true,
             items: [for (final e in choicesOf(o).entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
-            onChanged: (v) => s.set(o.key, v),
+            onChanged: (v) => v == null ? null : _choose(v),
           ),
         );
       case SType.color:
@@ -228,7 +235,7 @@ class OptTile extends StatelessWidget {
 extension on OptTile {
   Widget _touch(BuildContext context) {
     final s = app.settings, p = Palette(context), text = Theme.of(context).textTheme, k = o.key;
-    final changed = !s.isDefault(k);
+    final changed = _changed;
     final reset = IconButton(icon: const Icon(Icons.undo, size: 20), tooltip: tr('Reset to default'), onPressed: () => s.set(k, null));
     final help = Padding(padding: const EdgeInsets.only(top: 3), child: Text(o.hint, style: text.bodySmall?.copyWith(color: p.muted)));
     Widget row({String? title, String value = '', Widget? trailing, Widget? below, VoidCallback? onTap, bool onTitleLine = false}) => InkWell(
@@ -277,11 +284,11 @@ extension on OptTile {
           below: OptSlider(o),
         );
       case SType.choice:
-        final label = choicesOf(o)[s.s(k)] ?? s.s(k);
+        final label = choicesOf(o)[_choice] ?? _choice;
         final arrow = choiceArrow(context);
         void pick() => showActions(context, [
               MenuAct.header(o.label),
-              for (final e in choicesOf(o).entries) MenuAct(e.value, () => s.set(k, e.key), checked: s.s(k) == e.key),
+              for (final e in choicesOf(o).entries) MenuAct(e.value, () => _choose(e.key), checked: _choice == e.key),
             ]);
         return LayoutBuilder(builder: (context, box) {
           double width(String t, TextStyle? st) => measureText(context, t, st, maxLines: 1).width;

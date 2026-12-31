@@ -367,6 +367,26 @@ mixin _ReaderBars on _ReaderBase {
   /// What the wheel does over it is its own.
   Widget _panel(Widget child) => Listener(onPointerSignal: (_) => wheelTaken = true, child: child);
 
+  /// What the title being read has of its own, then what all share; without those that do nothing
+  /// in its reading mode.
+  List<Widget> _settings() {
+    final s = app.settings, g = widget.gallery;
+    Widget own(String key, String now, ValueChanged<String> pick) => OptTile(opt(key), key: ValueKey('own $key'), own: (now, pick));
+    return [
+      Section(title: tr('This title'), children: [
+        own('reader.mode', mode, _setMode),
+        if (!webtoon) ...[
+          own('reader.fit', fit, (v) => s.pickFit(g, v)),
+          own('reader.double', s.pagesFor(g), (v) => s.pickPages(g, v)),
+        ],
+      ]),
+      OptList('Reader', title: tr('All titles'), except: webtoon ? _paged : _strip),
+    ];
+  }
+
+  static const _paged = {'reader.double', 'reader.coverAlone', 'reader.joinStrips', 'reader.fit', 'reader.wholePage', 'reader.keepZoom', 'reader.wheel'};
+  static const _strip = {'reader.gap', 'reader.maxWidth', 'reader.wideFull', 'reader.stripSteady', 'reader.autoSmooth'};
+
   /// Applied as they change, on computers.
   Widget _settingsPanel() => Focus(
         focusNode: settingsFocus,
@@ -377,31 +397,26 @@ mixin _ReaderBars on _ReaderBase {
           child: SidePanel(
             title: tr('Reader settings'),
             onClose: () => _showSettings(false),
-            child: ListView(primary: false, padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: const [OptList('Reader')]),
+            child: ListView(primary: false, padding: const EdgeInsets.fromLTRB(16, 4, 16, 24), children: _settings()),
           ),
         ),
       );
 
   /// Applied as they change, on phones and tablets.
-  void _sheet() => showPanel<void>(
+  void _sheet() => showListPanel<void>(
         context,
-        heightFactor: .62,
-        maxWidth: 640,
-        handle: true,
-        builder: (c) => Padding(
+        builder: (c, scroll) => Padding(
           padding: EdgeInsets.only(top: isTablet(c) ? 16 : 0),
           child: ListenableBuilder(
             listenable: app.settings,
-            builder: (c, _) => ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
-              OptList('Reader', title: tr('Reader settings')),
-            ]),
+            builder: (c, _) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: _settings()),
           ),
         ),
       );
 
 }
 
-/// A button that does more while it's held down.
+/// A button that repeats while it's held down, as a key does.
 class HeldButton extends StatefulWidget {
   const HeldButton({super.key, required this.tooltip, required this.icon, required this.onPressed, required this.onHeld});
   final String tooltip;
@@ -416,6 +431,17 @@ class HeldButton extends StatefulWidget {
 
 class _HeldButtonState extends State<HeldButton> {
   Timer? _again;
+  bool _repeated = false; // so letting go is no press of its own
+
+  void _down(PointerDownEvent e) {
+    _stop();
+    _repeated = false;
+    if (e.buttons != kPrimaryButton) return;
+    _again = Timer(kLongPressTimeout, () {
+      _repeated = true;
+      _again = Timer.periodic(const Duration(milliseconds: 50), (_) => widget.onHeld());
+    });
+  }
 
   void _stop([PointerEvent? _]) => _again?.cancel();
 
@@ -427,15 +453,15 @@ class _HeldButtonState extends State<HeldButton> {
 
   @override
   Widget build(BuildContext context) => Listener(
+        onPointerDown: _down,
         onPointerUp: _stop,
         onPointerCancel: _stop,
         child: IconButton(
           tooltip: widget.tooltip,
           icon: widget.icon,
-          onPressed: widget.onPressed,
-          onLongPress: () {
-            _stop();
-            _again = Timer.periodic(const Duration(milliseconds: 50), (_) => widget.onHeld());
+          onPressed: () {
+            if (!_repeated) widget.onPressed();
+            _repeated = false;
           },
         ),
       );

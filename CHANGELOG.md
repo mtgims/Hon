@@ -100,6 +100,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Reader settings on computers.** A button in the reader's bar opens them beside the page, so you see each change as you make it.
 
 ### Changed
+- **Reader settings for this title.** They start with the reading mode of what you're reading, and leave out what does nothing in that mode. On phones they and the chapters cover less of the page, and can be pulled taller.
 - **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
 - **One row per series in Updates.** New chapters of a series found the same day share a row: “Chapters 91–100”. Tap it to read the first unread one, or the arrow to see each. Turn it off in Settings › Library.
 - **Manga opens right to left.** Hon goes by the title's kind. If you had changed Reading mode, manga keeps it. Change it for one title in the reader, or for all in Settings › Reader › Reading mode for manga.

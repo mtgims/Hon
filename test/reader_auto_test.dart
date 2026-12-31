@@ -191,7 +191,7 @@ void main() {
       await calm(t);
       expect(t.takeException(), isNull);
       expect(find.text('Reader settings'), findsOneWidget);
-      expect(find.text('Page fit'), findsOneWidget);
+      expect(find.text('This title'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
       expect(t.getRect(find.byType(Scrollable).first).width, width, reason: 'over the page, which stays as it is');
       final panel = t.getRect(find.byType(SidePanel)), button = t.getRect(find.byTooltip('Reader settings'));

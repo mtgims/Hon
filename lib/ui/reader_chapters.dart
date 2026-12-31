@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
@@ -64,7 +65,7 @@ class ReaderChapters extends StatelessWidget {
 
 /// The series being read and its chapters, to read another: beside the page, or in a panel over it.
 class ReaderChapterList extends StatefulWidget {
-  const ReaderChapterList(this.chapter, {super.key, required this.onRead, this.onShown, this.action});
+  const ReaderChapterList(this.chapter, {super.key, required this.onRead, this.onShown, this.action, this.scroll});
 
   /// The one being read.
   final Gallery chapter;
@@ -78,13 +79,20 @@ class ReaderChapterList extends StatefulWidget {
   /// After the series' name.
   final Widget? action;
 
+  /// The sheet's it is in.
+  final ScrollController? scroll;
+
   @override
   State<ReaderChapterList> createState() => _ReaderChapterListState();
 }
 
 class _ReaderChapterListState extends State<ReaderChapterList> {
   Gallery? _series;
-  ScrollController? _scroll;
+  ScrollController? _own;
+  ScrollController? get _scroll => widget.scroll ?? _own;
+
+  /// A sheet's list starts at its top: it shows once it is where it opens.
+  bool _placed = false;
 
   /// The chapter clicked, until it shows or can't.
   (ChapterEntry, Spot?)? _opening;
@@ -101,8 +109,9 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
     super.didUpdateWidget(old);
     if (old.chapter.seriesKey != widget.chapter.seriesKey) {
       _series = null;
-      _scroll?.dispose();
-      _scroll = null;
+      _own?.dispose();
+      _own = null;
+      _placed = false;
       unawaited(_load());
     } else if (old.chapter.key != widget.chapter.key) {
       if (_error != null) _error = _opening = null;
@@ -112,7 +121,7 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
 
   @override
   void dispose() {
-    _scroll?.dispose();
+    _own?.dispose();
     super.dispose();
   }
 
@@ -130,6 +139,13 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
 
   /// At the top when the row [at] shows there.
   static double _opensAt(double at, double high) => at + 60 <= high ? 0 : at - high / 3;
+
+  void _place(double to) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final c = widget.scroll;
+        if (!mounted || _placed || c == null || !c.hasClients) return;
+        c.jumpTo(math.min(to, c.position.maxScrollExtent));
+        setState(() => _placed = true);
+      });
 
   /// Read on into another chapter: its row comes into view, when it isn't.
   void _follow() {
@@ -172,7 +188,7 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
             item: item,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+                padding: EdgeInsets.fromLTRB(16, widget.scroll == null ? 16 : 0, 16, 12),
                 child: Row(children: [
                   ClipRRect(
                     borderRadius: BorderRadius.circular(Radii.sm),
@@ -207,16 +223,24 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
                   short: true,
                   child: TopFade(
                     child: LayoutBuilder(
-                      builder: (context, box) => CustomScrollView(
-                        controller: _scroll ??= ScrollController(initialScrollOffset: _opensAt(_rowAt(context, s) ?? 0, box.maxHeight)),
-                        primary: false,
-                        slivers: [
-                          SliverPadding(
-                            padding: const EdgeInsets.fromLTRB(12, 4, 8, 0),
-                            sliver: ChapterList(s, now: widget.chapter.key, onRead: (e, at) => unawaited(_read(s, e, at))),
+                      builder: (context, box) {
+                        double opens() => _opensAt(_rowAt(context, s) ?? 0, box.maxHeight);
+                        final sheet = widget.scroll != null;
+                        if (sheet && !_placed) _place(opens());
+                        return Opacity(
+                          opacity: sheet && !_placed ? 0 : 1,
+                          child: CustomScrollView(
+                            controller: widget.scroll ?? (_own ??= ScrollController(initialScrollOffset: opens())),
+                            primary: false,
+                            slivers: [
+                              SliverPadding(
+                                padding: const EdgeInsets.fromLTRB(12, 4, 8, 0),
+                                sliver: ChapterList(s, now: widget.chapter.key, onRead: (e, at) => unawaited(_read(s, e, at))),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ),

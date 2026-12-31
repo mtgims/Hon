@@ -24,7 +24,7 @@ import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
-import 'settings_screen.dart' show OptList, readerActions;
+import 'settings_screen.dart' show OptList, OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
@@ -489,12 +489,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   Future<void> _pickChapter() async {
     final mine = _wanted = Object();
-    await showPanel<void>(
+    await showListPanel<void>(
       context,
-      handle: true,
-      builder: (panel) => ListenableBuilder(
+      builder: (panel, scroll) => ListenableBuilder(
         listenable: reading,
-        builder: (_, _) => ReaderChapterList(chapter.gallery, onRead: _readChapter, onShown: () {
+        builder: (_, _) => ReaderChapterList(chapter.gallery, scroll: scroll, onRead: _readChapter, onShown: () {
           Navigator.pop(panel);
           _setMenu(false);
         }),

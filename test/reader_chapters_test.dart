@@ -342,6 +342,51 @@ void main() {
     expect(t.state<ScrollableState>(find.descendant(of: list, matching: find.byType(Scrollable)).first).position.pixels, 0);
   });
 
+  testWidgets('on a phone the list leaves the page in sight, a pull makes it taller, and one down closes it', (t) async {
+    await open(t, layout: 'touch', size: const Size(390, 844), at: 20);
+    Future<void> show() async {
+      await t.tapAt(const Offset(195, 422));
+      await settle(t);
+      await t.tap(find.byTooltip('Chapters').hitTestable());
+      await settle(t);
+    }
+
+    await show();
+    final handle = find.bySemanticsLabel(RegExp('^Make (taller|shorter)'));
+    double top() => t.getRect(handle).top;
+    expect(top(), closeTo(844 * .4, 1));
+    expect(over(20).hitTestable(), findsOneWidget);
+    await t.drag(handle, const Offset(0, -200));
+    await settle(t);
+    expect(top(), lessThan(80));
+    await t.tap(handle);
+    await settle(t);
+    expect(top(), closeTo(844 * .4, 1), reason: 'without a pull too');
+    await t.drag(handle, const Offset(0, 300));
+    await settle(t);
+    expect(list, findsNothing);
+    await t.tapAt(const Offset(195, 422));
+    await settle(t);
+    await show();
+    await t.drag(find.descendant(of: list, matching: find.text('Book')), const Offset(0, -200));
+    await settle(t);
+    expect(top(), lessThan(80), reason: 'by the name above the list too');
+    await t.tapAt(const Offset(195, 10));
+    await settle(t);
+    expect(list, findsNothing);
+  });
+
+  testWidgets('on a phone held sideways the list is at its side, the height of the screen', (t) async {
+    await open(t, layout: 'touch', size: const Size(844, 390));
+    await t.tapAt(const Offset(422, 195));
+    await settle(t);
+    await t.tap(find.byTooltip('Chapters').hitTestable());
+    await settle(t);
+    expect(t.getRect(list).left, greaterThan(422));
+    expect(t.getRect(list).height, greaterThan(360));
+    expect(over(30).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('a chapter still on its way when the list is closed is not shown', (t) async {
     await open(t, layout: 'touch', size: const Size(390, 844));
     await t.tapAt(const Offset(195, 422));
