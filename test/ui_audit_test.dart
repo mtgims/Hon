@@ -1242,6 +1242,7 @@ Future<void> tourBackups(Audit a) async {
 /// The first start, a title's pages, the reader and what opens over them.
 Future<void> tourPages(Audit a) async {
   final t = a.t;
+  t.binding.defaultBinaryMessenger.setMockStreamHandler(const EventChannel('hon/battery'), MockStreamHandler.inline(onListen: (_, s) => s.success([82, false])));
   nav.go('library');
   await settle(t);
   final before = app.settings.s('ui.language');
@@ -1587,7 +1588,6 @@ Future<void> tourPages(Audit a) async {
   root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.single(1), pages: pages)));
   await settle(t, 6);
   await a.check('Reader');
-  t.binding.defaultBinaryMessenger.setMockStreamHandler(const EventChannel('hon/battery'), MockStreamHandler.inline(onListen: (_, s) => s.success([82, false])));
   app.settings
     ..set('reader.pageNumber', true)
     ..set('reader.clock', true);

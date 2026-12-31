@@ -64,11 +64,11 @@ void main() {
       await back(t, kind);
       await t.pumpAndSettle();
       expect(find.text('Add to library'), findsNothing, reason: 'menu closed');
-      expect(find.byTooltip('More'), findsOneWidget, reason: 'still on the gallery page');
+      expect(find.byType(DetailScreen), findsOneWidget, reason: 'still on the gallery page');
       // The next Back leaves the page as usual.
       await back(t, kind);
       await t.pumpAndSettle();
-      expect(find.byTooltip('More'), findsNothing, reason: 'back on History');
+      expect(find.byType(DetailScreen), findsNothing, reason: 'back on History');
       expect(find.text('Gallery 1'), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     });
@@ -108,7 +108,7 @@ void main() {
       await back(t, kind);
       await t.pumpAndSettle();
       expect(find.text('A dialog'), findsNothing);
-      expect(find.byTooltip('More'), findsOneWidget, reason: 'still on the gallery page');
+      expect(find.byType(DetailScreen), findsOneWidget, reason: 'still on the gallery page');
 
       app.settings.set('ui.style', 'ios');
       await t.pumpAndSettle();
@@ -118,7 +118,7 @@ void main() {
       await back(t, kind);
       await t.pumpAndSettle();
       expect(find.text('Add to library'), findsNothing);
-      expect(find.byTooltip('More'), findsOneWidget, reason: 'still on the gallery page');
+      expect(find.byType(DetailScreen), findsOneWidget, reason: 'still on the gallery page');
       await t.pumpWidget(const SizedBox());
     });
 
