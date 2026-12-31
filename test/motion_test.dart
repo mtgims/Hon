@@ -94,6 +94,16 @@ void main() {
       expect((await read({'settings.version': 2})).s('theme.motion'), 'system');
     });
 
+    test('of the marks on covers: off stays off, and on follows the new default', () async {
+      final off = await read({'grid.badgeLang': false, 'grid.badgeSaved': false, 'settings.version': 3});
+      expect((off.s('grid.language'), off.s('grid.saved')), ('never', 'never'));
+      expect(off.export().keys, isNot(contains('grid.badgeLang')));
+      final on = await read({'grid.badgeLang': true, 'settings.version': 3});
+      expect((on.s('grid.language'), on.s('grid.saved')), ('differs', 'outside'));
+      final backup = Settings()..fromBackup({'grid.badgeSaved': false, 'settings.version': 3}, add: true);
+      expect(backup.s('grid.saved'), 'never');
+    });
+
     test('is understood in a backup and an exported file', () {
       const old = {'theme.animations': false, 'settings.version': 2};
       for (final add in [true, false]) {

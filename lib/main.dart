@@ -262,14 +262,17 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
             backgroundColor: c.surfaceContainerLow,
             elevation: 0,
             height: s.b('nav.labels') ? (compact ? 58 : 66) : (compact ? 48 : 54),
-            iconTheme: WidgetStateProperty.resolveWith((st) => IconThemeData(size: 23, color: st.contains(WidgetState.selected) ? c.onPrimaryContainer : c.onSurfaceVariant)),
-            indicatorColor: c.primaryContainer,
+            iconTheme: WidgetStateProperty.resolveWith((st) => IconThemeData(size: 23, color: !st.contains(WidgetState.selected) ? c.onSurfaceVariant : s.b('nav.accent') ? c.onPrimaryContainer : c.onSurface)),
+            indicatorColor: s.b('nav.accent') ? c.primaryContainer : c.surfaceContainerHighest,
             labelTextStyle: WidgetStateProperty.resolveWith((st) => TextStyle(
                 fontFamily: font.isEmpty ? null : font,
                 fontSize: 11.5,
                 fontWeight: st.contains(WidgetState.selected) ? FontWeight.w700 : FontWeight.w500,
                 color: st.contains(WidgetState.selected) ? c.onSurface : c.onSurfaceVariant)),
           ),
+    navigationRailTheme: desktop || s.b('nav.accent')
+        ? null
+        : NavigationRailThemeData(indicatorColor: c.surfaceContainerHighest, selectedIconTheme: IconThemeData(color: c.onSurface)),
     bottomSheetTheme: desktop
         ? null
         : BottomSheetThemeData(

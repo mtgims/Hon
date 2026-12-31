@@ -222,6 +222,34 @@ void main() {
 }
 
 void frostedTests() {
+  for (final (name, size, style, nav) in [
+    ('Android', const Size(390, 844), 'material', 'bottom'),
+    ('iPhone', const Size(390, 844), 'ios', 'bottom'),
+    ('a tablet rail', const Size(1024, 1366), 'material', 'rail'),
+  ]) {
+    testWidgets("$name: the bar's chosen section has the accent color only when wanted", (t) async {
+      await start(t, layout: 'touch', size: size, style: style);
+      app.settings.set('nav.style', nav);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      bool accented() {
+        final scheme = Theme.of(t.element(find.byType(Scaffold).first)).colorScheme;
+        if (style == 'ios') {
+          return find.byWidgetPredicate((w) => w is Icon && w.color == scheme.primary).evaluate().any((e) =>
+              e.findAncestorWidgetOfExactType<BackdropFilter>() != null);
+        }
+        final pill = t.widgetList<NavigationIndicator>(find.byType(NavigationIndicator)).first.color;
+        expect(pill, anyOf(scheme.primaryContainer, scheme.surfaceContainerHighest));
+        return pill == scheme.primaryContainer;
+      }
+
+      expect(accented(), isFalse);
+      app.settings.set('nav.accent', true);
+      await t.pumpAndSettle();
+      expect(accented(), isTrue);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
   for (final (name, size, nav) in [('iPhone', const Size(390, 844), 'bottom'), ('tablet', const Size(1024, 1366), 'top')]) {
     testWidgets('$name: the floating tab bar is frosted glass, or solid when turned off', (t) async {
       await start(t, layout: 'touch', size: size, style: 'ios');

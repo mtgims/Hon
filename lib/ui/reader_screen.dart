@@ -31,6 +31,7 @@ import 'tokens.dart';
 import 'widgets.dart';
 import 'navigation.dart';
 import 'page_look.dart';
+import 'picked_series.dart' show CoverAccent;
 import 'reader_clock.dart';
 import 'reader_chapters.dart';
 import 'reader_glow.dart';
@@ -190,9 +191,13 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   late final glows = Glows(this,
       page: image, tone: (c) => (light: background.computeLuminance() > .5, tint: app.coverColors.known(_coverOf(c.gallery)).$2));
 
-  static String _coverOf(Gallery g) {
-    final LibraryItem? own = app.library.byKey[g.seriesKey] ?? app.library.seriesHolding(g.key);
-    return coverKey(g, own);
+  static LibraryItem? _savedOf(Gallery g) => app.library.byKey[g.seriesKey] ?? app.library.seriesHolding(g.key);
+  static String _coverOf(Gallery g) => coverKey(g, _savedOf(g));
+
+  /// Bars and panels in the color of the title's cover; the page stays out of it.
+  Widget accented(WidgetBuilder builder) {
+    final bars = Builder(builder: builder), g = chapter.gallery;
+    return app.settings.b('reader.accent') ? CoverAccent(g, item: _savedOf(g), child: bars) : bars;
   }
 
   ImageProvider image(ReadChapter c, int i);
@@ -1224,7 +1229,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                   ),
                 ),
               if (isDesktop(context)) ...[
-                if (bars) ...desktopBars(context),
+                if (bars) Positioned.fill(child: accented((context) => Stack(fit: StackFit.expand, children: desktopBars(context)))),
               ] else
                 Positioned.fill(
                   // The second tap of a double-tap is the page's, not a button's that just came up.
@@ -1239,7 +1244,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
                           ? MediaQuery(
                               key: const ValueKey('bars'),
                               data: _withBarRoom(MediaQuery.of(context)),
-                              child: Builder(builder: (context) => Stack(fit: StackFit.expand, children: touchBars(context))),
+                              child: accented((context) => Stack(fit: StackFit.expand, children: touchBars(context))),
                             )
                           : const SizedBox.shrink(),
                     ),

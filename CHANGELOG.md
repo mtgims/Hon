@@ -107,6 +107,9 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Automatic downloads for one title.** The library button on a title's page can always or never download its new chapters, whatever its category does.
 
 ### Changed
+- **Quieter covers.** The language shows only where it isn't the one most of your library is in, and downloaded titles are marked only outside the Library. Settings › Cover grid can show them everywhere.
+- **Calmer bottom bar.** The section you're in is marked in gray. Settings › Appearance › Accent color on the bottom bar brings the color back.
+- **The reader takes the color of the cover.** Its bars and panels match the title's page. Turn it off in Settings › Reader › Bars in the color of the cover.
 - **One kind of menu on computers.** Every list of choices opens at once under what you clicked, and never covers it. One click switches from a menu to another, and the arrow keys and letters work in it.
 - **The reader's bars go when you read on.** Scroll, turn a page or press a key and they get out of the way. Tap the page to bring them back. Settings › Reader › Hide the bars when you read on turns this off.
 - **Reader settings for this title.** They start with the reading mode of what you're reading, and leave out what does nothing in that mode. On phones they and the chapters cover less of the page, and can be pulled taller.

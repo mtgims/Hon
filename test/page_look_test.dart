@@ -41,7 +41,7 @@ Future<List<LocalPage>> scans(WidgetTester t, int n) async {
 final book = Gallery(source: 'local', id: 'scan', title: 'Scan', pages: 3);
 
 void main() {
-  Future<void> open(WidgetTester t, {Size size = const Size(1000, 800), String layout = 'desktop', Map<String, Object> set = const {}, void Function(int frame)? each}) async {
+  Future<void> open(WidgetTester t, {Size size = const Size(1000, 800), String layout = 'desktop', Map<String, Object> set = const {}, void Function(int frame)? each, Gallery? of, Future<void> Function()? first}) async {
     t.view
       ..physicalSize = size
       ..devicePixelRatio = 1;
@@ -49,7 +49,8 @@ void main() {
     final files = await scans(t, 3);
     app.settings.set('ui.layout', layout);
     set.forEach(app.settings.set);
-    await t.pumpWidget(MaterialApp(home: ReaderScreen(book, pages: files)));
+    if (first != null) await t.runAsync(first);
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(of ?? book, pages: files)));
     for (var i = 0; each != null && i < 40; i++) {
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
       await t.pump();
@@ -179,6 +180,32 @@ void main() {
     expect(find.byType(ReaderScreen), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
+
+  for (final layout in ['desktop', 'touch']) {
+    testWidgets("the reader's bars have the color of the cover, unless turned off ($layout)", (t) async {
+      final red = [for (var i = 0; i < 32 * 32; i++) ...const [200, 30, 40, 255]];
+      await open(t,
+          layout: layout,
+          size: layout == 'touch' ? const Size(390, 844) : const Size(1000, 800),
+          of: Gallery(source: 'local', id: 'red', title: 'Red', thumb: 'red', pages: 3),
+          first: () => app.coverColors.of('red', () async => (rgba: ByteData.sublistView(Uint8List.fromList(red)), width: 32, height: 32)));
+      if (layout == 'touch') {
+        await t.tapAt(const Offset(195, 420));
+        await t.pump(const Duration(milliseconds: 400));
+      } else {
+        await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+      }
+      await load(t);
+      Color bars() => Theme.of(t.element(find.byIcon(Icons.tonality))).colorScheme.primary;
+      final page = Theme.of(t.element(find.byType(PagePicture).first)).colorScheme.primary;
+      expect(bars(), isNot(page));
+      expect(HSLColor.fromColor(bars()).hue, anyOf(lessThan(30), greaterThan(330)));
+      app.settings.set('reader.accent', false);
+      await t.pump();
+      expect(bars(), page);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('on a phone its sheet leaves the page as light as it is', (t) async {
     await open(t, size: const Size(390, 844), layout: 'touch');

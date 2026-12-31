@@ -170,6 +170,20 @@ class Shelf extends ChangeNotifier with Store {
   /// Told when the readings of a title went along to its chapters' new ids.
   Future<void> Function(String key)? onRelisted;
 
+  /// The language most titles of the library are in; empty when none says.
+  String get usualLanguage {
+    if (_usual case (final at, final language) when at == generation) return language;
+    final titles = <String, int>{};
+    for (final e in entries.values) {
+      if (e.gallery.language case final l when l.isNotEmpty) titles.update(l, (n) => n + 1, ifAbsent: () => 1);
+    }
+    final most = titles.entries.fold<MapEntry<String, int>?>(null, (a, b) => a == null || b.value > a.value ? b : a)?.key ?? '';
+    _usual = (generation, most);
+    return most;
+  }
+
+  (int, String)? _usual;
+
   /// library.json from before hon.db: brought in the first time, and again when an older Hon
   /// has written it since. Never written.
   final String? json;

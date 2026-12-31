@@ -252,6 +252,51 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets("covers name a language only where it isn't the library's usual one, unless wanted", (t) async {
+    await start(t);
+    Gallery of(String id, String language) => Gallery(source: 'plain', id: id, title: id, pages: 3, tags: [Tag('language', language)]);
+    Future<void> card(String language) =>
+        t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: SizedBox(width: 170, height: 300, child: GalleryCard(key: UniqueKey(), of('seen', language)))))));
+    await card('english');
+    expect(find.text('english'), findsOneWidget, reason: 'an empty library has no usual language');
+    app.shelf
+      ..add(of('1', 'english'))
+      ..add(of('2', 'english'))
+      ..add(of('3', 'spanish'));
+    await card('english');
+    expect(find.text('english'), findsNothing);
+    await card('spanish');
+    expect(find.text('spanish'), findsOneWidget);
+    app.shelf
+      ..add(of('4', 'spanish'))
+      ..add(of('5', 'spanish'));
+    await card('spanish');
+    expect(find.text('spanish'), findsNothing);
+    app.settings.set('grid.language', 'always');
+    await card('spanish');
+    expect(find.text('spanish'), findsOneWidget);
+    app.settings.set('grid.language', 'never');
+    await card('english');
+    expect(find.text('english'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('downloaded titles are marked outside the Library, unless wanted there too or nowhere', (t) async {
+    await start(t);
+    app.library.byKey = {five.key: LibraryItem(five, '${dir.path}/lib/five', DateTime(2026))};
+    Future<int> marks(String where) async {
+      await t.pumpWidget(MaterialApp(home: Scaffold(body: Center(child: SizedBox(width: 170, height: 300, child: GalleryCard(key: UniqueKey(), five, where: where))))));
+      return find.byIcon(Icons.download_done).evaluate().length;
+    }
+
+    expect((await marks('browse'), await marks('library')), (1, 0));
+    app.settings.set('grid.saved', 'always');
+    expect((await marks('browse'), await marks('library')), (1, 1));
+    app.settings.set('grid.saved', 'never');
+    expect((await marks('browse'), await marks('library')), (0, 0));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a series read to the end shows no chapter count or language, unless wanted', (t) async {
     await start(t);
     final g = Gallery(source: 'none', id: 's', title: 'Series', kind: 'series', tags: [Tag('language', 'english')],

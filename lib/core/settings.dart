@@ -96,6 +96,7 @@ const options = <Opt>[
   Opt('nav.style', 'Appearance', 'Navigation placement', SType.choice, 'auto', ui: 'touch',
       choices: {'auto': 'Automatic', 'bottom': 'Bottom bar', 'rail': 'Side rail', 'top': 'Tab bar at the top', 'sidebar': 'Sidebar'}),
   Opt('nav.frosted', 'Appearance', 'Frosted bars', SType.toggle, true, ui: 'touch'),
+  Opt('nav.accent', 'Appearance', 'Accent color on the bottom bar', SType.toggle, false, ui: 'touch'),
   Opt('nav.labels', 'Appearance', 'Show navigation labels', SType.toggle, true, ui: 'touch'),
   Opt('nav.badges', 'Appearance', 'Show download and new chapter counts', SType.toggle, true, ui: 'touch'),
   Opt('nav.search', 'Appearance', 'Search bar on Browse', SType.toggle, true),
@@ -118,13 +119,15 @@ const options = <Opt>[
   Opt('grid.longPress', 'Cover grid', 'Long-press on a cover', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several', 'read': 'Read', 'download': 'Download', 'none': 'Nothing'}),
   Opt('grid.badgePages', 'Cover grid', 'Show page count', SType.toggle, true),
-  Opt('grid.badgeLang', 'Cover grid', 'Show language', SType.toggle, true),
+  Opt('grid.language', 'Cover grid', 'Show language', SType.choice, 'differs',
+      choices: {'differs': 'Only another than most of the library', 'always': 'Always', 'never': 'Never'}),
   Opt('grid.badgeSource', 'Cover grid', 'Show source', SType.toggle, false),
   Opt('grid.badgeRating', 'Cover grid', 'Show rating / favorites', SType.toggle, false),
   Opt('grid.badgeUnread', 'Cover grid', 'Show unread chapters in the library', SType.toggle, true, main: true),
   Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
   Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true, main: true),
-  Opt('grid.badgeSaved', 'Cover grid', 'Mark downloaded titles', SType.toggle, true),
+  Opt('grid.saved', 'Cover grid', 'Mark downloaded titles', SType.choice, 'outside',
+      choices: {'outside': 'Outside the Library', 'always': 'Always', 'never': 'Never'}),
   Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false, main: true),
   Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', main: true, ui: 'touch',
       choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
@@ -190,6 +193,7 @@ const options = <Opt>[
   Opt('reader.resume', 'Reader', 'Resume where you left off', SType.toggle, true),
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
   Opt('reader.askNext', 'Reader', 'Look for new chapters at the end', SType.toggle, true),
+  Opt('reader.accent', 'Reader', 'Bars in the color of the cover', SType.toggle, true),
   Opt('reader.glow', 'Reader', 'Colors from the pages between chapters', SType.toggle, true),
   Opt('reader.chaptersOpen', 'Reader', 'Keep the chapter list open', SType.toggle, false, ui: 'desktop'),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
@@ -415,17 +419,20 @@ class Settings extends ChangeNotifier with Store {
       };
 
   /// Animations were a switch, on by default, before they could follow the system. A Reading mode
-  /// picked before manga had its own was picked for manga too. Keys added in Spanish were kept in it.
+  /// picked before manga had its own was picked for manga too. The language and the downloaded mark
+  /// on covers were switches. Keys added in Spanish were kept in it.
   static Map<String, dynamic> _renamed(Map<String, dynamic> m) => {
         if (m['reader.mode'] case final String mode when mode != 'ltr' && mode != 'rtl' && !(m[_version] is num && m[_version] as num >= 3)) 'reader.modeManga': mode,
         if (m['theme.animations'] == false) 'theme.motion': 'off',
+        if (m['grid.badgeLang'] == false) 'grid.language': 'never',
+        if (m['grid.badgeSaved'] == false) 'grid.saved': 'never',
         for (final e in m.entries)
           if (e.key == 'keys' && e.value is Map)
             'keys': {
               for (final MapEntry(:key, :value) in (e.value as Map).entries)
                 key: value is List ? [for (final k in value) k is String ? k.replaceFirst('Mayús+', 'Shift+').replaceFirst(RegExp(r'Espacio$'), 'Space') : k] : value,
             }
-          else if (e.key != 'theme.animations')
+          else if (!const {'theme.animations', 'grid.badgeLang', 'grid.badgeSaved'}.contains(e.key))
             e.key: e.value,
       };
 

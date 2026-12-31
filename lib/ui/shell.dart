@@ -1168,7 +1168,7 @@ class _IosTabBar extends StatelessWidget {
         final current = nav.current;
         final inRest = rest.contains(current);
         Widget item(String label, IconData icon, bool on, VoidCallback tap, {void Function([Offset? at])? hold, String badge = ''}) {
-          final fg = on ? p.s.primary : p.s.onSurface;
+          final accent = app.settings.b('nav.accent'), fg = on && accent ? p.s.primary : p.s.onSurface;
           final i = Badge(isLabelVisible: badge.isNotEmpty, label: Text(badge), child: Icon(icon, size: flat ? 20 : 24, color: fg));
           // The label stays in the text colour: the accent on its tint is too faint to read at this size.
           final l = Text(label,
@@ -1190,7 +1190,7 @@ class _IosTabBar extends StatelessWidget {
                 curve: Curves.easeOut,
                 height: height - 8,
                 padding: EdgeInsets.symmetric(horizontal: flat ? 13 : 6),
-                decoration: ShapeDecoration(color: on ? p.s.primary.withValues(alpha: .15) : Colors.transparent, shape: const StadiumBorder()),
+                decoration: ShapeDecoration(color: on ? (accent ? p.s.primary : p.s.onSurface).withValues(alpha: accent ? .15 : .12) : Colors.transparent, shape: const StadiumBorder()),
                 child: !labels
                     ? Center(widthFactor: 1, child: i)
                     : flat

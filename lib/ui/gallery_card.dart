@@ -688,11 +688,11 @@ class _GalleryCardState extends State<GalleryCard> {
       if (unread) _badge('$left', color: p.s.primary, ink: p.s.onPrimary),
       if (s.b('grid.badgeLibrary') && (widget.markKept ?? widget.where != 'library'))
         _InLibrary(g, child: _badge('', icon: Icons.bookmark)),
-      if (s.b('grid.badgeSaved') && saved && !(widget.item?.linked ?? false)) _badge('', icon: Icons.download_done),
+      if (saved && switch (s.s('grid.saved')) { 'always' => true, 'never' => false, _ => widget.where != 'library' } && !(widget.item?.linked ?? false)) _badge('', icon: Icons.download_done),
       // One chapter count: what's left to read, else the total.
       if (s.b('grid.badgePages') && g.isSeries && (!counts || left == 0) && !unread && !done) _badge(_chapterCount(g))
       else if (s.b('grid.badgePages') && !g.isSeries && !counts && g.pages > 0) _badge('${g.pages}p'),
-      if (s.b('grid.badgeLang') && g.language.isNotEmpty && !done) _badge(g.language),
+      if (g.language.isNotEmpty && !done && switch (s.s('grid.language')) { 'always' => true, 'never' => false, _ => g.language != app.shelf.usualLanguage }) _badge(g.language),
       if (s.b('grid.badgeSource')) _badge(app.sources[g.source]?.name ?? tr('Local')),
       if (s.b('grid.badgeRating') && (g.rating > 0 || g.favorites > 0))
         _badge(g.rating > 0 ? '★ ${g.rating.toStringAsFixed(1)}' : '♡ ${g.favorites}'),

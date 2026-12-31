@@ -435,7 +435,7 @@ mixin _ReaderBars on _ReaderBase {
         ),
       );
 
-  void _lookSheet() => unawaited(showClearSheet(context, (_) => PageLook(widget.gallery, trims: !webtoon)));
+  void _lookSheet() => unawaited(showClearSheet(context, (_) => accented((_) => PageLook(widget.gallery, trims: !webtoon))));
 
   /// Applied as they change, on phones and tablets.
   void _sheet() => showListPanel<void>(
@@ -444,7 +444,7 @@ mixin _ReaderBars on _ReaderBase {
           padding: EdgeInsets.only(top: isTablet(c) ? 16 : 0),
           child: ListenableBuilder(
             listenable: app.settings,
-            builder: (c, _) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: _settings()),
+            builder: (c, _) => accented((_) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: _settings())),
           ),
         ),
       );
