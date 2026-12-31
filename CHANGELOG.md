@@ -17,6 +17,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Internal    only matters to developers (hidden in the app unless the user turns it on;
                     Hon's own addition to Keep a Changelog's six)
 
+- When a site wants you to pass its check before a chapter, the reader now has a button to open it, not only Retry.
 - One "- " line per change, for someone who reads comics and has never seen the code. Say what
   they can do now, or what no longer gets in their way, in everyday words. No file names, numbers
   of milliseconds, or words like cache, isolate, parse or thread: those go under Internal.

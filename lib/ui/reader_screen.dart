@@ -23,6 +23,7 @@ import '../core/work.dart';
 import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
+import 'feed.dart' show checkSourceOf, openCheckButton;
 import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
 import 'settings_screen.dart' show OptList, OptTile, readerActions;
 import 'tokens.dart';
@@ -79,6 +80,11 @@ class _ReaderLoadingState extends State<ReaderLoading> {
     }
   }
 
+  void _retry() {
+    setState(() => error = null);
+    _start();
+  }
+
   @override
   Widget build(BuildContext context) => reader ?? Watch(on: [app.settings.part('reader.background')], builder: (context, _) => _loading(context));
 
@@ -101,13 +107,10 @@ class _ReaderLoadingState extends State<ReaderLoading> {
                 ] else ...[
                   Text('$e', textAlign: TextAlign.center, style: TextStyle(color: fg)),
                   const SizedBox(height: 16),
-                  FilledButton.tonal(
-                    onPressed: () {
-                      setState(() => error = null);
-                      _start();
-                    },
-                    child: Text(tr('Retry')),
-                  ),
+                  if (checkSourceOf(e) case final id?)
+                    openCheckButton(id, _retry)
+                  else
+                    FilledButton.tonal(onPressed: _retry, child: Text(tr('Retry'))),
                 ],
               ]),
             ),

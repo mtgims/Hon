@@ -106,4 +106,19 @@ void main() {
     expect(failure, findsNothing, reason: 'loading again');
     await close(t);
   });
+
+  testWidgets('a chapter that waits on a check only a person passes offers to open it', (t) async {
+    await boot(t);
+    var loads = 0;
+    await t.pumpWidget(MaterialApp(
+        home: ReaderLoading(title: 'T', load: () async {
+      if (loads++ == 0) throw SourceException('site.example wants a person', code: 'browserCheck', source: 'site');
+      return const Text('the reader');
+    })));
+    await settle(t);
+    expect(find.text('Retry'), findsNothing);
+    await t.tap(find.text('Open the check'));
+    await settle(t);
+    expect(find.text('the reader'), findsOneWidget);
+  });
 }

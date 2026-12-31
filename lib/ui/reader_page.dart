@@ -10,6 +10,7 @@ import '../core/chapter_filter.dart' show missingLabel;
 import '../core/l10n.dart';
 import '../core/reading.dart';
 import '../sources/source.dart';
+import 'feed.dart' show checkSourceOf, openCheckButton;
 import 'kit/kit.dart';
 import 'tokens.dart';
 import 'widgets.dart';
@@ -73,7 +74,7 @@ class ChapterGap extends StatelessWidget {
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text('${edge!.error}', textAlign: TextAlign.center, maxLines: 3, overflow: TextOverflow.ellipsis, style: text.bodyMedium?.copyWith(color: dim)),
           const SizedBox(height: 10),
-          FilledButton.tonal(onPressed: () => reading.retry(d), child: Text(tr('Retry'))),
+          if (checkSourceOf(edge.error) case final id?) openCheckButton(id, () => reading.retry(d)) else FilledButton.tonal(onPressed: () => reading.retry(d), child: Text(tr('Retry'))),
         ]),
       );
     } else if (state == EdgeState.found && !reading.runsOn) {
@@ -347,7 +348,7 @@ class _ReaderPageImageState extends State<ReaderPageImage> {
                 if (e is SourceException && e.code == 'notFound')
                   for (final s in widget.elsewhere)
                     FilledButton(onPressed: () => widget.onElsewhere(s), child: Text(tr('Open in {site}', {'site': s.name}))),
-                FilledButton.tonal(onPressed: widget.onRetry, child: Text(tr('Retry'))),
+                if (checkSourceOf(e) case final id?) openCheckButton(id, widget.onRetry) else FilledButton.tonal(onPressed: widget.onRetry, child: Text(tr('Retry'))),
               ]),
             ]),
           ),
