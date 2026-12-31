@@ -316,6 +316,7 @@ const es419 = <String, Object>{
   'Not saved, and {site} is not installed': 'No está guardado y {site} no está instalada',
   'No chapter to read': 'No hay capítulo para leer',
   'Chapters': 'Capítulos',
+  'Hide the bars when you read on': 'Ocultar las barras al seguir leyendo',
   'Keep the chapter list open': 'Mantener abierta la lista de capítulos',
   'Chapters ({n})': 'Capítulos ({n})',
   'Chapters ({shown} of {n})': 'Capítulos ({shown} de {n})',

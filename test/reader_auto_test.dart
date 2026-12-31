@@ -193,10 +193,10 @@ void main() {
       expect(find.text('Reader settings'), findsOneWidget);
       expect(find.text('Page fit'), findsOneWidget);
       expect(find.byType(BottomSheet), findsNothing);
-      // Beside the page where there's room, over its end where there isn't.
-      final view = t.getRect(find.byType(Scrollable).first);
-      expect(view.right, width == 1400 ? 1060 : 640);
-      expect(t.getRect(find.byType(SidePanel)), Rect.fromLTRB(width - 340, 0, width, 900));
+      expect(t.getRect(find.byType(Scrollable).first).width, width, reason: 'over the page, which stays as it is');
+      final panel = t.getRect(find.byType(SidePanel)), button = t.getRect(find.byTooltip('Reader settings'));
+      expect((panel.left, panel.right), (width - 340, width));
+      expect(panel.top, greaterThanOrEqualTo(button.bottom), reason: 'the button that closes it stays in sight');
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await calm(t);
       expect(find.byType(SidePanel), findsNothing);

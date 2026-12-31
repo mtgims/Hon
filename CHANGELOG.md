@@ -9,7 +9,8 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
-    ### Changed     something works or looks different
+    ### Changed - **The reader's bars go when you read on.** Scroll, turn a page or press a key and they get out of the way. Tap the page to bring them back. Settings › Reader › Hide the bars when you read on turns this off.
+    something works or looks different
     ### Fixed       a bug is gone
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
@@ -62,7 +63,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Not reading now.** Hold a big cover at the top of the Library to take that title off. Your place stays, and the title comes back when you read it again.
 - **Choose what downloads next.** Hold a waiting download, or right-click it, and pick Download first or Download last. On computers it works for several selected too. The order stays after a restart.
 - **The pointer gets out of the way.** On computers, the mouse pointer hides while you read and comes back when you move it. Turn it off in Settings › Reader.
-- **Chapters in the reader.** The list button shows the series' chapters: next to the page on computers, over it on phones. Pick one to read it. N and Shift+N go to the next and previous chapter; change the keys in Settings › Shortcuts.
+- **Chapters in the reader.** The list button shows the series' chapters, over the page. Pick one to read it, or click the page to go back to it. On computers the pin keeps the list open beside the page.
 - **Downloads on computers.** The queue is a table with each download's progress. Ctrl+click several to pause, resume or remove them together. Saved shows the picked title beside the covers.
 - **Favorites and Feeds on computers.** Favorites shows the picked title beside the covers, with the sites, search and folders in one bar. Feeds has Add a feed in the sidebar, and a menu to duplicate, move or remove the open one.
 - **Filters on computers.** Your rules are a table that says how many library titles each one matches. Click a rule to change it beside the table, or Ctrl+click several to turn them on or off or delete them.

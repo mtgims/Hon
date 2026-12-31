@@ -253,7 +253,10 @@ mixin _PagerView on _ReaderBase {
     // A swipe takes over from a tap's slide.
     return NotificationListener<ScrollStartNotification>(
       onNotification: (n) {
-        if (n.dragDetails != null) _slide.stop();
+        if (n.dragDetails != null) {
+          _slide.stop();
+          _readOn();
+        }
         return false;
       },
       child: Stack(fit: StackFit.expand, children: [

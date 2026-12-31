@@ -186,6 +186,9 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
 
   void act(String a);
   void step(int d, {bool held = false});
+
+  /// Reading goes on: bars brought up by hand go.
+  void _readOn();
   void jumpTo(int p);
   void jumpBack();
   void _setMenu(bool on);
@@ -608,12 +611,23 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
+  void _readOn() {
+    if (menu && !panelOpen && app.settings.b('reader.barsGo')) _setMenu(false);
+  }
+
+  /// A page turned on the page itself or with a key, not with the bars' own buttons.
+  void _turn(int d, {bool held = false}) {
+    _readOn();
+    step(d, held: held);
+  }
+
+  @override
   void act(String a) {
     switch (a) {
       case 'next':
-        step(1);
+        _turn(1);
       case 'prev':
-        step(-1);
+        _turn(-1);
       case 'first':
         jumpTo(0);
       case 'last':
@@ -662,6 +676,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (e.scrollDelta.dy != 0) stripZoomTo(wz * math.pow(1.1, -e.scrollDelta.dy.sign), e.localPosition);
       return;
     }
+    if (e is PointerScrollEvent && webtoon && stripCanGo(e.scrollDelta.dy)) _readOn();
     if (e is! PointerScrollEvent || ctrl || webtoon) return;
     if (app.settings.s('reader.wheel') != 'page') return;
     final d = e.scrollDelta.dy.abs() >= e.scrollDelta.dx.abs() ? e.scrollDelta.dy : e.scrollDelta.dx;
@@ -675,7 +690,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       return;
     }
     lastWheel = now;
-    step(d > 0 ? 1 : -1);
+    _turn(d > 0 ? 1 : -1);
   }
 
   /// The mouse has rested on the page a while.
@@ -776,7 +791,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     final vol = app.settings.s('reader.volumeKeys');
     final up = e.logicalKey == LogicalKeyboardKey.audioVolumeUp, down = e.logicalKey == LogicalKeyboardKey.audioVolumeDown;
     if (vol != 'off' && (up || down)) {
-      if (e is! KeyUpEvent) step((vol == 'up') == up ? 1 : -1, held: e is KeyRepeatEvent);
+      if (e is! KeyUpEvent) _turn((vol == 'up') == up ? 1 : -1, held: e is KeyRepeatEvent);
       return KeyEventResult.handled;
     }
     if (e is KeyUpEvent) return KeyEventResult.ignored;
@@ -791,7 +806,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         }
         final held = e is KeyRepeatEvent;
         if (run == 'next' || run == 'prev') {
-          step(run == 'next' ? 1 : -1, held: held);
+          _turn(run == 'next' ? 1 : -1, held: held);
         } else if (!held || run == 'zoomIn' || run == 'zoomOut') {
           act(run);
         }

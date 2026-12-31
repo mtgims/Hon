@@ -153,6 +153,9 @@ mixin _StripView on _ReaderBase {
     scroll.position.correctBy(by);
   }
 
+  bool stripCanGo(double by) =>
+      scroll.hasClients && (by > 0 ? scroll.offset < scroll.position.maxScrollExtent - 1 : by < 0 && scroll.offset > scroll.position.minScrollExtent + 1);
+
   void stripStep(int d, {bool held = false}) {
     if (!scroll.hasClients || held && scroll.position.isScrollingNotifier.value) return;
     // Scrolling past the end shows the bars.
@@ -289,7 +292,13 @@ mixin _StripView on _ReaderBase {
             child: Stack(fit: StackFit.expand, children: [
               if (glowing && reading.chapters.length > 1)
                 RepaintBoundary(child: CustomPaint(painter: _StripGlow(_paintGlows, Listenable.merge([scroll, glows])))),
-              strip,
+              NotificationListener<ScrollUpdateNotification>(
+                onNotification: (n) {
+                  if (n.dragDetails != null && !n.metrics.outOfRange) _readOn();
+                  return false;
+                },
+                child: strip,
+              ),
             ]),
           ),
         ),
