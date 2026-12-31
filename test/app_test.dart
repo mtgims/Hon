@@ -835,6 +835,30 @@ void main() {
       expect(hits, lessThanOrEqualTo(4), reason: 'only the page under way may be asked for again');
     });
 
+    test('one going when the system stops Hon waits, writes nothing, and goes on from the pages it has once let', () async {
+      final a = await fresh();
+      final keep = KeepRunning(a.downloads, a.settings, (_) {});
+      addTearDown(keep.dispose);
+      a.sources['fake'] = FakeSource(server.port);
+      a.downloads.pagesAtOnce = 1;
+      final gate = pageGate = Completer<void>();
+      a.downloads.add(Gallery(source: 'fake', id: 'long', title: 'Long', pages: 3));
+      final t = a.downloads.tasks.single;
+      for (var i = 0; i < 200 && hits < 2; i++) {
+        await Future.delayed(const Duration(milliseconds: 10));
+      }
+      expect(t.done, 1);
+      keep.ended(inFront: false);
+      gate.complete();
+      await Future.delayed(const Duration(milliseconds: 200));
+      expect((t.status, t.error, hits), (DlStatus.queued, '', 2));
+      expect(a.library.items, isEmpty);
+      keep.started();
+      await settle(a);
+      expect(t.status, DlStatus.done);
+      expect(hits, lessThanOrEqualTo(4), reason: 'only the page under way may be asked for again');
+    });
+
     test('new chapters a category downloads count as added by Hon', () async {
       final a = await fresh();
       a.downloads.setPaused(true);

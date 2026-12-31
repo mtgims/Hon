@@ -20,12 +20,14 @@ class DownloadJob : JobService() {
         current = this to params
         // Hon's process ended and Android brought the job back: Dart goes on with the queue, and
         // says so before it's ready when anything is left.
-        HonEngine.whenReady(this) { if (KeepRunning.text == null) end() }
+        HonEngine.whenReady(this) { if (KeepRunning.text == null) end() else HonEngine.downloads(running = true) }
         return true
     }
 
     override fun onStopJob(params: JobParameters): Boolean {
         current = null
+        // Before Android cuts the network: a request under way would fail its chapter.
+        HonEngine.downloads(running = false)
         asked = KeepRunning.text != null && params.stopReason != JobParameters.STOP_REASON_USER
         return asked
     }

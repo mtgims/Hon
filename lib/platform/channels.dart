@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState, WidgetsBinding;
 
 import '../core/background.dart';
 import '../core/downloads.dart';
@@ -35,6 +36,10 @@ class AndroidBackground {
           shelf.stopCheck();
         case 'open':
           open('${c.arguments}');
+        case 'ended':
+          _keep?.ended(inFront: WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
+        case 'started':
+          _keep?.started();
         case 'metered':
           downloads.metered = c.arguments as bool;
       }

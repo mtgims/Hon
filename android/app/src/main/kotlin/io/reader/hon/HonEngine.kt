@@ -69,6 +69,11 @@ object HonEngine {
         if (ready) channel.invokeMethod("stopCheck", null)
     }
 
+    /** Android ended the job that keeps downloads going, or started it (again). */
+    fun downloads(running: Boolean) {
+        if (ready) channel.invokeMethod(if (running) "started" else "ended", null)
+    }
+
     /** Opens a section of Hon (a notice's tap). */
     fun open(context: Context, section: String) = whenReady(context) { channel.invokeMethod("open", section) }
 }

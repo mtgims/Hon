@@ -355,11 +355,7 @@ class Downloads extends ChangeNotifier with Store {
   void _setPaused(bool v, {bool diskFull = false}) {
     paused = v;
     _diskFull = diskFull;
-    if (v) {
-      for (final t in tasks.where((t) => t.status == DlStatus.running)) {
-        t._run?.stop(StopReason.paused);
-      }
-    }
+    if (v) _pauseRunning();
     _changed();
     _pump();
   }
@@ -409,8 +405,28 @@ class Downloads extends ChangeNotifier with Store {
     await library.writes.title((w) => _run(t, stop, w), giveWay: () => stop.stop(StopReason.paused));
   }
 
+  /// Whether the system told Hon to stop working: what runs goes back to waiting with its
+  /// pages kept, and nothing starts until it's over.
+  bool get stopped => _stopped;
+  bool _stopped = false;
+  set stopped(bool v) {
+    if (v == _stopped) return;
+    _stopped = v;
+    if (v) {
+      _pauseRunning();
+    } else {
+      _pump();
+    }
+  }
+
+  void _pauseRunning() {
+    for (final t in tasks.where((t) => t.status == DlStatus.running)) {
+      t._run?.stop(StopReason.paused);
+    }
+  }
+
   void _pump() {
-    while (!held && library.writes.open && _active.length < settings.i('dl.galleries')) {
+    while (!held && !_stopped && library.writes.open && _active.length < settings.i('dl.galleries')) {
       // A paused task may still be finishing a page; never start it twice.
       final t = tasks
           .where((t) => ready(t) && !_active.contains(t.gallery.key))

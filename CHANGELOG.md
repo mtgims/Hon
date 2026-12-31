@@ -136,6 +136,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- Android ending Hon's work in the background no longer fails the chapter being downloaded: it waits and goes on from the same page.
 - Chapters no longer fail one by one when a site wants a browser check or a sign-in. They wait together in Downloads, which says what the site needs, and go on once you've done it.
 - Searching every source is faster: sites that need a browser check, or that failed last time, no longer hold up the others.
 - Best versions shows its first answers sooner, and scrolling stays smoother while a search is still going: it opens the most likely copies first.

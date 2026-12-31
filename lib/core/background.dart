@@ -53,12 +53,30 @@ class KeepRunning {
     if (_shown != null && clock().difference(_at) >= _every) _show();
   }
 
+  /// The system ended what kept Hon running. In front Hon goes on without it, after a while: the
+  /// network may be what's gone.
+  void ended({required bool inFront}) {
+    _goOn?.cancel();
+    downloads.stopped = true;
+    if (inFront) _goOn = Timer(const Duration(seconds: 30), started);
+  }
+
+  Timer? _goOn;
+
+  /// The system lets Hon run again.
+  void started() {
+    _goOn?.cancel();
+    downloads.stopped = false;
+  }
+
   /// Once Hon is in front: Android refuses it in the background, and may have ended it there.
   void again() {
+    started();
     if (_shown != null) _show();
   }
 
   void dispose() {
+    _goOn?.cancel();
     downloads.removeListener(_update);
     downloads.progressPart.removeListener(_moved);
     settings.removeListener(_update);
