@@ -5,12 +5,16 @@ import 'settings.dart';
 enum SeriesChoice {
   mode('seriesModes', 'reader.mode'),
   fit('seriesFits', 'reader.fit'),
-  pages('seriesPages', 'reader.double');
+  pages('seriesPages', 'reader.double'),
+  cover('seriesCovers', 'reader.coverAlone', {'alone', 'paired'});
 
-  const SeriesChoice(this.store, this.option);
+  const SeriesChoice(this.store, this.option, [this._values]);
   final String store, option;
 
-  static final _known = {for (final c in values) c: options.firstWhere((o) => o.key == c.option).choices.keys.toSet()};
+  /// For an option without choices of its own.
+  final Set<String>? _values;
+
+  static final _known = {for (final c in values) c: c._values ?? options.firstWhere((o) => o.key == c.option).choices.keys.toSet()};
   bool knows(Object? v) => _known[this]!.contains(v);
 }
 
@@ -73,4 +77,14 @@ extension ReadingModes on Settings {
   /// When [g] shows two pages side by side.
   String pagesFor(Gallery g) => seriesChoice(SeriesChoice.pages, g.seriesKey) ?? s('reader.double');
   void pickPages(Gallery g, String pages) => _pick(SeriesChoice.pages, g, 'reader.double', pages);
+
+  /// Whether [g]'s first page stands alone with two pages on.
+  bool coverAloneFor(Gallery g) => switch (seriesChoice(SeriesChoice.cover, g.seriesKey)) {
+        final own? => own == 'alone',
+        null => b('reader.coverAlone'),
+      };
+
+  /// Always the title's own, a single gallery's too: it says how this one was scanned.
+  void pickCoverAlone(Gallery g, bool alone) =>
+      setSeriesChoices(SeriesChoice.cover, {g.seriesKey: alone == b('reader.coverAlone') ? null : alone ? 'alone' : 'paired'});
 }

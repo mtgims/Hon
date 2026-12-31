@@ -5,8 +5,10 @@ import 'reading_mode.dart' show tallPage;
 
 /// [coverAlone] keeps page 1 on its own. Each of [strips] goes with the page before it (see
 /// [stripsOf]); two pages side by side take a page with its strips as one. Each of [wide], a
-/// drawing across two pages, stands alone, and the pairs start again after it.
-List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone, Set<int> strips = const {}, Set<int> wide = const {}}) {
+/// drawing across two pages, stands alone, and the pairs start again after it, one page later when
+/// that page is in [shifted].
+List<List<int>> buildSpreads(int n,
+    {required bool two, required bool coverAlone, Set<int> strips = const {}, Set<int> wide = const {}, Set<int> shifted = const {}}) {
   final units = <List<int>>[];
   for (var i = 0; i < n; i++) {
     if (strips.contains(i) && units.isNotEmpty) {
@@ -24,7 +26,8 @@ List<List<int>> buildSpreads(int n, {required bool two, required bool coverAlone
   }
   bool alone(int u) => wide.contains(units[u].first);
   while (u < units.length) {
-    final pair = !alone(u) && u + 1 < units.length && !alone(u + 1);
+    final later = u > 0 && alone(u - 1) && shifted.contains(units[u].first);
+    final pair = !alone(u) && !later && u + 1 < units.length && !alone(u + 1);
     out.add([...units[u], if (pair) ...units[u + 1]]);
     u += pair ? 2 : 1;
   }
@@ -155,9 +158,26 @@ class ReaderSession {
 
   /// Pairs the pages into spreads. True when they changed, so the page's spread may have moved.
   bool layOut({required bool two, required bool coverAlone, required bool joinStrips}) {
-    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: joined(joinStrips), wide: two ? _wide : const {});
+    final next = buildSpreads(count, two: two, coverAlone: coverAlone, strips: joined(joinStrips), wide: two ? _wide : const {}, shifted: _shifted);
     if (_same(next, spreads)) return false;
     spreads = next;
+    return true;
+  }
+
+  /// Pages after a wide drawing from which the pairs start one page later.
+  final _shifted = <int>{};
+
+  /// Moves the pairs around the page by one, from the last wide drawing up to the next. False when
+  /// there is none before it: those go from the chapter's start, as `coverAlone` says.
+  bool shift({required bool joinStrips}) {
+    final before = [for (final w in _wide) if (w <= page) w];
+    if (before.isEmpty) return false;
+    final join = joined(joinStrips);
+    var first = before.reduce((a, b) => a > b ? a : b) + 1;
+    while (join.contains(first)) {
+      first++;
+    }
+    if (!_shifted.remove(first)) _shifted.add(first);
     return true;
   }
 

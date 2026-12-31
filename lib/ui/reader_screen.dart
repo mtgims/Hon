@@ -206,6 +206,8 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   void jumpBack();
   void _setMenu(bool on);
   void _setMode(String m);
+  bool get paired;
+  void _shiftPages();
   void _toggleAuto();
   void _showSettings(bool on);
   void _toggleList();
@@ -669,6 +671,8 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       case 'mode':
         const modes = ['ltr', 'rtl', 'vertical', 'webtoon'];
         _setMode(modes[(modes.indexOf(mode) + 1) % modes.length]);
+      case 'shift':
+        _shiftPages();
       case 'fullscreen':
         _fullscreen();
       case 'close':
@@ -791,6 +795,17 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   bool _pageThere(ReadChapter c, int i) => c.session.heights.containsKey(i) || _broken.contains('${c.gallery.key}#$i');
+
+  /// Whether pages show in pairs, which can be moved by one.
+  @override
+  bool get paired => !webtoon && _two(Size(viewW, viewH));
+
+  @override
+  void _shiftPages() {
+    if (!paired) return;
+    if (chapter.session.shift(joinStrips: app.settings.b('reader.joinStrips'))) return setState(() {});
+    app.settings.pickCoverAlone(widget.gallery, !app.settings.coverAloneFor(widget.gallery));
+  }
 
   @override
   void _setMode(String m) {
@@ -1032,7 +1047,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       reading.arrange(paged: false);
       return stripView();
     }
-    return pagerView(two: _two(Size(viewW, viewH)), coverAlone: s.b('reader.coverAlone'), joinStrips: s.b('reader.joinStrips'));
+    return pagerView(two: _two(Size(viewW, viewH)), coverAlone: s.coverAloneFor(widget.gallery), joinStrips: s.b('reader.joinStrips'));
   }
 
   String? _lastMode;

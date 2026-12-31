@@ -42,7 +42,8 @@ void main() {
         ..setChapterFilter(from.seriesKey, const ChapterFilter(languages: {'en'}))
         ..setSeriesChoices(SeriesChoice.mode, {from.seriesKey: 'rtl'})
         ..setSeriesChoices(SeriesChoice.fit, {from.seriesKey: 'width'})
-        ..setSeriesChoices(SeriesChoice.pages, {from.seriesKey: 'always'});
+        ..setSeriesChoices(SeriesChoice.pages, {from.seriesKey: 'always'})
+        ..setSeriesChoices(SeriesChoice.cover, {from.seriesKey: 'paired'});
       List<String?> reads(Gallery s) => [for (final c in SeriesChoice.values) app.settings.seriesChoice(c, s.seriesKey)];
 
       final m = await migrate([(from: from, to: to, filesKept: false, language: '')], history: app.history, shelf: app.shelf, settings: app.settings);
@@ -57,7 +58,7 @@ void main() {
       expect(h['a:solo-leveling#c1.0'], isNotNull, reason: 'the old progress stays');
       expect([for (final e in app.history.latest) e.seriesKey], [to.seriesKey], reason: 'History lists the copy in the library, not both');
       expect(app.settings.chapterFilterFor(to.seriesKey).languages, {'en'});
-      expect(reads(to), ['rtl', 'width', 'always']);
+      expect(reads(to), ['rtl', 'width', 'always', 'paired']);
 
       await m.undo();
       expect(app.shelf.entries.keys, [from.seriesKey]);
@@ -65,8 +66,8 @@ void main() {
       expect((await app.history.everything()).keys.where((k) => k.startsWith('b:')), isEmpty);
       expect([for (final e in app.history.latest) e.seriesKey], [from.seriesKey]);
       expect(app.settings.hasChapterFilter(to.seriesKey), isFalse);
-      expect(reads(to), [null, null, null]);
-      expect(reads(from), ['rtl', 'width', 'always']);
+      expect(reads(to), [null, null, null, null]);
+      expect(reads(from), ['rtl', 'width', 'always', 'paired']);
     });
 
     test('a chapter read before and being read again moves as read, still on History\'s list', () async {

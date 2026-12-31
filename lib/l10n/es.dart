@@ -860,6 +860,7 @@ const es419 = <String, Object>{
   'Reader settings': 'Configuración del lector',
   'Fit': 'Ajuste',
   'Two pages': 'Dos páginas',
+  'Shift pages by one': 'Desplazar una página',
   'One page': 'Una página',
   'Rotation': 'Rotación',
   'Auto': 'Automático',

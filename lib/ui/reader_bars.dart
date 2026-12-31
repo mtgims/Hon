@@ -69,9 +69,10 @@ mixin _ReaderBars on _ReaderBase {
             ),
           )),
         );
-    void choose(BuildContext at, String key, String now, void Function(String) set) => showActions(at, [
+    void choose(BuildContext at, String key, String now, void Function(String) set, {List<MenuAct> more = const []}) => showActions(at, [
           MenuAct.header(opt(key).label),
           for (final e in opt(key).choiceLabels.entries) MenuAct(e.value, () => set(e.key), checked: now == e.key),
+          ...more,
         ]);
 
     final tools = <(IconData, String, String, void Function(BuildContext), bool)>[
@@ -89,7 +90,7 @@ mixin _ReaderBars on _ReaderBase {
           Icons.menu_book_outlined,
           tr('Pages'),
           _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
-          (c) => choose(c, 'reader.double', s.pagesFor(widget.gallery), (v) => s.pickPages(widget.gallery, v)),
+          (c) => choose(c, 'reader.double', s.pagesFor(widget.gallery), (v) => s.pickPages(widget.gallery, v), more: _shiftActs),
           false
         ),
       ],
@@ -259,6 +260,8 @@ mixin _ReaderBars on _ReaderBase {
     ];
   }
 
+  List<MenuAct> get _shiftActs => [if (paired) ...[const MenuAct.divider(), MenuAct(tr('Shift pages by one'), _shiftPages)]];
+
   List<Widget> desktopBars(BuildContext context) {
     // Beside the chapters there may be room only for the icons.
     final named = viewW >= 760;
@@ -282,6 +285,7 @@ mixin _ReaderBars on _ReaderBase {
               MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: !named ? null : tr('Pages'), () => [
                     for (final e in opt('reader.double').choiceLabels.entries)
                       MenuAct(e.value, () => app.settings.pickPages(widget.gallery, e.key), checked: app.settings.pagesFor(widget.gallery) == e.key),
+                    ..._shiftActs,
                   ]),
             ],
             if (app.settings.b('reader.zoomButtons')) ...[
@@ -378,6 +382,12 @@ mixin _ReaderBars on _ReaderBase {
         if (!webtoon) ...[
           own('reader.fit', fit, (v) => s.pickFit(g, v)),
           own('reader.double', s.pagesFor(g), (v) => s.pickPages(g, v)),
+          if (paired)
+            FieldRow(
+              key: const ValueKey('own reader.coverAlone'),
+              title: opt('reader.coverAlone').label,
+              control: AppSwitch(value: s.coverAloneFor(g), onChanged: (v) => s.pickCoverAlone(g, v)),
+            ),
         ],
       ]),
       OptList('Reader', title: tr('All titles'), except: webtoon ? _paged : _strip),

@@ -1631,6 +1631,20 @@ Future<void> tourPages(Audit a) async {
   await a.check('Reader › page menu');
   root.pop();
   await settle(t);
+  app.settings.set('reader.double', 'always');
+  await settle(t, 4);
+  await t.tapAt(t.getCenter(find.byType(PageView)));
+  await settle(t, 4);
+  // Named by its value on Android, by its tooltip as an icon.
+  final tool = [find.text(tr('Two pages')), find.byTooltip(tr('Two pages')), find.byTooltip(tr('Pages'))].map((f) => f.hitTestable());
+  await t.tap(tool.firstWhere((f) => f.evaluate().isNotEmpty).first);
+  await settle(t, 4);
+  expect(find.text(tr('Shift pages by one')), findsOneWidget);
+  await a.check('Reader › pages menu, two on');
+  root.pop();
+  await settle(t);
+  app.settings.set('reader.double', null);
+  await settle(t);
   root.pop();
   await settle(t);
 

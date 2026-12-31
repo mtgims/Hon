@@ -111,6 +111,52 @@ void main() {
     await close(t);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('pages side by side are paired one later from the Pages menu, the page stays, and the title keeps it', (t) async {
+    await open(t, size: const Size(1200, 800), set: {'reader.double': 'always', 'reader.coverAlone': true});
+    final g = Gallery(source: 'none', id: 'menu', title: '', chapter: 'c3');
+    Future<Set<int>> shown() async {
+      final out = <int>{};
+      for (final x in [400.0, 800.0]) {
+        await t.longPressAt(Offset(x, 400));
+        await load(t);
+        out.add([for (var n = 1; n <= 5; n++) if (find.text('Page $n of 5').evaluate().isNotEmpty) n].single);
+        Navigator.of(t.element(find.text('Save page…'))).pop();
+        await load(t);
+      }
+      return out;
+    }
+
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await load(t);
+    expect(await shown(), {2, 3});
+    await t.tapAt(const Offset(600, 400));
+    await load(t);
+    await t.tap(find.text('Two pages'));
+    await load(t);
+    await t.tap(find.text('Shift pages by one'));
+    await load(t);
+    await t.tapAt(const Offset(600, 400));
+    await load(t);
+    expect(await shown(), {1, 2});
+    expect(app.settings.coverAloneFor(g), isFalse);
+    expect(app.settings.b('reader.coverAlone'), isTrue, reason: 'other titles stay as they were');
+
+    await t.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await load(t);
+    expect(await shown(), {2, 3});
+    expect(app.settings.raw('seriesCovers'), isNull);
+    app.settings.set('reader.double', 'never');
+    await load(t);
+    await t.tapAt(const Offset(600, 400));
+    await load(t);
+    await t.tap(find.text('One page'));
+    await load(t);
+    expect(find.text('Shift pages by one'), findsNothing);
+    Navigator.of(t.element(find.text('Always'))).pop();
+    await load(t);
+    await close(t);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
   testWidgets('right-clicked on a strip it is the page there, and the key opens it too', (t) async {
     await open(t, size: const Size(800, 1300), set: {'ui.layout': 'desktop', 'reader.mode': 'webtoon', 'reader.maxWidth': 50.0});
     // Pages of 400 × 568, one under the other: the third starts at 1136.

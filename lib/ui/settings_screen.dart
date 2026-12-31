@@ -1139,7 +1139,7 @@ Map<String, String> get readerActions => {
   'next': tr('Next page'), 'prev': tr('Previous page'), 'first': tr('First page'), 'last': tr('Last page'),
   'skipNext': tr('Skip pages ahead'), 'skipPrev': tr('Skip pages back'),
   'pageMenu': tr('Page menu'), 'nextChapter': tr('Next chapter'), 'prevChapter': tr('Previous chapter'),
-  'menu': tr('Show or hide the bars'), 'auto': tr('Auto-advance'), 'mode': tr('Change reading mode'),
+  'menu': tr('Show or hide the bars'), 'auto': tr('Auto-advance'), 'mode': tr('Change reading mode'), 'shift': tr('Shift pages by one'),
   'fullscreen': tr('Full screen'), 'close': tr('Close reader'),
   'zoomIn': tr('Zoom in'), 'zoomOut': tr('Zoom out'), 'zoomReset': tr('Reset zoom'),
 };

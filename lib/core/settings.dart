@@ -359,6 +359,7 @@ const defaultKeys = <String, List<String>>{
   'menu': ['M', 'Enter'],
   'auto': ['P'],
   'mode': ['R'],
+  'shift': ['S'],
   'fullscreen': ['F'],
   'close': ['Escape'],
   'zoomIn': ['Ctrl+=', 'Ctrl++'],

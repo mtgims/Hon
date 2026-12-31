@@ -44,6 +44,29 @@ void main() {
     expect(s.spreads, [[0], [1], [2], [3], [4], [5]]);
   });
 
+  test('the pairs move by one, from a drawing across two pages up to the next', () {
+    expect(buildSpreads(9, two: true, coverAlone: true, wide: {3}, shifted: {4}), [[0], [1, 2], [3], [4], [5, 6], [7, 8]]);
+    expect(buildSpreads(6, two: true, coverAlone: true, wide: {0}, shifted: {1}), [[0], [1], [2, 3], [4, 5]]);
+    final s = ReaderSession(seriesKey: 's', count: 10);
+    s
+      ..measured(3, const Size(2200, 1500))
+      ..measured(8, const Size(2200, 1500));
+    bool lay() => s.layOut(two: true, coverAlone: true, joinStrips: true);
+    lay();
+    expect(s.spreads, [[0], [1, 2], [3], [4, 5], [6, 7], [8], [9]]);
+    s.page = 6;
+    expect(s.shift(joinStrips: true), isTrue);
+    expect(lay(), isTrue);
+    expect(s.spreads, [[0], [1, 2], [3], [4], [5, 6], [7], [8], [9]]);
+    expect(s.spreads[s.spreadOf(6)], [5, 6]);
+    s
+      ..shift(joinStrips: true)
+      ..page = 2;
+    lay();
+    expect(s.spreads, [[0], [1, 2], [3], [4, 5], [6, 7], [8], [9]]);
+    expect(s.shift(joinStrips: true), isFalse, reason: "from the chapter's start the first page's own choice says");
+  });
+
   testWidgets("One page reads a cut-up chapter as whole pages; turned off, each image is a page", (t) async {
     late List<LocalPage> files;
     await t.runAsync(() async {
