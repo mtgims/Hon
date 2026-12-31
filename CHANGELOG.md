@@ -100,7 +100,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Shift pages by one.** When two pages that belong together are shown apart, Pages › Shift pages by one puts them side by side. The title keeps it. On computers the S key does the same.
 - **Share a page.** On phones and tablets, hold a page and tap Share… to send its picture to another app.
 - **Time and battery while reading.** Settings › Reader › Always show time and battery puts them at the bottom of the page. A computer without a battery shows the time.
-- **Private reading.** History › More › Private reading keeps what you read, search and open out of History and the recent lists until Hon closes. What you add or mark as read yourself still counts.
+- **Private reading.** The eye button in History keeps what you read, search and open out of History and the recent lists until Hon closes. What you add or mark as read yourself still counts.
 
 ### Changed
 - **One kind of menu on computers.** Every list of choices opens at once under what you clicked, and never covers it. One click switches from a menu to another, and the arrow keys and letters work in it.
@@ -140,9 +140,10 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
--- A title no longer has one cover in the Library's list and another where it's drawn large.
+
+- A title no longer has one cover in the Library's list and another where it's drawn large.
 - In a computer's menus the highlight goes when the pointer leaves, and rows no longer keep space for icons they don't have.
- Downloading a chapter you've just read online uses the pages Hon already has instead of fetching them from the site again.
+- Downloading a chapter you've just read online uses the pages Hon already has instead of fetching them from the site again.
 - When a site stops working in Hon, Hon looks for a newer version of its extension right away instead of at the next check.
 - Checking for new versions of extensions downloads much less: a repo's list is only fetched again when it changed.
 - When a page can't be loaded, the reader and Downloads say why in words, such as “gone from the site” or “the site has trouble, try again later”, not only an error number.

@@ -107,7 +107,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             page: (context, table) => Pane(
             clear: table != null,
             title: tr('History'),
-            subtitle: !desk && app.settings.private ? tr('Private reading is on') : null,
+            subtitle: app.settings.private ? tr('Private reading is on') : null,
             search: !searching
                 ? null
                 : BarSearch(tr('Search history'),
@@ -120,8 +120,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                           query = '';
                         })),
             actions: [
-              // A narrow page's bar has no room for a subtitle on a computer.
-              if (desk && app.settings.private) BarAction(Icons.visibility_off_outlined, tr('Turn off private reading'), () => app.settings.private = false),
               if (all.isNotEmpty) KeyedSubtree(key: _icon, child: BarAction(Icons.search, tr('Search history'), () => setState(() => searching = true), iconOnly: true)),
               if (all.isNotEmpty)
                 BarAction(Icons.delete_sweep_outlined, tr('Clear history…'), () async {
@@ -129,9 +127,16 @@ class _HistoryScreenState extends State<HistoryScreen> {
                     app.history.clear();
                   }
                 }, iconOnly: true),
-              MenuButton(moreIcon(context), tr('More'), () => [
-                    MenuAct(tr('Private reading'), () => app.settings.private = !app.settings.private, checked: app.settings.private, hint: tr('Until Hon closes')),
-                  ]),
+              IconButton(
+                tooltip: tr('Private reading'),
+                isSelected: app.settings.private,
+                icon: Icon(Icons.visibility_outlined, size: desk ? 20 : 23),
+                selectedIcon: Icon(Icons.visibility_off, size: desk ? 20 : 23, color: Palette(context).s.primary),
+                onPressed: () {
+                  final on = app.settings.private = !app.settings.private;
+                  toast(context, on ? tr('Private reading is on until Hon closes') : tr('Private reading is off'));
+                },
+              ),
             ],
             body: all.isEmpty
                 ? app.bringingIn.value

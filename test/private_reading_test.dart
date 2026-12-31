@@ -1,4 +1,4 @@
-// Private reading, from History's menu to the reader.
+// Private reading, from History to the reader.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/ui/history_screen.dart';
@@ -8,31 +8,16 @@ import 'reading_mode_test.dart' show start;
 import 'touch_test.dart' show reader;
 
 void main() {
-  testWidgets('a computer shows it as a button that turns it off', (t) async {
-    await start(t);
-    t.view.physicalSize = const Size(1400, 900);
-    app.settings
-      ..set('ui.layout', 'desktop')
-      ..private = true;
-    await t.pumpWidget(const MaterialApp(home: Scaffold(body: HistoryScreen())));
-    await t.pump();
-    expect(find.text('Turn off private reading'), findsOneWidget);
-    await t.tap(find.text('Turn off private reading'));
-    await t.pump();
-    expect(app.settings.private, isFalse);
-    expect(find.text('Turn off private reading'), findsNothing);
-  });
-
-  testWidgets("turned on in History's menu, History and the reader say so, and pages turned are not kept", (t) async {
+  testWidgets("turned on in History, History and the reader say so, and pages turned are not kept", (t) async {
     await start(t);
     await t.pumpWidget(const MaterialApp(home: HistoryScreen()));
     await t.pump();
     Future<void> toggle() async {
-      await t.tap(find.byTooltip('More'));
-      await t.pumpAndSettle();
-      expect(find.text('Until Hon closes'), app.settings.private ? findsNothing : findsOneWidget);
-      await t.tap(find.text('Private reading'));
-      await t.pumpAndSettle();
+      final at = t.getRect(find.byTooltip('Private reading'));
+      await t.tap(find.byTooltip('Private reading'));
+      await t.pump(const Duration(milliseconds: 500));
+      expect(find.text(app.settings.private ? 'Private reading is on until Hon closes' : 'Private reading is off'), findsOneWidget);
+      expect(t.getRect(find.byTooltip('Private reading')), at);
     }
 
     await toggle();
