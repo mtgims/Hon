@@ -136,7 +136,7 @@ void main() {
   });
 
   Color? lit(WidgetTester t, String name) =>
-      t.widget<Container>(find.descendant(of: row(name), matching: find.byType(Container)).first).color;
+      (t.widget<Container>(find.descendant(of: row(name), matching: find.byType(Container)).first).decoration! as BoxDecoration).color;
 
   testWidgets('opened by a click no row is lit until the pointer is on it, and then at once', (t) async {
     await show(t, Align(alignment: Alignment.topLeft, child: button('Mode')));
@@ -160,6 +160,39 @@ void main() {
     await t.pump();
     expect(lit(t, 'Mode Cherry'), isNull);
     expect(lit(t, 'Mode Apple'), isNotNull);
+  });
+
+  testWidgets('a row goes dark when the pointer leaves the menu, unless the keys lit it', (t) async {
+    await show(t, Align(alignment: Alignment.topLeft, child: button('Mode')));
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: t.getCenter(find.text('Mode')));
+    await mouse.down(t.getCenter(find.text('Mode')));
+    await mouse.up();
+    await t.pump();
+    await t.pump();
+    await mouse.moveTo(t.getCenter(row('Mode Cherry')));
+    await t.pump();
+    expect(lit(t, 'Mode Cherry'), isNotNull);
+    await mouse.moveTo(const Offset(900, 600));
+    await t.pump();
+    for (final c in ['Apple', 'Banana', 'Blueberry', 'Cherry']) {
+      expect(lit(t, 'Mode $c'), isNull);
+    }
+    // The keys still work from there.
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await t.pump();
+    expect(lit(t, 'Mode Blueberry'), isNotNull, reason: 'the one after the choice made');
+    await mouse.moveTo(const Offset(800, 500));
+    await t.pump();
+    expect(lit(t, 'Mode Blueberry'), isNotNull);
+  });
+
+  testWidgets('names start at the edge where no row has an icon or a check, and a short menu is narrow', (t) async {
+    await show(t, Align(alignment: Alignment.topLeft, child: MenuButton(Icons.more_vert, 'More', () => [MenuAct('Copy', () {}), MenuAct('Move', () {})])));
+    await click(t, t.getCenter(find.byType(IconButton)));
+    final m = t.getRect(menu);
+    expect(t.getRect(find.text('Copy')).left - m.left, lessThan(20));
+    expect(m.width, 140);
   });
 
   testWidgets('opened by a key the choice made is lit from the first frame', (t) async {

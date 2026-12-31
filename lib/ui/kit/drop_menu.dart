@@ -113,6 +113,13 @@ class _DropMenuState extends State<_DropMenu> {
   late final _nodes = [for (final i in _rows) FocusNode(debugLabel: i.label)];
   late final _now = _rows.indexWhere((i) => i.checked);
 
+  /// Has the keys while no row is lit.
+  final _own = FocusNode(debugLabel: 'Menu');
+
+  /// Whether any row has something before its name.
+  late final _marked = _rows.any((i) => i.checked) || widget.items.any((i) => i.icon != null);
+  var _byPointer = false;
+
   /// The row that's lit. Opened by a click there's none until the pointer or a key goes to one: a
   /// light that starts at the choice made only jumps from there to the pointer.
   late int _lit = _opensByKey ? math.max(0, _now) : -1;
@@ -134,6 +141,7 @@ class _DropMenuState extends State<_DropMenu> {
     for (final n in _nodes) {
       n.dispose();
     }
+    _own.dispose();
     super.dispose();
   }
 
@@ -143,7 +151,15 @@ class _DropMenuState extends State<_DropMenu> {
     _nodes[n].requestFocus();
   }
 
+  /// The pointer left: what it lit goes out, what the keys chose stays.
+  void _left() {
+    if (!_byPointer || _lit < 0) return;
+    setState(() => _lit = -1);
+    _own.requestFocus();
+  }
+
   void _go(int to) {
+    _byPointer = false;
     _light(to % _nodes.length);
     final node = _nodes[_lit];
     for (final edge in [ScrollPositionAlignmentPolicy.keepVisibleAtEnd, ScrollPositionAlignmentPolicy.keepVisibleAtStart]) {
@@ -181,7 +197,12 @@ class _DropMenuState extends State<_DropMenu> {
     final p = Palette(context), text = Theme.of(context).textTheme, n = _rows.indexOf(i), off = i.run == null;
     return Listener(
       // Only a pointer that moves: rows scrolled under a resting one leave the keys' choice alone.
-      onPointerHover: off ? null : (_) => _light(n),
+      onPointerHover: off
+          ? null
+          : (_) {
+              _byPointer = true;
+              _light(n);
+            },
       child: Semantics(
         button: true,
         enabled: !off,
@@ -195,13 +216,16 @@ class _DropMenuState extends State<_DropMenu> {
           overlayColor: const WidgetStatePropertyAll(Colors.transparent),
           onTap: off ? null : () => Navigator.pop(context, i),
           child: Container(
-            color: !off && n == _lit ? p.s.onSurface.withValues(alpha: .1) : null,
-            constraints: const BoxConstraints(minHeight: 36),
+            margin: const EdgeInsets.symmetric(horizontal: 4),
+            decoration: BoxDecoration(
+                color: !off && n == _lit ? p.s.onSurface.withValues(alpha: .1) : null, borderRadius: BorderRadius.circular(Radii.sm)),
+            constraints: const BoxConstraints(minHeight: 32),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               child: Row(children: [
-                SizedBox(
-                    width: 28,
+                if (_marked)
+                  SizedBox(
+                    width: 26,
                     child: Align(
                         alignment: AlignmentDirectional.centerStart,
                         child: i.checked
@@ -226,14 +250,14 @@ class _DropMenuState extends State<_DropMenu> {
     final p = Palette(context), text = Theme.of(context).textTheme;
     final list = SingleChildScrollView(
       primary: false,
-      padding: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         for (final i in widget.items)
           if (i.divider)
             Divider(height: 9, color: p.border)
           else if (i.header)
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
               child: Text(i.label, maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: text.labelMedium?.copyWith(color: p.muted, fontWeight: FontWeight.w700)),
             )
@@ -242,6 +266,7 @@ class _DropMenuState extends State<_DropMenu> {
       ]),
     );
     return Focus(
+      focusNode: _own,
       autofocus: _lit < 0,
       onKeyEvent: _key,
       child: Semantics(
@@ -249,15 +274,15 @@ class _DropMenuState extends State<_DropMenu> {
         namesRoute: true,
         explicitChildNodes: true,
         label: MaterialLocalizations.of(context).popupMenuLabel,
-        child: Material(
+        child: MouseRegion(onExit: (_) => _left(), child: Material(
           color: p.s.surfaceContainerHigh,
           elevation: 8,
           clipBehavior: Clip.antiAlias,
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.md), side: BorderSide(color: p.s.outlineVariant)),
           child: widget.width != null
               ? SizedBox(width: widget.width, child: list)
-              : ConstrainedBox(constraints: const BoxConstraints(minWidth: 220, maxWidth: 380), child: IntrinsicWidth(child: list)),
-        ),
+              : ConstrainedBox(constraints: const BoxConstraints(minWidth: 140, maxWidth: 380), child: IntrinsicWidth(child: list)),
+        )),
       ),
     );
   }
