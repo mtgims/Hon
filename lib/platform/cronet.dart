@@ -22,9 +22,10 @@ class CronetTransport implements Transport {
 
   // One engine per isolate: it holds the connection pool. Cookies stay with the callers.
   // Extensions share one isolate for it, so there is one engine for all of them.
+  // No QUIC: on some networks, requests to a site already asked stall with it.
   CronetTransport()
       : _client = CronetClient.fromCronetEngine(
-            _engine ??= CronetEngine.build(cacheMode: CacheMode.disabled, enableBrotli: true, enableHttp2: true, enableQuic: true)) {
+            _engine ??= CronetEngine.build(cacheMode: CacheMode.disabled, enableBrotli: true, enableHttp2: true, enableQuic: false)) {
     _users++;
   }
 
