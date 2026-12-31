@@ -9,8 +9,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
 
 - Add your change under "## [Unreleased]", in the section that fits:
     ### Added       something new
-    ### Changed - **The reader's bars go when you read on.** Scroll, turn a page or press a key and they get out of the way. Tap the page to bring them back. Settings › Reader › Hide the bars when you read on turns this off.
-    something works or looks different
+    ### Changed     something works or looks different
     ### Fixed       a bug is gone
     ### Removed     something is gone
     ### Deprecated  something will go away in a later version
@@ -97,9 +96,10 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Titles that couldn't be checked.** Updates says when a check for new chapters got no answer for some titles. Tap it to see which, why and since when, to try again, or to find another source for them.
 - **Quitting during downloads.** On computers, Hon asks before it closes while downloads aren't finished. Settings › Downloads › Ask before quitting during downloads turns this off.
 - **Undo after deleting.** Saved titles and chapters you delete can be brought back for a few seconds.
-- **Reader settings on computers.** A button in the reader's bar opens them beside the page, so you see each change as you make it.
+- **Reader settings on computers.** A button in the reader's bar opens them over the page, so you see each change as you make it.
 
 ### Changed
+- **The reader's bars go when you read on.** Scroll, turn a page or press a key and they get out of the way. Tap the page to bring them back. Settings › Reader › Hide the bars when you read on turns this off.
 - **Reader settings for this title.** They start with the reading mode of what you're reading, and leave out what does nothing in that mode. On phones they and the chapters cover less of the page, and can be pulled taller.
 - **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
 - **One row per series in Updates.** New chapters of a series found the same day share a row: “Chapters 91–100”. Tap it to read the first unread one, or the arrow to see each. Turn it off in Settings › Library.
