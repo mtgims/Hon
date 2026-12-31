@@ -201,9 +201,13 @@ class Spinner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ring = iosStyle(context) && value == null
-        ? CircularProgressIndicator.adaptive(valueColor: color == null ? null : AlwaysStoppedAnimation(color!))
-        : CircularProgressIndicator(color: color, value: value, strokeWidth: strokeWidth ?? (size == null ? 4 : 2));
+    final width = strokeWidth ?? (size == null ? 4.0 : 2.0);
+    final ring = value != null
+        ? CircularProgressIndicator(color: color, value: value, strokeWidth: width)
+        : iosStyle(context)
+            ? CircularProgressIndicator.adaptive(valueColor: color == null ? null : AlwaysStoppedAnimation(color!))
+            : _Steps(CircularProgressIndicator.defaultAnimationDuration,
+                (c) => CircularProgressIndicator(color: color, controller: c, strokeWidth: width));
     return RepaintBoundary(child: size == null ? ring : SizedBox.square(dimension: size, child: ring));
   }
 }
@@ -216,7 +220,56 @@ class ProgressBar extends StatelessWidget {
   const ProgressBar({super.key, this.value, this.height, this.radius, this.color});
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(child: LinearProgressIndicator(value: value, minHeight: height, borderRadius: radius, color: color));
+  Widget build(BuildContext context) => RepaintBoundary(
+      child: value != null
+          ? LinearProgressIndicator(value: value, minHeight: height, borderRadius: radius, color: color)
+          : _Steps(LinearProgressIndicator.defaultAnimationDuration,
+              (c) => LinearProgressIndicator(controller: c, minHeight: height, borderRadius: radius, color: color)));
+}
+
+/// Runs an indicator that takes [whole] to come round, 30 times a second: with a ticker, a small
+/// ring has the whole screen drawn again at the display's own rate for as long as it turns.
+class _Steps extends StatefulWidget {
+  const _Steps(this.whole, this.builder);
+  final Duration whole;
+  final Widget Function(AnimationController) builder;
+
+  @override
+  State<_Steps> createState() => _StepsState();
+}
+
+class _StepsState extends State<_Steps> with SingleTickerProviderStateMixin {
+  static const _step = Duration(microseconds: Duration.microsecondsPerSecond ~/ 30);
+  late final _at = AnimationController(vsync: this);
+  Timer? _next;
+  var _shown = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _shown = TickerMode.valuesOf(context).enabled;
+    _next?.cancel();
+    if (_shown) _wait();
+  }
+
+  void _wait() => _next = Timer(_step, () {
+        _at.value = (_at.value + _step.inMicroseconds / widget.whole.inMicroseconds) % 1;
+        // Once drawn: no frame comes while the app is in the background, and none is asked for.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _shown && !(_next?.isActive ?? false)) _wait();
+        });
+      });
+
+  @override
+  void dispose() {
+    _next?.cancel();
+    _at.dispose();
+    super.dispose();
+  }
+
+  @override
+  // Material's indicators run a ticker of their own even when given a controller.
+  Widget build(BuildContext context) => TickerMode(enabled: false, child: widget.builder(_at));
 }
 
 /// Scrolls sideways on touch, wraps on desktop.

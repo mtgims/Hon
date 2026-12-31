@@ -154,6 +154,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - Chapters no longer fail one by one when a site wants a browser check or a sign-in. They wait together in Downloads, which says what the site needs, and go on once you've done it.
 - Searching every source is faster: sites that need a browser check, or that failed last time, no longer hold up the others.
 - Best versions shows its first answers sooner, and scrolling stays smoother while a search is still going: it opens the most likely copies first.
+- Loading rings no longer make the phone draw the whole screen over and over, so lists scroll more smoothly while something loads.
 - On Android, searching again no longer waits several seconds for many sites on some networks.
 - Several browser checks at once no longer fail each other, and Hon says a site wants a person only when it does.
 - When a site wants you to pass its check before a chapter, the reader now has a button to open it, not only Retry.
