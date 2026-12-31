@@ -9,7 +9,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/change.dart';
-import '../core/cover_colors.dart' show spread;
+import '../core/cover_colors.dart' show CoverPixels;
 import '../core/images.dart';
 import '../core/local_pages.dart';
 import '../core/work.dart' show Retry, SharedStop, Stop, Stopped;
@@ -379,10 +379,10 @@ class _NoCoverState extends State<NoCover> {
   Widget build(BuildContext context) => Center(child: Icon(Icons.image_outlined, color: Palette(context).s.outline));
 }
 
-/// Some of [image]'s pixels, spread evenly, for [coverSeed]: from a decoded copy of it at any
+/// [image]'s pixels, for its colour: from a decoded copy of it at any
 /// size, else decoded for this. Null when it can't be had. Read from the decoded picture itself:
 /// one drawn smaller first came back with an earlier picture's pixels on some phones' Vulkan.
-Future<Uint8List?> coverPixels(ImageProvider image) async {
+Future<CoverPixels?> coverPixels(ImageProvider image) async {
   final small = image is BoxImage ? image : BoxImage(image, width: 128, height: 128, fit: BoxFit.contain);
   final stream = (small.decodedElsewhere() ?? small).resolve(ImageConfiguration.empty);
   final done = Completer<ui.Image?>();
@@ -398,7 +398,7 @@ Future<Uint8List?> coverPixels(ImageProvider image) async {
   if (img == null) return null;
   try {
     final all = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
-    return all == null ? null : spread(all, img.width, img.height);
+    return all == null ? null : (rgba: all, width: img.width, height: img.height);
   } finally {
     img.dispose();
   }

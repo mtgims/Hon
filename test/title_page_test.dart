@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/cover_colors.dart' show CoverPixels;
 import 'package:hon/core/library_item.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/work.dart';
@@ -30,7 +31,8 @@ class _Site extends ChapterSource {
 
 Gallery title(String thumb) => Gallery(source: 'ch', id: 'moon', title: 'Moon', kind: 'series', thumb: thumb, chapters: [Chapter(id: 'c1', title: 'One', number: 1, pages: 4)]);
 
-Uint8List rgba(int r, int g, int b) => Uint8List.fromList([for (var i = 0; i < 100; i++) ...[r, g, b, 255]]);
+CoverPixels rgba(int r, int g, int b) =>
+    (rgba: ByteData.sublistView(Uint8List.fromList([for (var i = 0; i < 100; i++) ...[r, g, b, 255]])), width: 10, height: 10);
 
 bool isRed(Color c) => HSLColor.fromColor(c).hue < 30 || HSLColor.fromColor(c).hue > 330;
 
@@ -98,7 +100,7 @@ void main() {
 
   testWidgets("a saved title's page has the accent from its first frame, before its files are looked at", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
-    await app.coverColors.of('local:/books/moon', () async => rgba(200, 30, 40));
+    await t.runAsync(() => app.coverColors.of('local:/books/moon', () async => rgba(200, 30, 40)));
     app.sources['ch'] = _Site();
     await t.pumpWidget(MaterialApp(home: DetailScreen(title('small'), item: LibraryItem(title('small'), '/books/moon', DateTime(2026)))));
     expect(isRed(Theme.of(t.element(find.text('About').first)).colorScheme.primary), isTrue);
@@ -147,8 +149,8 @@ void main() {
 
   testWidgets("the accent stays when the site's page has the cover at another address", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
-    await app.coverColors.of('small', () async => rgba(200, 30, 40));
-    await app.coverColors.of('full', () async => rgba(30, 60, 200));
+    await t.runAsync(() => app.coverColors.of('small', () async => rgba(200, 30, 40)));
+    await t.runAsync(() => app.coverColors.of('full', () async => rgba(30, 60, 200)));
     app.sources['ch'] = _Site();
     await t.pumpWidget(MaterialApp(home: DetailScreen(title('small'))));
     Color now() => Theme.of(t.element(find.text('About').first)).colorScheme.primary;

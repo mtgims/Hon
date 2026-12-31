@@ -49,9 +49,9 @@ void main() {
   test("a cover's colour is worked out once; a picture that couldn't be had is asked for again", () async {
     final colors = CoverColors();
     var asked = 0;
-    Future<Uint8List?> red() async {
+    Future<CoverPixels?> red() async {
       asked++;
-      return pixels([(10, (200, 30, 40))]);
+      return (rgba: ByteData.sublistView(pixels([(10, (200, 30, 40))])), width: 5, height: 2);
     }
 
     expect(await Future.wait([colors.of('a', red), colors.of('a', red)]), [0xFFC81E28, 0xFFC81E28]);
@@ -60,7 +60,7 @@ void main() {
     expect(colors.known('a'), (true, 0xFFC81E28));
 
     var missing = 0;
-    Future<Uint8List?> none() async {
+    Future<CoverPixels?> none() async {
       missing++;
       return null;
     }
@@ -74,9 +74,9 @@ void main() {
   test("a list's covers have their colour worked out once it rests, not those gone by then", () async {
     final colors = CoverColors(rest: const Duration(milliseconds: 60));
     final asked = <String>[];
-    Future<Uint8List?> Function() red(String key) => () async {
+    Future<CoverPixels?> Function() red(String key) => () async {
           asked.add(key);
-          return pixels([(10, (200, 30, 40))]);
+          return (rgba: ByteData.sublistView(pixels([(10, (200, 30, 40))])), width: 5, height: 2);
         };
     colors.soon('a', red('a'));
     final gone = colors.soon('b', red('b'));

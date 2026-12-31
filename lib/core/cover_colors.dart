@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -81,18 +82,24 @@ Uint8List spread(ByteData rgba, int width, int height) {
   return to.buffer.asUint8List();
 }
 
+/// A decoded cover, four bytes a pixel.
+typedef CoverPixels = ({ByteData rgba, int width, int height});
+
+Future<int?> _seedOf(CoverPixels c) => Isolate.run(() => coverSeed(spread(c.rgba, c.width, c.height)));
+
 /// Each cover's colour, worked out once and kept by the cover's name, so a title's page has its
 /// colours from the first frame. Lists ask for it [soon], while they show the cover: a page that
 /// asks only once it's open is drawn in the theme's accent first.
 class CoverColors {
-  CoverColors({this.keep = 4000, this.rest = const Duration(milliseconds: 120)});
+  CoverColors({this.keep = 4000, this.rest = const Duration(milliseconds: 500)});
   final int keep;
 
-  /// How long no other cover came on screen before [soon]'s are worked out: never while scrolling.
+  /// How long no other cover came on screen before [soon]'s are worked out: never between two
+  /// swipes, as reading a picture back takes the thread that draws.
   final Duration rest;
   final _seeds = <String, int?>{};
   final _asked = <String, Future<int?>>{};
-  final _soon = <(String, Future<Uint8List?> Function())>[];
+  final _soon = <(String, Future<CoverPixels?> Function())>[];
   Timer? _resting;
   var _working = false;
 
@@ -100,14 +107,14 @@ class CoverColors {
   (bool, int?) known(String key) => _seeds.containsKey(key) ? (true, _seeds[key]) : (false, null);
 
   /// [key]'s colour, from the pixels [pixels] gives (null when the picture couldn't be had).
-  Future<int?> of(String key, Future<Uint8List?> Function() pixels) {
+  Future<int?> of(String key, Future<CoverPixels?> Function() pixels) {
     if (_seeds.containsKey(key)) return Future.value(_seeds[key]);
     return _asked[key] ??= () async {
       try {
         final px = await pixels();
         // A picture that couldn't be had is asked for again next time.
         if (px == null) return null;
-        final seed = coverSeed(px);
+        final seed = await _seedOf(px);
         _seeds[key] = seed;
         if (_seeds.length > keep) _seeds.remove(_seeds.keys.first);
         return seed;
@@ -119,7 +126,7 @@ class CoverColors {
 
   /// [of] ahead of its page, one cover at a time. Gives how to take it back, once the cover is
   /// off the screen.
-  void Function() soon(String key, Future<Uint8List?> Function() pixels) {
+  void Function() soon(String key, Future<CoverPixels?> Function() pixels) {
     if (_seeds.containsKey(key)) return () {};
     final job = (key, pixels);
     _soon.add(job);
