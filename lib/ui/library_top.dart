@@ -272,18 +272,22 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     return _pages = PageController(initialPage: first, viewportFraction: share);
   }
 
+  /// Of the list the covers are in: the page's controller has two while one takes the other's place.
+  ScrollPosition? _list;
+  double? get _pixels => switch (_list) { final at? when mounted && at.hasPixels => at.pixels, _ => null };
+
   /// What of the large covers is left, 1 with them whole.
   double get left {
-    final px = widget.scroll;
-    if (!mounted || _shrinks <= 0 || px == null || !px.hasClients) return 0;
-    return (1 - (px.offset - _above) / _shrinks).clamp(0.0, 1.0) * _shown.value;
+    final px = _pixels;
+    if (_shrinks <= 0 || px == null) return 0;
+    return (1 - (px - _above) / _shrinks).clamp(0.0, 1.0) * _shown.value;
   }
 
   /// How far up the page has taken what's behind the covers.
   double get _up {
-    final px = widget.scroll;
-    if (!mounted || px == null || !px.hasClients) return 0;
-    return px.offset.clamp(0.0, _above + _shrinks) + _full * (1 - _shown.value);
+    final px = _pixels;
+    if (px == null) return 0;
+    return px.clamp(0.0, _above + _shrinks) + _full * (1 - _shown.value);
   }
 
   double _coversEnd = 0;
@@ -423,9 +427,12 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     ];
     return AnimatedBuilder(
       animation: _shown,
-      builder: (_, _) => _shown.value == 0
-          ? const SliverToBoxAdapter()
-          : SliverPersistentHeader(key: _header, pinned: true, delegate: _TopDelegate(shape, _shown.value, parts, titled, placed)),
+      builder: (context, _) {
+        _list = Scrollable.maybeOf(context)?.position;
+        return _shown.value == 0
+            ? const SliverToBoxAdapter()
+            : SliverPersistentHeader(key: _header, pinned: true, delegate: _TopDelegate(shape, _shown.value, parts, titled, placed));
+      },
     );
   }
 
