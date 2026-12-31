@@ -129,7 +129,7 @@ void main() {
   testWidgets("a hidden page starts with the extension's cookies for the site", (t) async {
     final got = await _checks.run(
       (url: Uri.parse('https://hon.test/'), html: '<p>', expression: 'document.cookie || null', timeout: const Duration(seconds: 5)),
-      'theme=dark; pass=1',
+      cookie: 'theme=dark; pass=1',
     );
     // Secure cookies only reach https pages, which this one claims to be.
     expect(jsonDecode(got!), 'theme=dark; pass=1');

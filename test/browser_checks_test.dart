@@ -107,7 +107,7 @@ void main() {
       asked = (check, cookie);
       return page;
     });
-    final got = await checks(pages).run((url: url, html: '<p>', expression: 'window.key', timeout: const Duration(seconds: 1)), 'a=b');
+    final got = await checks(pages).run((url: url, html: '<p>', expression: 'window.key', timeout: const Duration(seconds: 1)), cookie: 'a=b');
     expect(got, '{"kid":"k"}');
     expect(n, 3);
     expect(asked, (false, 'a=b'), reason: 'a plain page, starting with the extension\'s cookies where pages keep their own');
@@ -195,7 +195,24 @@ void main() {
   test("a run's page opens under the owner it was given, a check's in the shared profile", () async {
     final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(answer: (_) => '1'));
     await checks(pages).pass('Site', url, const [], show: false, openWhenNeeded: true);
-    await checks(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 1)), '', 'site.two');
+    await checks(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 1)), owner: 'site.two');
     expect(pages.owners, ['', 'site.two']);
+  });
+
+  test('a check only a person passes goes to them at once, without a page out of sight first', () async {
+    final pages = FakeWebPages(checked: (_, _) async => (cookies: <Map<String, Object?>>[], userAgent: 'Shown'));
+    await expectLater(checks(pages).pass('Site', url, const ['cards'], show: false, openWhenNeeded: false, person: true),
+        throwsA(isA<StateError>().having((e) => e.message, 'message', contains('wants a person'))));
+    expect((await checks(pages).pass('Site', url, const ['cards'], show: false, openWhenNeeded: true, person: true))?.userAgent, 'Shown');
+    expect(pages.pages, isEmpty);
+  });
+
+  test('an extension that asks for plain pages gets them for checks, shown ones and runs', () async {
+    final pages = FakeWebPages(
+        next: ({required check, required cookie}) => FakeHiddenPage(answer: (_) => '1'), checked: (_, _) async => (cookies: <Map<String, Object?>>[], userAgent: 'Shown'));
+    await checks(pages).pass('Site', url, const [], show: true, openWhenNeeded: false, plain: true);
+    await checks(pages).run((url: url, html: null, expression: '1', timeout: const Duration(seconds: 1)), plain: true);
+    await checks(pages).hidden(url, timeout: const Duration(milliseconds: 100), plain: true);
+    expect(pages.plains, [true, true, true]);
   });
 }

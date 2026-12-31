@@ -250,7 +250,7 @@ void main() {
     answer = (c) => c.method == 'eval' && ++evals == 3 ? jsonEncode('{"kid":"k"}') : null;
     final got = await t.runAsync(() => BrowserChecks(DeviceWebPages(() => null)).run(
           (url: Uri.parse('https://comix.to/'), html: '<p>', expression: 'window.key', timeout: const Duration(seconds: 5)),
-          'cf_clearance=ok; theme=a=b',
+          cookie: 'cf_clearance=ok; theme=a=b',
         ));
     expect(got, '{"kid":"k"}');
     final open = calls.firstWhere((c) => c.method == 'open').arguments as Map;
@@ -272,7 +272,7 @@ void main() {
     expect(webPagesMissing, isNotNull);
     expect(DesktopWeb.missing, 'This needs WebKitGTK');
     expect(
-        () => app.extensions.browserRun!((url: Uri.parse('https://comix.to/'), html: null, expression: '1', timeout: const Duration(seconds: 1)), '', 'checked.site'),
+        () => app.extensions.browserRun!((url: Uri.parse('https://comix.to/'), html: null, expression: '1', timeout: const Duration(seconds: 1)), cookie: '', owner: 'checked.site', plain: false),
         throwsA(isA<StateError>().having((e) => e.message, 'message', contains('This needs WebKitGTK'))));
   }, skip: !desktop);
 }

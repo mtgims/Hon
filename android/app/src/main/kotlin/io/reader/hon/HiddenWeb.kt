@@ -111,6 +111,7 @@ object HiddenWeb {
                             ask(WebService.OPEN, data.apply {
                                 putString("url", args["url"] as String)
                                 putBoolean("check", args["check"] == true)
+                                putBoolean("plain", args["plain"] == true)
                                 putString("profile", args["profile"] as String?)
                                 putStringArrayList("cookies", ArrayList((args["cookies"] as? List<*>)?.map { "$it" } ?: emptyList()))
                             }) { b ->

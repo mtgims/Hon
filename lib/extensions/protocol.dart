@@ -13,7 +13,7 @@ const honApi = 1;
 const honCapabilities = {'favorites', 'favoriteFolders', 'editFavorites', 'suggest', 'blacklist'};
 
 /// What an extension may list in `requires`: parts of the protocol added after api 1 shipped.
-const honFeatures = {'updates', 'chapterPages', 'uint8array', 'themes', 'selectors4', 'imageLimits', 'sealedPages'};
+const honFeatures = {'updates', 'chapterPages', 'uint8array', 'themes', 'selectors4', 'imageLimits', 'sealedPages', 'plainBrowser'};
 
 /// The engine's checks plus Hon's. Throws [ExtensionException] (`load`).
 Map<String, Object?> checkHonManifest(Map<String, Object?> m) {

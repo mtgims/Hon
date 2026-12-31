@@ -85,6 +85,9 @@ class FakeWebPages implements WebPages {
   /// Whose each page was, in order.
   final owners = <String>[];
 
+  /// Whether each page, and each shown check, was a plain one, in order.
+  final plains = <bool>[];
+
   /// What the user did on a sign-in page or a shown check: null is backing out.
   Future<SignedIn?> Function(Uri start)? signedIn;
   Future<BrowserCheckPass?> Function(Uri url, List<String> cookies)? checked;
@@ -97,7 +100,8 @@ class FakeWebPages implements WebPages {
   Future<void> look() async {}
 
   @override
-  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) {
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = '', bool plain = false}) {
+    plains.add(plain);
     owners.add(owner);
     final p = next!(check: check, cookie: cookie);
     pages.add(p);
@@ -109,5 +113,8 @@ class FakeWebPages implements WebPages {
       signedIn?.call(start);
 
   @override
-  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []}) async => checked?.call(url, cookies);
+  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const [], bool plain = false}) async {
+    plains.add(plain);
+    return checked?.call(url, cookies);
+  }
 }

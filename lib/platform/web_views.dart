@@ -10,8 +10,8 @@ import '../core/l10n.dart';
 import '../extensions/web_pages.dart';
 
 /// A page nobody sees, in this device's web engine.
-HiddenPage hiddenPage({bool check = false, String cookie = '', String owner = ''}) => Platform.isAndroid
-    ? _AndroidHidden(check: check, cookie: cookie, owner: owner)
+HiddenPage hiddenPage({bool check = false, String cookie = '', String owner = '', bool plain = false}) => Platform.isAndroid
+    ? _AndroidHidden(check: check, cookie: cookie, owner: owner, plain: plain)
     : DesktopWeb.here
         ? _DesktopHidden(cookie)
         : _AppleHidden();
@@ -46,13 +46,15 @@ class _AndroidHidden implements HiddenPage {
 
   /// The extension: its pages share a WebView profile of their own (WebService.kt).
   final String owner;
-  _AndroidHidden({this.check = false, this.cookie = '', this.owner = ''});
+  final bool plain;
+  _AndroidHidden({this.check = false, this.cookie = '', this.owner = '', this.plain = false});
 
   @override
   Future<void> open(Uri url, String? html) async => _id = await _ch.invokeMethod<int>('open', {
         'url': '$url',
         'html': html,
         'check': check,
+        'plain': plain,
         'profile': owner,
         'cookies': [for (final part in cookie.split(';')) if (part.contains('=')) part.trim()],
       });
@@ -271,8 +273,9 @@ abstract class WebView {
   /// Desktop: the user closed the page's window.
   void Function()? onClosed;
 
-  factory WebView() => Platform.isAndroid
-      ? _AndroidWeb()
+  /// [plain] as for [WebPages.hidden]: only Android's engine says it's inside an app.
+  factory WebView({bool plain = false}) => Platform.isAndroid
+      ? _AndroidWeb(plain)
       : DesktopWeb.here
           ? _DesktopWeb()
           : _AppleWeb();
@@ -365,6 +368,9 @@ class _AppleWeb implements WebView {
 /// Android's own WebView (LoginWebView.kt). webview_flutter's Android side needs androidx.webkit,
 /// which is only on Google's Maven.
 class _AndroidWeb implements WebView {
+  _AndroidWeb(this.plain);
+  final bool plain;
+
   @override
   void Function(int)? onProgress;
   @override
@@ -399,7 +405,7 @@ class _AndroidWeb implements WebView {
   @override
   Widget view(BuildContext context) => AndroidView(
         viewType: 'hon/login-web',
-        creationParams: {'url': _url.toString()},
+        creationParams: {'url': _url.toString(), 'plain': plain},
         creationParamsCodec: const StandardMessageCodec(),
         onPlatformViewCreated: (id) {
           _view = MethodChannel('hon/login-web/$id')

@@ -257,8 +257,8 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   final _watches = <String, StreamSubscription<Uint8List>>{};
 
   /// Out of sight first, then on screen if it needs a person, or right away with [show]; the
-  /// time on screen goes through [onScreen]. Null where the device has no web view.
-  Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show, required OnScreen onScreen})? browserCheck;
+  /// time on screen goes through [onScreen]. `person` and `plain` as for [BrowserChecks.pass]. Null where the device has no web view.
+  Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show, required bool person, required bool plain, required OnScreen onScreen})? browserCheck;
 
   /// Extensions whose next check opens on screen (the user pressed Open after one failed out of
   /// sight), until when.
@@ -286,7 +286,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
 
   /// Hidden page for `host.browser.run`, with `cookie` being what the extension's jar sends there
   /// (a passed check, say). Null where the device has no web view.
-  Future<String?> Function(BrowserRun run, String cookie, String owner)? browserRun;
+  Future<String?> Function(BrowserRun run, {required String cookie, required String owner, required bool plain})? browserRun;
 
   /// Cronet or URLSession, made where the extensions' requests run.
   final PlatformClient platformTransport;
@@ -660,7 +660,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   /// settings for it), without installing it. [persist] off keeps cookies and storage in memory.
   Extension _build(String id, Map<String, Object?> manifest, ExtensionPackage? package, Map<String, Object?> values,
       {bool persist = true, Future<ExtensionCode> Function()? load}) {
-    final name = manifest['name'] as String? ?? id;
+    final name = manifest['name'] as String? ?? id, plain = manifest['plainBrowser'] == true;
     return Extension(
       code: package?.code,
       files: package?.files ?? const {},
@@ -678,7 +678,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       onCookies: persist ? (jar) => _keepCookies(id, jar) : null,
       agents: _agents(id),
       onAgents: persist ? (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))) : null,
-      onBrowserCheck: (url, cookies, onScreen) async {
+      onBrowserCheck: (url, cookies, onScreen, {required person}) async {
         if (!settings.b('ext.browserCheck')) {
           throw StateError('${tr('{host} asks to check the browser first', {'host': url.host})}${cookies.isEmpty ? ' (Cloudflare)' : ''}. '
               '${tr('Turn on Settings › Network › Pass browser checks, or paste the cookies from your browser')}');
@@ -693,7 +693,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
         final took = Stopwatch()..start();
         final shown = asked != null && asked.isAfter(DateTime.now());
         try {
-          final got = await pass(name, url, cookies, show: shown, onScreen: onScreen);
+          final got = await pass(name, url, cookies, show: shown, person: person, plain: plain, onScreen: onScreen);
           Telemetry.log('check', {'src': id, 'host': url.host, 'ms': took.elapsedMilliseconds, 'shown': shown, 'passed': got != null, if (got != null) 'agent': got.userAgent});
           if (got != null) checkPassed(id, url.host);
           return got;
@@ -708,9 +708,9 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
           throw StateError(tr('{host} needs a web page to run in, and Hon has none on this device', {'host': r.url.host}));
         }
         final src = sources[id];
-        if (src is! ExtensionSource) return run(r, '', '');
+        if (src is! ExtensionSource) return run(r, cookie: '', owner: '', plain: plain);
         // A page given a sign-in gets a profile of its own, so no other extension's page sees it.
-        return run(r, src.ext.cookieHeader(r.url), src.ext.sendsSignIn(r.url) ? id : '');
+        return run(r, cookie: src.ext.cookieHeader(r.url), owner: src.ext.sendsSignIn(r.url) ? id : '', plain: plain);
       },
       onChallenge: (host, {required hadPass, passAge, required agent}) => Telemetry.log('challenge', {
         'src': id, 'host': host, 'hadPass': hadPass, if (passAge != null) 'passAgeS': passAge.inSeconds, 'agent': agent, //

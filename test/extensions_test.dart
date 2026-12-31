@@ -589,7 +589,7 @@ var extension = {
       expect(await ext().call('keyPage'), contains('Hon has none on this device'));
       final runs = <BrowserRun>[];
       final owners = <String>[];
-      m.browserRun = (r, _, owner) async {
+      m.browserRun = (r, {required cookie, required owner, required plain}) async {
         runs.add(r);
         owners.add(owner);
         return '{"kid":"k"}';
@@ -598,7 +598,7 @@ var extension = {
       expect(runs.single.html, '<p>');
 
       final asked = <List<String>>[];
-      m.browserCheck = (name, url, cookies, {required show, required onScreen}) async {
+      m.browserCheck = (name, url, cookies, {required show, required person, required plain, required onScreen}) async {
         asked.add(cookies);
         return (cookies: [{'name': 'pass', 'value': '1'}], userAgent: 'Browser/1');
       };
@@ -608,13 +608,40 @@ var extension = {
       expect(ext().agentFor(Uri.parse('https://127.0.0.1/x')), 'Browser/1');
     });
 
+    test('an extension says when a check needs a person, and when its pages leave out that they are in an app', () async {
+      final m = manager();
+      final got = <(bool, bool)>[];
+      m.browserCheck = (name, url, cookies, {required show, required person, required plain, required onScreen}) async {
+        got.add((person, plain));
+        return (cookies: [{'name': 'pass', 'value': '1'}], userAgent: 'Browser/1');
+      };
+      final pages = <bool>[];
+      m.browserRun = (r, {required cookie, required owner, required plain}) async {
+        pages.add(plain);
+        return '1';
+      };
+      Future<void> both(String code) async {
+        final id = await m.installCode(code);
+        final ext = (sources[id] as ExtensionSource).ext;
+        await ext.call('ownCheck');
+        await ext.call('keyPage');
+        await m.uninstall(id);
+      }
+      await both(extensionCode());
+      final asks = extensionCode().replaceFirst("cookies: ['pass']", "cookies: ['pass'], person: true").replaceFirst('manifest: {', "manifest: { plainBrowser: true, requires: ['plainBrowser'],");
+      expect(asks, isNot(extensionCode()));
+      await both(asks);
+      expect(got, [(false, false), (true, true)]);
+      expect(pages, [false, true]);
+    });
+
     test("a page given the extension's sign-in opens in the extension's own profile; others share one", () async {
       final code = extensionCode().replaceFirst("fetchHosts: ['127.0.0.1'],", "fetchHosts: ['127.0.0.1'], hosts: ['127.0.0.1'], login: { cookies: ['sid'] },");
       final m = manager();
       final id = await m.installCode(code);
       Extension ext() => (sources[id] as ExtensionSource).ext;
       final got = <(String, String)>[];
-      m.browserRun = (r, cookie, owner) async {
+      m.browserRun = (r, {required cookie, required owner, required plain}) async {
         got.add((cookie, owner));
         return '1';
       };
@@ -638,7 +665,7 @@ var extension = {
       settings.set('ext.browserCheck', true);
 
       final asked = <String>[];
-      m.browserCheck = (name, url, _, {required show, required onScreen}) async {
+      m.browserCheck = (name, url, _, {required show, required person, required plain, required onScreen}) async {
         asked.add('$name ${url.path}');
         return (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': host}], userAgent: 'Browser/1');
       };
@@ -719,7 +746,7 @@ var extension = {
       }
 
       var open = false;
-      m.browserCheck = (name, url, cookies, {required show, required onScreen}) =>
+      m.browserCheck = (name, url, cookies, {required show, required person, required plain, required onScreen}) =>
           checks.pass(name, url, cookies, show: show, openWhenNeeded: open);
 
       expect(await ext().call('guarded'), contains('wants a person'));
@@ -1706,6 +1733,6 @@ class _HiddenFaked extends BrowserChecks {
 
   @override
   Future<BrowserCheckPass?> hidden(Uri url,
-          {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) =>
+          {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge, bool plain = false}) =>
       look(url, sawChallenge ?? () {});
 }

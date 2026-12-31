@@ -131,8 +131,9 @@ declare namespace ExtensionHost {
     /** A value from a page the user doesn't see; null if none came in time. Over 16 MB as JSON fails (`browser`). */
     run<T = Json>(options: BrowserRunOptions): Promise<T | null>;
     /** Shows the site's own check page (HTTPS, on one of the hosts) until one of `cookies` is
-     * set; then keeps those cookies and the browser's User-Agent for the site. */
-    check(url: string, options: { cookies: string[] }): Promise<void>;
+     * set; then keeps those cookies and the browser's User-Agent for the site. `person`: only a
+     * person's tap passes it, so it isn't tried out of sight first. */
+    check(url: string, options: { cookies: string[]; person?: boolean }): Promise<void>;
   }
 
   interface HostError extends Error {

@@ -52,7 +52,7 @@ void main() {
   setUp(() => answer = true);
 
   Future<Extension> make({Future<BrowserCheckPass?> Function(Uri, List<String>)? solve, Map<String, String>? agents, void Function(Map<String, String>)? onAgents}) async =>
-      Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve == null ? null : (u, c, _) => solve(u, c), agents: agents ?? const {}, onAgents: onAgents);
+      Extension(code: _code, manifest: await Extension.readManifest(_code), cache: ExtensionCache(), onBrowserCheck: solve == null ? null : (u, c, _, {required person}) => solve(u, c), agents: agents ?? const {}, onAgents: onAgents);
 
   test('a check met while carrying a pass says how old the pass was', () async {
     final met = <(String, bool, Duration?, String)>[];
@@ -65,7 +65,7 @@ void main() {
         {'name': 'cf_clearance', 'value': 'turned down', 'domain': '127.0.0.1', 'path': '/', 'expires': earned.add(const Duration(days: 365)).millisecondsSinceEpoch},
       ],
       agents: const {'127.0.0.1': _browser},
-      onBrowserCheck: (u, _, _) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser),
+      onBrowserCheck: (u, _, _, {required person}) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok'}], userAgent: _browser),
       onChallenge: (host, {required hadPass, passAge, required agent}) => met.add((host, hadPass, passAge, agent)),
     );
     addTearDown(e.dispose);
@@ -137,7 +137,7 @@ void main() {
       manifest: await Extension.readManifest(_code),
       cache: ExtensionCache(),
       net: NetConfig(proxy: '127.0.0.1:${server.port}'),
-      onBrowserCheck: (u, _, _) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': '.site.test'}], userAgent: _browser),
+      onBrowserCheck: (u, _, _, {required person}) async => (cookies: [{'name': 'cf_clearance', 'value': 'ok', 'domain': '.site.test'}], userAgent: _browser),
       onAgents: (a) => kept = a,
     );
     addTearDown(w.dispose);
@@ -188,7 +188,7 @@ void main() {
       cache: ExtensionCache(),
       callTimeout: const Duration(seconds: 1),
       callCeiling: const Duration(seconds: 2),
-      onBrowserCheck: (u, _, onScreen) => solve(onScreen),
+      onBrowserCheck: (u, _, onScreen, {required person}) => solve(onScreen),
     );
     addTearDown(e.dispose);
     return e;

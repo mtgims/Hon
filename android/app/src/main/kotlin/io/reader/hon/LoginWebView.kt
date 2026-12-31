@@ -51,13 +51,14 @@ private class Factory(val messenger: BinaryMessenger) : PlatformViewFactory(Stan
             context,
             MethodChannel(messenger, "hon/login-web/$viewId"),
             params["url"] as? String ?: "about:blank",
+            params["plain"] == true,
         )
     }
 }
 
 // The view is there at once; the WebView goes in it once WebView has started (WebStartup).
 @SuppressLint("SetJavaScriptEnabled")
-private class LoginWebView(context: Context, val channel: MethodChannel, url: String) : PlatformView {
+private class LoginWebView(context: Context, val channel: MethodChannel, url: String, private val plain: Boolean) : PlatformView {
     private val box = FrameLayout(context)
     private var web: WebView? = null
     private var disposed = false
@@ -80,6 +81,7 @@ private class LoginWebView(context: Context, val channel: MethodChannel, url: St
             domStorageEnabled = true
             allowFileAccess = false
             allowContentAccess = false
+            if (plain) leaveOutApp()
         }
         // Cloudflare's check runs in a frame from challenges.cloudflare.com; without its
         // cookie the page reloads into the same check forever.

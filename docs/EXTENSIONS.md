@@ -275,8 +275,9 @@ Planned, not in api 1 yet: ratings, comments, archive downloads and reading-prog
 Hon ignores capability names it doesn't know (older Hon refused them), so an extension can name
 newer ones and still run on older Hon. What it can't run without goes in `manifest.requires`:
 `updates`, `chapterPages`, `uint8array`, `themes`, `selectors4` (selectors such as `:has()`,
-see the engine README) `imageLimits` (rate limits marked `images`, which older Hon doesn't
-apply to page images) or `sealedPages` (encrypted pages, `tail`, `later` and mirrored pieces). A Hon without one of them won't install it
+see the engine README), `imageLimits` (rate limits marked `images`, which older Hon doesn't
+apply to page images), `sealedPages` (encrypted pages, `tail`, `later` and mirrored pieces) or `plainBrowser` (web pages
+that don't say they're inside an app). A Hon without one of them won't install it
 and says to update Hon. Most extensions need none: Hon finds `updates` by the method, and older
 Hon just doesn't call it.
 
@@ -317,7 +318,14 @@ for sites that always check.
 
 A site with a check of its own (a CAPTCHA page of its own that sets a cookie) is passed the
 same way, when the extension asks: `await host.browser.check(url, { cookies: ['name'] })`
-shows that page and returns once one of the named cookies is set.
+shows that page and returns once one of the named cookies is set. Like Cloudflare's, it is tried
+out of sight first. Where only a person's tap passes it, add `person: true`: Hon then goes
+straight to asking the user. Never tap for them.
+
+A site that refuses pages inside an app (Cloudflare's "you have been blocked" in Hon, while the
+device's browser opens it) needs `plainBrowser: true` in the manifest, and `plainBrowser` in
+`requires`: the extension's web pages then leave the marks of an app's web view out of their
+User-Agent on Android. Only for a site that needs it.
 
 ## Pages the user doesn't see
 

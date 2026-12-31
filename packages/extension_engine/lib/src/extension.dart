@@ -111,7 +111,7 @@ const _hostJs = r'''
       },
       check: function (url, options) {
         var names = (options && options.cookies) || [];
-        return op('browserCheck', [String(url), names]).then(function (passed) {
+        return op('browserCheck', [String(url), names, !!(options && options.person)]).then(function (passed) {
           return op('checkPassed', [String(url), passed.cookies, passed.userAgent]);
         });
       },
@@ -244,7 +244,7 @@ class Extension {
   /// Cloudflare and DDoS-Guard. Without this, those requests fail with `browserCheck`. Whatever
   /// waits on a person (a check page on screen) goes through [onScreen]; the rest must end by
   /// itself.
-  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, OnScreen onScreen)? onBrowserCheck;
+  final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, OnScreen onScreen, {required bool person})? onBrowserCheck;
 
   /// Runs `host.browser.run` and returns the JSON text of its value, or null if none came in
   /// time. Without this the call fails with `browser`.
@@ -762,7 +762,7 @@ class Extension {
           final BrowserCheckPass? p;
           _checkWaits++;
           try {
-            p = await steps.run('browser check', url.host, () => solve(url, names, _onScreen));
+            p = await steps.run('browser check', url.host, () => solve(url, names, _onScreen, person: args.elementAtOrNull(2) == true));
           } on JsHostError {
             rethrow;
           } catch (e) {

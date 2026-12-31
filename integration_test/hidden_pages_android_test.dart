@@ -22,7 +22,7 @@ Future<String?> _webProcess() async {
 }
 
 Future<String?> _run(String html, String expression, {Duration timeout = const Duration(seconds: 10), String cookie = '', String owner = ''}) =>
-    _checks.run((url: _site, html: html, expression: expression, timeout: timeout), cookie, owner);
+    _checks.run((url: _site, html: html, expression: expression, timeout: timeout), cookie: cookie, owner: owner);
 
 bool _sameCookies(PageSeen a, PageSeen b) => '${a.cookies}' == '${b.cookies}';
 
@@ -36,8 +36,21 @@ void main() {
   });
 
   testWidgets("a page starts with the extension's cookies", (t) async {
-    final got = await _run('<p>', 'document.cookie || null', cookie: 'theme=dark; pass=1');
-    expect(jsonDecode(got!), 'theme=dark; pass=1');
+    // Android refuses the last one's name on a cookie not marked secure.
+    final got = await _run('<p>', 'document.cookie || null', cookie: 'theme=dark; pass=1; __Host-pass=1');
+    expect(jsonDecode(got!), 'theme=dark; pass=1; __Host-pass=1');
+  });
+
+  testWidgets('a plain page is the same browser without the marks of an app', (t) async {
+    Future<String> agent({required bool plain}) async {
+      final page = hiddenPage(plain: plain);
+      await page.open(_site, '<p>');
+      addTearDown(page.close);
+      return (await page.userAgent())!;
+    }
+    final app = await agent(plain: false), plain = await agent(plain: true);
+    expect(app, contains('; wv)'));
+    expect(plain, app.replaceFirst('; wv)', ')').replaceFirst(' Version/4.0', ''));
   });
 
   testWidgets('a page says what changed, once per change: a check, then the cookie its script set', (t) async {

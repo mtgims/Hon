@@ -158,9 +158,11 @@ declare namespace Hon {
     /** Hon ignores capabilities it doesn't know, so an extension can name newer ones and still run. */
     capabilities?: Capability[];
     /** Features it can't run without; an older Hon refuses it with "needs a newer Hon". */
-    requires?: Array<'updates' | 'chapterPages' | 'uint8array' | 'themes' | 'selectors4' | 'imageLimits' | 'sealedPages'>;
+    requires?: Array<'updates' | 'chapterPages' | 'uint8array' | 'themes' | 'selectors4' | 'imageLimits' | 'sealedPages' | 'plainBrowser'>;
     /** The site always checks browsers first (Cloudflare): show that section on the extension's page. */
     browserCheck?: boolean;
+    /** The site refuses pages inside an app: the extension's web pages leave that out of their User-Agent. */
+    plainBrowser?: boolean;
   }
 
   interface Extension<C = any> {

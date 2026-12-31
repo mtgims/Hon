@@ -153,15 +153,15 @@ Future<void> _runRequest(Directory dir, File req, Extensions ext, Net net, Strin
       ..trustedCertificates = rec.ca
       ..proxyOverride = rec.proxy;
     if (check != null) {
-      ext.browserCheck = (name, url, cookies, {required show, required onScreen}) async {
-        final got = await check(name, url, cookies, show: show, onScreen: onScreen);
+      ext.browserCheck = (name, url, cookies, {required show, required person, required plain, required onScreen}) async {
+        final got = await check(name, url, cookies, show: show, person: person, plain: plain, onScreen: onScreen);
         if (got != null) await rec.tell('check', {'host': url.host, 'cookies': got.cookies, 'userAgent': got.userAgent});
         return got;
       };
     }
     if (browse != null) {
-      ext.browserRun = (r, cookie, owner) async {
-        final got = await browse(r, cookie, owner);
+      ext.browserRun = (r, {required cookie, required owner, required plain}) async {
+        final got = await browse(r, cookie: cookie, owner: owner, plain: plain);
         await rec.tell('run', {'url': '${r.url}', 'expression': r.expression, 'result': got});
         return got;
       };

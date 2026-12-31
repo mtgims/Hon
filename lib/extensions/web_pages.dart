@@ -89,7 +89,8 @@ abstract class WebPages {
   /// [owner]: an extension's id when the page is given its sign-in: such pages get a profile of
   /// the extension's own where the device has profiles, so no other extension's page sees it.
   /// Empty: the shared profile.
-  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''});
+  /// [plain]: its User-Agent leaves out that it's inside an app, where the engine says so.
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = '', bool plain = false});
 
   /// Opens [start] and returns the cookies then held for each of [hosts], or null if the user
   /// backed out. Finishes by itself once every cookie in [needed] is set. Cookies and storage
@@ -98,7 +99,7 @@ abstract class WebPages {
 
   /// Opens [url] for the user to pass the site's browser check, done once one of [cookies] is
   /// set (or a page without a challenge loads, when [cookies] is empty). Null if they backed out.
-  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []});
+  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const [], bool plain = false});
 }
 
 /// A device with no web pages.
@@ -109,11 +110,11 @@ class NoWebPages implements WebPages {
   @override
   Future<void> look() async {}
   @override
-  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) => throw StateError(missing);
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = '', bool plain = false}) => throw StateError(missing);
   @override
   Future<SignedIn?> signIn({required String name, required Uri start, required List<String> hosts, required List<String> needed}) async => null;
   @override
-  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []}) async => null;
+  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const [], bool plain = false}) async => null;
 }
 
 /// Browser checks and `host.browser.run` on [pages].
@@ -140,8 +141,8 @@ class BrowserChecks {
       this.answerWithin = const Duration(seconds: 15),
       this.maxAnswer = 16 << 20});
 
-  HiddenPage _hidden({bool check = false, String cookie = '', String owner = ''}) =>
-      _Answering(pages.hidden(check: check, cookie: cookie, owner: owner), answerWithin);
+  HiddenPage _hidden({bool check = false, String cookie = '', String owner = '', bool plain = false}) =>
+      _Answering(pages.hidden(check: check, cookie: cookie, owner: owner, plain: plain), answerWithin);
 
   Future<void> _look() => _within('look', pages.look(), answerWithin, () {});
 
@@ -150,9 +151,9 @@ class BrowserChecks {
   /// empty (a check Hon ran into itself), once the page loads with no challenge, since sites
   /// often let browsers straight through. Null once it asks for a person, or after [timeout].
   Future<BrowserCheckPass?> hidden(Uri url,
-      {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge}) async {
+      {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge, bool plain = false}) async {
     final needed = cookies.isEmpty ? passCookies : cookies;
-    final page = _hidden(check: true);
+    final page = _hidden(check: true, plain: plain);
     // Apple pages share the app's cookies, and an Android one keeps its process's, so an old one isn't a pass.
     final before = {for (final c in await page.cookies(url)) c.name: c.value};
     await page.open(url, null);
@@ -199,9 +200,9 @@ class BrowserChecks {
 
   /// Out of sight first, then on screen if it wants a person and [openWhenNeeded]. Otherwise it
   /// fails and the user can open it from the error, which asks with [show]. The time on screen
-  /// goes through [onScreen].
+  /// goes through [onScreen]. [person]: only a person passes it, so there's nothing to try first.
   Future<BrowserCheckPass?> pass(String name, Uri url, List<String> cookies,
-      {required bool show, required bool openWhenNeeded, OnScreen? onScreen}) async {
+      {required bool show, required bool openWhenNeeded, bool person = false, bool plain = false, OnScreen? onScreen}) async {
     await _look();
     if (pages.missing case final missing?) {
       throw StateError('${tr("{host} asks to check the browser first, and Hon can't show it here", {'host': url.host})}: $missing. '
@@ -210,10 +211,10 @@ class BrowserChecks {
     if (!show) {
       var challenged = false;
       for (final (i, time) in tries.indexed) {
-        if (challenged) break;
+        if (challenged || person) break;
         if (i > 0) await Future<void>.delayed(retryPause);
         try {
-          final pass = await hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true);
+          final pass = await hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true, plain: plain);
           if (pass != null) return pass;
         } catch (_) {
           // Same as not passing.
@@ -221,19 +222,19 @@ class BrowserChecks {
       }
       if (!openWhenNeeded) throw StateError(tr('{host} wants a person to pass its browser check. Open it to answer it', {'host': url.host}));
     }
-    Future<BrowserCheckPass?> shown() => pages.showCheck(name: name, url: url, cookies: cookies);
+    Future<BrowserCheckPass?> shown() => pages.showCheck(name: name, url: url, cookies: cookies, plain: plain);
     return onScreen == null ? shown() : onScreen(shown);
   }
 
   /// `host.browser.run`: opens the page out of sight and evaluates the expression until it gives
   /// a value, returned as JSON text. Desktop and Android pages have their own profile and start with [cookie]
   /// (a `Cookie` header); on Apple devices they share the app's cookies. [owner]: as for [WebPages.hidden].
-  Future<String?> run(BrowserRun run, [String cookie = '', String owner = '']) async {
+  Future<String?> run(BrowserRun run, {String cookie = '', String owner = '', bool plain = false}) async {
     await _look();
     if (pages.missing case final missing?) throw StateError('${tr('{host} needs a web page to run in', {'host': run.url.host})}: $missing');
     final js = '(function(){try{var v=(${run.expression});'
         'return v===undefined||v===null?null:JSON.stringify(v);}catch(e){return null;}})()';
-    final page = _hidden(cookie: cookie, owner: owner);
+    final page = _hidden(cookie: cookie, owner: owner, plain: plain);
     await page.open(run.url, run.html);
     final done = Completer<String?>();
     final until = Awake.timer(run.timeout, () {

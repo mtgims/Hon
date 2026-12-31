@@ -1167,7 +1167,7 @@ class _ExtensionPageState extends State<ExtensionPage> {
   }
 
   Future<void> _passCheck(ExtensionSource src, String host) async {
-    final got = await app.web.showCheck(name: src.name, url: Uri.https(host, '/'));
+    final got = await app.web.showCheck(name: src.name, url: Uri.https(host, '/'), plain: src.ext.manifest['plainBrowser'] == true);
     if (got == null || !mounted) return;
     src.ext.addCookies('https://$host/', got.cookies);
     // For the whole domain the cookie covers, like checks met while browsing.

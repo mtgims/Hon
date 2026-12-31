@@ -20,6 +20,7 @@ import android.webkit.CookieManager
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebStorage
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
@@ -175,11 +176,15 @@ class WebService : Service() {
         val own = if (check && profiles) "check-$id" else profile(data.getString("profile"))
         val jar = jar(own)
         jar.setAcceptCookie(true)
-        data.getStringArrayList("cookies")?.forEach { jar.setCookie(url, it) }
+        data.getStringArrayList("cookies")?.forEach {
+            // Refused without these.
+            jar.setCookie(url, if (it.startsWith("__Host-") || it.startsWith("__Secure-")) "$it; Path=/; Secure" else it)
+        }
         // A check is drawn, as on screen: Cloudflare's waits on a page that renders.
         val web = WebView(if (check) stage().context else this).apply {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
+            if (data.getBoolean("plain")) settings.leaveOutApp()
             // Only the site's scripts are needed, except by a check, which wants a whole page.
             settings.blockNetworkImage = !check
             webViewClient = object : WebViewClient() {
@@ -229,4 +234,9 @@ class WebService : Service() {
         stage = root
         return root
     }
+}
+
+// Without what WebView adds to Chrome's own User-Agent; some sites block any page inside an app.
+fun WebSettings.leaveOutApp() {
+    userAgentString = userAgentString.replace("; wv)", ")").replace(" Version/4.0", "")
 }

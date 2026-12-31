@@ -22,7 +22,7 @@ class DeviceWebPages implements WebPages {
   Future<void> look() => DesktopWeb.look();
 
   @override
-  HiddenPage hidden({bool check = false, String cookie = '', String owner = ''}) => hiddenPage(check: check, cookie: cookie, owner: owner);
+  HiddenPage hidden({bool check = false, String cookie = '', String owner = '', bool plain = false}) => hiddenPage(check: check, cookie: cookie, owner: owner, plain: plain);
 
   NavigatorState _navigator(String host) {
     final c = context();
@@ -38,10 +38,10 @@ class DeviceWebPages implements WebPages {
   }
 
   @override
-  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const []}) async {
+  Future<BrowserCheckPass?> showCheck({required String name, required Uri url, List<String> cookies = const [], bool plain = false}) async {
     final needed = cookies.isEmpty ? passCookies : cookies;
     final got = await _navigator(url.host).push(MaterialPageRoute<_Got>(
-        builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: needed, check: true, pageIsEnough: cookies.isEmpty)));
+        builder: (_) => _WebLoginPage(name: name, start: url, hosts: [url.host], needed: needed, check: true, pageIsEnough: cookies.isEmpty, plain: plain)));
     if (got == null || got.userAgent == null) return null;
     return (cookies: [for (final l in got.cookies.values) ...l], userAgent: got.userAgent!);
   }
@@ -60,14 +60,17 @@ class _WebLoginPage extends StatefulWidget {
   /// Also done once a page without a challenge loads, for checks Hon ran into itself. Sites often
   /// let a browser straight through and no clearance cookie ever comes.
   final bool pageIsEnough;
+
+  /// As for [WebPages.hidden].
+  final bool plain;
   const _WebLoginPage(
-      {required this.name, required this.start, required this.hosts, required this.needed, this.check = false, this.pageIsEnough = false});
+      {required this.name, required this.start, required this.hosts, required this.needed, this.check = false, this.pageIsEnough = false, this.plain = false});
   @override
   State<_WebLoginPage> createState() => _WebLoginPageState();
 }
 
 class _WebLoginPageState extends State<_WebLoginPage> {
-  final web = WebView();
+  late final web = WebView(plain: widget.plain);
   Timer? poll;
   String? error, shown;
 
