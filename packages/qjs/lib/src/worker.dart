@@ -359,6 +359,8 @@ class JsWorker {
     switch (m[0]) {
       case 'msg':
         _script(m[1] as int, m[2] as String);
+      case 'done':
+        _done((m[1] as Map).cast());
       case 'result':
         final c = _pending.remove(m[1]);
         if (c == null) return;
@@ -378,6 +380,16 @@ class JsWorker {
     }
   }
 
+  void _done(Map<String, Object?> j) {
+    final c = _pending.remove(j['id']);
+    if (c == null) return;
+    if (j['ok'] == true) return c.complete(j['value']);
+    final err = (j['error'] as Map?) ?? const {};
+    final stack = '${err['stack'] ?? ''}'.trim();
+    c.completeError(JsException(JsStatus.error, stack.isEmpty ? '${err['message']}' : '${err['message']}\n$stack',
+        code: err['code'] as String?));
+  }
+
   void _script(int gen, String raw) {
     final Map<String, Object?> j;
     try {
@@ -386,14 +398,6 @@ class JsWorker {
       return;
     }
     switch (j['t']) {
-      case 'done':
-        final c = _pending.remove(j['id']);
-        if (c == null) return;
-        if (j['ok'] == true) return c.complete(j['value']);
-        final err = (j['error'] as Map?) ?? const {};
-        final stack = '${err['stack'] ?? ''}'.trim();
-        c.completeError(JsException(JsStatus.error, stack.isEmpty ? '${err['message']}' : '${err['message']}\n$stack',
-            code: err['code'] as String?));
       case 'op':
         _op(gen, j['id'] as int, '${j['op']}', _opArgs(j['args'], raw));
       case 'log':
@@ -447,6 +451,17 @@ void _main(_Boot boot) {
           runLocal(gen, j['id'] as int, op, _opArgs(j['args'], m));
           continue;
         }
+      }
+      // A call's answer can be long: read here, it holds up nothing on the other side.
+      if (m.startsWith('{"t":"done"')) {
+        final Object? j;
+        try {
+          j = jsonDecode(m);
+        } on FormatException {
+          continue;
+        }
+        out.send(['done', j]);
+        continue;
       }
       out.send(['msg', gen, m]);
     }
@@ -577,7 +592,7 @@ void _main(_Boot boot) {
     } on JsException catch (e) {
       if (e.fatal) return restart(e);
       if (l[0] == 'call') {
-        out.send(['msg', gen, jsonEncode({'t': 'done', 'id': l[1], 'ok': false, 'error': {'message': e.message, 'code': e.code}})]);
+        out.send(['done', {'id': l[1], 'ok': false, 'error': {'message': e.message, 'code': e.code}}]);
       }
     }
     pump();
