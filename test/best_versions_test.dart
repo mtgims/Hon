@@ -52,6 +52,16 @@ class SlowSource extends SeriesSource {
   }
 }
 
+class AskedSource extends SlowSource {
+  AskedSource(super.id, super.name, super.full);
+  bool asked = false;
+  @override
+  Future<Gallery> detail(Gallery g, {Stop? stop}) {
+    asked = true;
+    return super.detail(g, stop: stop);
+  }
+}
+
 class SeriesSource extends Source {
   final String _id, _name;
   final List<Gallery> full;
@@ -952,6 +962,45 @@ void main() {
     expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
+
+  for (final (layout, size) in [('touch', const Size(390, 844)), ('desktop', const Size(1400, 860))]) {
+    testWidgets('fewer series pages load while the results are scrolled ($layout)', (t) async {
+      await start(t, layout: layout, size: size);
+      app.settings.set('versions.quality', false);
+      final sites = [for (var i = 0; i < 90; i++) AskedSource('s$i', 'Site $i', [series('s$i', 'Other $i', numbers: upTo(3))])];
+      app.sources
+        ..clear()
+        ..addAll({for (final s in sites) s.id: s});
+      int opened() => sites.where((s) => s.asked).length;
+      await t.pumpWidget(MaterialApp(home: SearchScreen(initial: FeedTab('', allSources, SearchQuery(text: 'other')))));
+      for (var i = 0; i < 5; i++) {
+        await t.pump(const Duration(milliseconds: 100));
+      }
+      final before = opened();
+      expect(before, inInclusiveRange(20, 60));
+      final finger = await t.startGesture(Offset(size.width / 3, size.height * .8));
+      for (var i = 0; i < 4; i++) {
+        await finger.moveBy(const Offset(0, -40));
+        await t.pump(const Duration(milliseconds: 20));
+      }
+      for (final s in sites.where((s) => s.asked).toList()) {
+        s.gate.complete();
+      }
+      await t.pump(const Duration(milliseconds: 50));
+      await t.pump(const Duration(milliseconds: 50));
+      final during = opened() - before;
+      expect(during, inInclusiveRange(1, before ~/ 2));
+      await finger.up();
+      await t.pump(const Duration(milliseconds: 1500));
+      await t.pump(const Duration(milliseconds: 50));
+      expect(opened() - before, greaterThan(during));
+      for (final s in sites.where((s) => !s.gate.isCompleted)) {
+        s.gate.complete();
+      }
+      await t.pumpWidget(const SizedBox());
+      await t.pump(const Duration(seconds: 5));
+    });
+  }
 
   testWidgets("opening one Best versions row rebuilds that row alone, not the other titles' rows or the sources' cards", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 2000), style: 'material');

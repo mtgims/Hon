@@ -642,6 +642,20 @@ void main() {
       s.dispose();
     });
 
+    test('fewer pages load while the results are scrolled, the others once they are still', () async {
+      app.settings.set('versions.quality', false);
+      final s = among([for (var i = 0; i < 60; i++) PagesNoted('m$i', [series('m$i', 'Other $i', numbers: upTo(3))], opened, loose: true)], 'Solo Leveling')
+        ..scrolling(true);
+      await pumpEventQueue();
+      final during = opened.length;
+      s.scrolling(false);
+      await Future<void>.delayed(const Duration(milliseconds: 300));
+      expect(opened, hasLength(during), reason: 'one swipe seldom comes alone');
+      await Future<void>.delayed(const Duration(milliseconds: 900));
+      expect(opened.length, greaterThan(during * 2));
+      s.dispose();
+    });
+
     test('a copy whose page alone gives the name searched still gets its row', () async {
       app.settings.set('versions.quality', false);
       final known = PagesNoted('a', [series('a', 'Kumo Desu ga', numbers: upTo(5))], opened)..gate.complete();

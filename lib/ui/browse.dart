@@ -538,8 +538,14 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
   }
 
   @override
-  Widget build(BuildContext context) =>
-      Watch(on: [for (final k in const ['grid.', 'versions.show', 'ui.layout', 'catalogue.on']) app.settings.part(k)], builder: (context, _) => _build(context));
+  Widget build(BuildContext context) => NotificationListener<ScrollNotification>(
+        onNotification: (n) {
+          if (n is ScrollStartNotification) session.scrolling(true);
+          if (n is ScrollEndNotification) session.scrolling(false);
+          return false;
+        },
+        child: Watch(on: [for (final k in const ['grid.', 'versions.show', 'ui.layout', 'catalogue.on']) app.settings.part(k)], builder: (context, _) => _build(context)),
+      );
 
   void _openCatalogue() => Navigator.of(context)
       .push(MaterialPageRoute<void>(builder: (_) => SearchScreen(initial: FeedTab('', catalogueSource, SearchQuery(text: widget.query.text)))));

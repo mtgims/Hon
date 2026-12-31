@@ -232,8 +232,22 @@ class SearchSession extends ChangeNotifier with Store {
   final _pages = <String>{};
 
   /// Series and sample pages at once: more keep the processor from drawing.
-  static const _loads = 32;
+  static const _loads = 32, _loadsScrolling = 8, _urgentScrolling = 16;
   final _turns = Turns(_loads, patience: const Duration(seconds: 2), spare: 8);
+
+  Timer? _still;
+
+  /// Fewer pages load while the results are scrolled, and until they've been still for a moment:
+  /// one swipe seldom comes alone.
+  void scrolling(bool now) {
+    _still?.cancel();
+    if (_stop.stopped) return;
+    if (now) {
+      _turns.setLimit(_loadsScrolling, urgent: _urgentScrolling);
+    } else {
+      _still = Timer(const Duration(seconds: 1), () => _turns.setLimit(_loads));
+    }
+  }
 
   static const _unlikely = 3;
 
@@ -763,6 +777,7 @@ class SearchSession extends ChangeNotifier with Store {
     _stop.stop();
     _tellBatch.close();
     _resting?.cancel();
+    _still?.cancel();
     _filters.removeListener(_refilter);
     _bestSettings?.removeListener(_bestSettingsChanged);
     library.removeListener(_libraryChanged);
