@@ -18,12 +18,11 @@ class ShareProvider : FileProvider()
  * it likes, so the copies go when Hon's process next starts, not its window.
  */
 class ShareFile(private val activity: Activity) {
-    private val dir = File(activity.cacheDir, DIR)
-
     fun share(call: MethodCall, result: MethodChannel.Result) {
         val name = File(call.argument<String>("name") ?: "page").name
         val bytes = call.argument<ByteArray>("bytes") ?: return result.error("failed", "Nothing to share", null)
         val mime = call.argument<String>("mime") ?: "application/octet-stream"
+        val dir = File(activity.cacheDir, DIR)
         Thread {
             val answer = runCatching {
                 // Each in a folder of its own: an app may still be reading one of the same name.
