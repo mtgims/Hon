@@ -193,14 +193,7 @@ class _SearchScreenState extends State<SearchScreen> {
       final g = app.sources[id]?.parseLink(tab.query.text);
       if (g != null) return openDetail(context, g);
     }
-    if (app.settings.b('search.history') && !(catalogue && tab.query.text.isEmpty)) {
-      final snap = _asked;
-      final d = describe(snap);
-      app.settings.recent = [
-        snap,
-        ...app.settings.recent.where((r) => describe(r) != d),
-      ].take(30).toList();
-    }
+    if (!(catalogue && tab.query.text.isEmpty)) app.settings.searched(_asked, describe);
     _show();
   }
 

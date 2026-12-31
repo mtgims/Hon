@@ -616,7 +616,7 @@ class History extends ChangeNotifier with Store {
   /// [quiet] is for page turns: saved, but listeners only hear at [settle], so turning a page
   /// doesn't rebuild everything showing progress.
   void record(Gallery g, int page, {double? within, bool quiet = false}) {
-    if (!settings.b('priv.history')) return;
+    if (!settings.b('priv.history') || settings.private) return;
     final at = DateTime.now();
     var known = false, turned = false;
     final now = _edit(g.seriesKey, (m) {

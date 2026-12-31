@@ -7,6 +7,15 @@ mixin _ReaderBars on _ReaderBase {
 
   String get displayName => displayTitle(chapter.gallery);
 
+  /// [title], marked while nothing read is kept.
+  Widget _named(Widget title) => !app.settings.private
+      ? title
+      : Row(mainAxisSize: MainAxisSize.min, children: [
+          Tooltip(message: tr('Private reading'), child: const Icon(Icons.visibility_off_outlined, size: 18)),
+          const SizedBox(width: Gaps.min),
+          Flexible(child: title),
+        ]);
+
   int get _shownPage => (seek ?? page.toDouble()).round();
 
   // Apple's slider only in iOS style: an iPhone set to Android style keeps Material's.
@@ -154,11 +163,11 @@ mixin _ReaderBars on _ReaderBase {
                           shadow: .12,
                           child: Center(
                             widthFactor: 1,
-                            child: Text(displayName,
+                            child: _named(Text(displayName,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 textAlign: TextAlign.center,
-                                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
+                                style: text.titleSmall?.copyWith(fontWeight: FontWeight.w600))),
                           ),
                         ),
                       ),
@@ -216,8 +225,8 @@ mixin _ReaderBars on _ReaderBase {
               child: Row(children: [
                 const BackButton(),
                 Expanded(
-                    child: Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
-                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25))),
+                    child: _named(Text(displayName, maxLines: 2, overflow: TextOverflow.ellipsis,
+                        style: text.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.25)))),
                 if (_ofSeries) _chaptersButton(context),
                 IconButton(tooltip: tr('Reader settings'), icon: const Icon(Icons.tune), onPressed: _sheet),
                 const SizedBox(width: 4),
@@ -273,7 +282,7 @@ mixin _ReaderBars on _ReaderBase {
           bottom: false,
           child: Row(children: [
             if (_listKept) const SizedBox(width: 16) else _barStart(context),
-            Expanded(child: Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600))),
+            Expanded(child: _named(Text(displayName, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w600)))),
             MenuButton(Icons.auto_stories_outlined, tr('Reading mode'), label: !named ? null : modeNames[mode], () => [
                   for (final e in modeNames.entries) MenuAct(e.value, () => _setMode(e.key), checked: mode == e.key),
                 ]),

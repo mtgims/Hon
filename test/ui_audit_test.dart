@@ -1048,6 +1048,13 @@ Future<void> tourSections(Audit a) async {
     await settle(t);
     await a.check(sections[s]!.$1);
     await a.menusHere();
+    if (s == 'history') {
+      app.settings.private = true;
+      await settle(t);
+      await a.check('History, private');
+      app.settings.private = false;
+      await settle(t);
+    }
     if (s == 'downloads') {
       final chapters = Site.series.chapters, was = nav.downloadsView.value;
       Gallery of(int n) => Site.series.chapterOf(chapters[n]);
@@ -1586,6 +1593,13 @@ Future<void> tourPages(Audit a) async {
     ..set('reader.clock', true);
   await settle(t);
   await a.check('Reader › page number, time and battery');
+  app.settings.private = true;
+  await t.tapAt(t.getCenter(find.byType(ReaderScreen)));
+  await settle(t, 4);
+  await a.check('Reader › private');
+  await t.tapAt(t.getCenter(find.byType(ReaderScreen)));
+  app.settings.private = false;
+  await settle(t, 4);
   app.settings
     ..set('reader.pageNumber', null)
     ..set('reader.clock', null);

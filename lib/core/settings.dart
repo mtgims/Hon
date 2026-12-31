@@ -735,6 +735,24 @@ class Settings extends ChangeNotifier with Store {
       [for (final t in (_r('recentSearches') as List? ?? [])) if (t is Map) FeedTab.fromJson(t)];
   set recent(List<FeedTab> t) => set('recentSearches', [for (final x in t) x.toJson()]);
 
+  /// [t] was searched for: first of the recent ones, once ([same] says which are alike).
+  void searched(FeedTab t, String Function(FeedTab) same) {
+    if (!b('search.history') || private) return;
+    final k = same(t);
+    recent = [t, ...recent.where((r) => same(r) != k)].take(30).toList();
+  }
+
+  /// While on, what is read, searched and opened leaves no trace: no history, recent searches or
+  /// recently opened sources. What the user marks or adds still counts. Never saved, so it can't
+  /// stay on unnoticed.
+  bool get private => _private;
+  bool _private = false;
+  set private(bool v) {
+    if (v == _private) return;
+    _private = v;
+    changed(const ['priv.private']);
+  }
+
   /// Whether Hon asked for a language (the first start since it has more than one).
   bool get languageAsked => _r('ui.languageAsked') == true;
   set languageAsked(bool v) => set('ui.languageAsked', v ? true : null);
@@ -846,6 +864,7 @@ class Settings extends ChangeNotifier with Store {
             key: (last: DateTime.fromMillisecondsSinceEpoch(value[0] as int), count: value[1] as int),
       };
   void openedSource(String id) {
+    if (private) return;
     final m = {for (final MapEntry(:key, :value) in sourceUse.entries) key: [value.last.millisecondsSinceEpoch, value.count]};
     m[id] = [DateTime.now().millisecondsSinceEpoch, (m[id]?[1] ?? 0) + 1];
     set('browse.used', m);
