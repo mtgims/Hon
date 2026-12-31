@@ -163,6 +163,55 @@ class NetSetup {
   final Map<String, int> blocked;
   NetSetup(this.config, this.cookies, this.credentials,
       {this.agents = const {}, this.reach = const [], this.files = const {}, this.slots, this.blocked = const {}});
+
+  /// Only what any isolate of the process can be sent: no closures, no classes of ours, and new
+  /// collections, since views of others can't be sent either.
+  Map<String, Object?> toMessage() => {
+        'userAgent': config.userAgent,
+        'proxy': config.proxy,
+        'rateLimits': [for (final l in config.rateLimits) l.toJson()],
+        'rateLimited': config.rateLimited,
+        'perHost': config.perHost,
+        'maxBody': config.maxBody,
+        'keepPages': config.keepPages,
+        'keepParsed': config.keepParsed.inMicroseconds,
+        'trustedCertificates': config.trustedCertificates == null ? null : Uint8List.fromList(config.trustedCertificates!),
+        'platform': config.platform != null,
+        'cookies': [for (final c in cookies) {...c}],
+        'nonce': credentials.nonce,
+        'hosts': [...credentials.hosts],
+        'values': [...credentials.values],
+        'loginCookies': [...credentials.loginCookies],
+        'agents': {...agents},
+        'reach': [...reach],
+        'files': {...files},
+        'slots': slots,
+        'blocked': {...blocked},
+      };
+
+  /// [platform] is the client to use where the sender had one ([NetConfig.platform]).
+  factory NetSetup.fromMessage(Map<Object?, Object?> m, Transport Function()? platform) {
+    List<String> strings(String k) => (m[k] as List).cast();
+    return NetSetup(
+        NetConfig(
+            userAgent: m['userAgent'] as String,
+            proxy: m['proxy'] as String?,
+            rateLimits: [for (final l in m['rateLimits'] as List) RateLimit.fromJson(l)!],
+            rateLimited: m['rateLimited'] as bool,
+            perHost: m['perHost'] as int,
+            maxBody: m['maxBody'] as int,
+            keepPages: m['keepPages'] as int,
+            keepParsed: Duration(microseconds: m['keepParsed'] as int),
+            trustedCertificates: m['trustedCertificates'] as Uint8List?,
+            platform: m['platform'] == true ? platform : null),
+        [for (final c in m['cookies'] as List) (c as Map).cast()],
+        Credentials(nonce: m['nonce'] as String, hosts: strings('hosts'), values: strings('values'), loginCookies: strings('loginCookies')),
+        agents: (m['agents'] as Map).cast(),
+        reach: strings('reach'),
+        files: (m['files'] as Map).cast(),
+        slots: m['slots'] as SendPort?,
+        blocked: (m['blocked'] as Map).cast());
+  }
 }
 
 /// A Retry-After header's wait, in seconds or as a date, at most a day; null without one.
@@ -291,7 +340,9 @@ class NetHost extends JsLocalHost {
     return null;
   }
 
-  static JsLocalHost create(Object? setup) => NetHost(setup as NetSetup);
+  /// Makes one from [NetSetup.toMessage], reaching HTTPS through [platform] where that asks for it.
+  static JsLocalHostFactory from(Transport Function()? platform) =>
+      (setup) => NetHost(NetSetup.fromMessage(setup as Map, platform));
 
   @override
   void close() {

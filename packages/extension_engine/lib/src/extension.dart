@@ -859,8 +859,8 @@ class Extension {
         setup: [('<host>', _hostJs), ('<settings>', 'host.settings = ${jsonEncode(settings)};')],
         limits: limits,
         host: host,
-        local: NetHost.create,
-        localConfig: net,
+        home: JsHere(NetHost.from(net.config.platform)),
+        localConfig: net.toMessage(),
         onLocalMessage: onLocal,
         onLog: onLog);
   }

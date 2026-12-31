@@ -29,8 +29,35 @@ abstract class JsLocalHost {
   void close() {}
 }
 
-/// Runs inside the worker, so it must be sendable (top-level or static), and so must its config.
+/// Runs inside the worker, so it must be sendable (top-level, static, or holding only what is).
+/// The config is what [JsWorker.spawn] was given.
 typedef JsLocalHostFactory = JsLocalHost Function(Object? config);
+
+/// Where workers run.
+abstract interface class JsHome {
+  /// Starts a worker's isolate from [boot], plain values that any isolate of the process can be
+  /// sent. [exit] is told once that isolate ends. Throws [JsHomeLost] when it can't tell whether
+  /// one started, any other error when none did.
+  Future<void> start(List<Object?> boot, SendPort exit);
+}
+
+/// The home stopped answering; a worker asked of it may still start.
+class JsHomeLost implements Exception {
+  const JsHomeLost();
+
+  @override
+  String toString() => 'Where scripts run stopped answering';
+}
+
+/// Beside this isolate, sharing its heap: a collection there stops this isolate too.
+class JsHere implements JsHome {
+  final JsLocalHostFactory? local;
+  const JsHere([this.local]);
+
+  @override
+  Future<void> start(List<Object?> boot, SendPort exit) =>
+      Isolate.spawn(_main, (boot, local), onExit: exit, errorsAreFatal: true);
+}
 
 /// Gives the script's error a `code` it can check.
 class JsHostError implements Exception {
@@ -200,61 +227,49 @@ const _prelude = r'''
 })();
 ''';
 
-class _Boot {
-  final SendPort out;
-  final List<(String, String)> scripts;
-  final int memory, stack, slice, stopAddress;
-  final JsLocalHostFactory? local;
-  final Object? localConfig;
-  _Boot(this.out, this.scripts, this.memory, this.stack, this.slice, this.stopAddress, this.local, this.localConfig);
-}
-
 /// A script in its own isolate. Calls are async and may overlap. One that runs past the slice
 /// budget, runs out of memory or is stopped restarts the engine and fails every call in flight.
 class JsWorker {
   final SendPort _to;
   final ReceivePort _from;
-  final ReceivePort _exit;
+  final Future<void> _gone;
   final Pointer<Int32> _stop;
   final JsHostHandler? _host;
   final void Function(String line)? _log;
   final void Function(Object? message)? _onLocal;
   final _pending = <int, Completer<Object?>>{};
-  final _exited = Completer<void>();
   int _next = 0;
   int _stops = 0;
   bool _disposed = false;
   JsException? _broken;
 
-  JsWorker._(this._to, this._from, this._exit, this._stop, this._host, this._log, this._onLocal) {
-    _exit.listen((_) {
-      if (!_exited.isCompleted) _exited.complete();
+  JsWorker._(this._to, this._from, this._gone, this._stop, this._host, this._log, this._onLocal) {
+    _gone.then((_) {
       if (_disposed) return;
-      // The isolate died by itself and freed its engine, so the stop flag is ours to free.
       _disposed = true;
-      _from.close();
-      _exit.close();
-      calloc.free(_stop);
-      _failAll(_broken ?? JsException(JsStatus.error, 'The script worker stopped unexpectedly'));
+      _failAll(_broken ?? _diedAlone());
     });
   }
+
+  static JsException _diedAlone() => JsException(JsStatus.error, 'The script worker stopped unexpectedly');
 
   bool get closed => _disposed;
 
   /// Loads [code] into a fresh engine after the [setup] scripts (name, code), which run first on
-  /// every restart.
+  /// every restart. [localConfig] goes to the [home]'s [JsLocalHost]: plain values, as in
+  /// [JsHome.start].
   static Future<JsWorker> spawn(String code,
       {String name = 'script.js',
       List<(String, String)> setup = const [],
       JsLimits limits = const JsLimits(),
       JsHostHandler? host,
-      JsLocalHostFactory? local,
+      JsHome home = const JsHere(),
       Object? localConfig,
       void Function(Object? message)? onLocalMessage,
       void Function(String line)? onLog}) async {
     final stop = calloc<Int32>();
     final from = ReceivePort(), exit = ReceivePort();
-    final boot = Completer<SendPort>();
+    final boot = Completer<SendPort>(), gone = Completer<void>();
     late JsWorker w;
     from.listen((m) {
       if (!boot.isCompleted) {
@@ -265,31 +280,47 @@ class JsWorker {
       }
       w._receive(m);
     });
-    final Isolate iso;
-    try {
-      iso = await Isolate.spawn(
-          _main,
-          _Boot(from.sendPort, [('<prelude>', _prelude), ...setup, (name, code)], limits.memory, limits.stack,
-              limits.slice.inMilliseconds, stop.address, local, localConfig),
-          onExit: exit.sendPort,
-          errorsAreFatal: true);
-    } catch (_) {
+    boot.future.ignore();
+    // The worker reads the stop counter until its isolate is gone, however late that is.
+    void free() {
       from.close();
       exit.close();
       calloc.free(stop);
-      rethrow;
     }
+
+    exit.listen((_) {
+      if (!boot.isCompleted) boot.completeError(_diedAlone());
+      gone.complete();
+      free();
+    });
     try {
-      final to = await boot.future;
-      w = JsWorker._(to, from, exit, stop, host, onLog, onLocalMessage);
-      return w;
+      await home.start([
+        from.sendPort,
+        [
+          for (final (name, code) in [('<prelude>', _prelude), ...setup, (name, code)]) [name, code],
+        ],
+        limits.memory,
+        limits.stack,
+        limits.slice.inMilliseconds,
+        stop.address,
+        localConfig,
+      ], exit.sendPort);
+    } on JsHomeLost {
+      boot.future.then((to) => to.send(const ['dispose'])).ignore();
+      rethrow;
     } catch (_) {
-      iso.kill(priority: Isolate.immediate);
-      await exit.first;
-      from.close();
-      calloc.free(stop);
+      free();
       rethrow;
     }
+    final SendPort to;
+    try {
+      to = await boot.future;
+    } catch (_) {
+      await gone.future;
+      rethrow;
+    }
+    if (gone.isCompleted) throw _diedAlone();
+    return w = JsWorker._(to, from, gone.future, stop, host, onLog, onLocalMessage);
   }
 
   /// [path] like `extension.search`; promises are awaited.
@@ -326,12 +357,8 @@ class JsWorker {
     _stop.value = 0x7fffffff; // past any stop the engine has seen
     _to.send(['dispose']);
     _failAll(JsException(JsStatus.stopped, 'Worker disposed'));
-    final gone = await _exited.future.then((_) => true).timeout(const Duration(seconds: 10), onTimeout: () => false);
+    await _gone.timeout(const Duration(seconds: 10), onTimeout: () {});
     _from.close();
-    _exit.close();
-    // Freed only once the isolate is gone, since it reads this until then. If it never exits,
-    // leaking four bytes beats a use-after-free.
-    if (gone) calloc.free(_stop);
   }
 
   Future<Object?> _request(List<Object?> m) {
@@ -420,12 +447,13 @@ class JsWorker {
   }
 }
 
-void _main(_Boot boot) {
+void _main((List<Object?>, JsLocalHostFactory?) start) {
   keepTimerWaiting();
-  final out = boot.out;
-  final stop = Pointer<Int32>.fromAddress(boot.stopAddress);
-  final limits = JsLimits(memory: boot.memory, stack: boot.stack, slice: Duration(milliseconds: boot.slice));
-  final local = boot.local?.call(boot.localConfig);
+  final (boot, makeLocal) = start;
+  final [out as SendPort, scripts as List, memory as int, stack as int, slice as int, stopAddress as int, localConfig] = boot;
+  final stop = Pointer<Int32>.fromAddress(stopAddress);
+  final limits = JsLimits(memory: memory, stack: stack, slice: Duration(milliseconds: slice));
+  final local = makeLocal?.call(localConfig);
   final inbox = ReceivePort();
   var gen = 0, seen = -1, stopsHandled = 0;
   var closed = false;
@@ -435,7 +463,8 @@ void _main(_Boot boot) {
   // next calls. A stop that came during the load stops the first thing run after it.
   void load() {
     js = JsEngine(limits: limits);
-    for (final (name, code) in boot.scripts) {
+    for (final s in scripts) {
+      final [name as String, code as String] = s as List;
       js.eval(code, name: name);
     }
     js.watchStops(stop, handled: stopsHandled);
@@ -557,7 +586,7 @@ void _main(_Boot boot) {
     load();
   } on JsException catch (e) {
     out.send(['loadError', e.status.index, e.message, e.code]);
-    return;
+    close();
   }
   out.send(inbox.sendPort);
   local?._post = (m) {

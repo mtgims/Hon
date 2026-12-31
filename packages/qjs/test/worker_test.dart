@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:qjs/qjs.dart';
 import 'package:test/test.dart';
+
+import 'support/apart.dart';
 
 const ext = r'''
 var calls = 0;
@@ -72,48 +75,50 @@ Future<Object?> host(String op, List<Object?> args) async {
   }
 }
 
-Object? answer(String op, Object? arg) => switch (op.replaceFirst('local', '').toLowerCase()) {
-      'text' => arg,
-      'bytes' => Uint8List.fromList((arg as List).cast()),
-      _ => JsJsonText('$arg'),
-    };
+void main() {
+  keepTimerWaiting();
+  group('beside the caller', () => workers(() async => const JsHere(DoubleHost.create)));
+  group('in a heap of their own', () => workers(Apart.open));
 
-Object? describe(Object? v) => switch (v) {
-      Uint8List b => b.length > 10 ? ['bytes', b.length, b[300]] : ['bytes', ...b],
-      Map m => {for (final e in m.entries) e.key: describe(e.value)},
-      List l => [for (final x in l) describe(x)],
-      _ => v,
-    };
+  test('a worker that dies before it answers fails its start', () async {
+    await expectLater(JsWorker.spawn('1', home: const JsHere(_broken)).timeout(const Duration(seconds: 10)),
+        throwsA(isA<JsException>().having((e) => e.message, 'message', contains('stopped unexpectedly'))));
+  });
 
-class DoubleHost extends JsLocalHost {
-  final int factor;
-  DoubleHost(this.factor);
-  static JsLocalHost create(Object? config) => DoubleHost(config as int);
+  test('a worker that starts after its home was given up ends', () async {
+    final home = _Silent();
+    await expectLater(JsWorker.spawn('1', home: home), throwsA(isA<JsHomeLost>()));
+    await home.ended.future.timeout(const Duration(seconds: 10));
+  });
+}
 
+JsLocalHost _broken(Object? config) => throw StateError('no host');
+
+/// Starts the worker but never says so.
+class _Silent implements JsHome {
+  final ended = Completer<void>();
   @override
-  bool handles(String op) => op == 'double' || op == 'localBoom' || op.startsWith('local');
-
-  @override
-  Future<Object?> run(String op, List<Object?> args) async {
-    if (op == 'localKinds') return describe(args);
-    if (op == 'localTyped') return JsUint8Array(Uint8List.fromList((args.first as List).cast()));
-    if (op != 'localBoom' && op.startsWith('local')) return answer(op, args.first);
-    if (op == 'localBoom') throw JsHostError('nope', 'local failure');
-    await Future.delayed(const Duration(milliseconds: 5));
-    final r = (args.first as num) * factor;
-    post({'doubled': r});
-    return r;
+  Future<void> start(List<Object?> boot, SendPort exit) async {
+    final gone = ReceivePort();
+    gone.listen((_) {
+      gone.close();
+      exit.send(null);
+      ended.complete();
+    });
+    await const JsHere().start(boot, gone.sendPort);
+    throw const JsHomeLost();
   }
 }
 
-void main() {
-  keepTimerWaiting();
+void workers(Future<JsHome> Function() open) {
+  late JsHome home;
   late JsWorker w;
+  setUpAll(() async => home = await open());
   final logs = <String>[];
   setUp(() async {
     logs.clear();
     w = await JsWorker.spawn(ext,
-        name: 'demo.js', host: host, onLog: logs.add, limits: const JsLimits(memory: 32 << 20, slice: Duration(milliseconds: 400)));
+        name: 'demo.js', home: home, host: host, onLog: logs.add, limits: const JsLimits(memory: 32 << 20, slice: Duration(milliseconds: 400)));
   });
   tearDown(() => w.dispose());
 
@@ -169,7 +174,7 @@ void main() {
   });
 
   test('stop interrupts a running script and abandons waiting ones', () async {
-    final long = await JsWorker.spawn(ext, host: host, limits: const JsLimits(slice: Duration(seconds: 30)));
+    final long = await JsWorker.spawn(ext, home: home, host: host, limits: const JsLimits(slice: Duration(seconds: 30)));
     addTearDown(long.dispose);
     final spinning = long.call('extension.spin');
     await Future.delayed(const Duration(milliseconds: 200));
@@ -189,7 +194,7 @@ void main() {
 
   test('stop ends a script that turns interrupts into values', () async {
     // A promise executor once swallowed the interrupt, so this ran until the app quit.
-    final long = await JsWorker.spawn(ext, host: host, limits: const JsLimits(slice: Duration(seconds: 30)));
+    final long = await JsWorker.spawn(ext, home: home, host: host, limits: const JsLimits(slice: Duration(seconds: 30)));
     addTearDown(long.dispose);
     final spinning = expectLater(long.call('extension.escape'), fails(JsStatus.stopped));
     await Future.delayed(const Duration(milliseconds: 200));
@@ -204,7 +209,7 @@ void main() {
   test('the calling isolate stays responsive while a script spins', () async {
     // A caller blocked by the script would miss its whole 2 s slice, far from the pauses a busy
     // machine causes on its own.
-    final long = await JsWorker.spawn(ext, host: host, limits: const JsLimits(slice: Duration(seconds: 2)));
+    final long = await JsWorker.spawn(ext, home: home, host: host, limits: const JsLimits(slice: Duration(seconds: 2)));
     addTearDown(long.dispose);
     var worst = 0, last = DateTime.now();
     final t = Timer.periodic(const Duration(milliseconds: 10), (_) {
@@ -221,6 +226,7 @@ void main() {
     // The setup script makes every (re)load take a while, and a promise job's runaway starts the
     // restart, as a stop landing in the reload once killed the worker from there.
     final slow = await JsWorker.spawn(ext,
+        home: home,
         host: host,
         setup: [('slow-setup.js', 'var t0 = Date.now(); while (Date.now() - t0 < 400) {}')],
         limits: const JsLimits(slice: Duration(seconds: 1)));
@@ -250,7 +256,7 @@ void main() {
     final posted = <Object?>[];
     final l = await JsWorker.spawn(ext,
         host: host,
-        local: DoubleHost.create,
+        home: home,
         localConfig: 3,
         setup: [('setup.js', 'var fromSetup = 1;')],
         onLocalMessage: posted.add);
@@ -265,7 +271,7 @@ void main() {
   });
 
   test('strings, bytes and JSON text cross without being wrapped', () async {
-    final l = await JsWorker.spawn(ext, host: host, local: DoubleHost.create, localConfig: 1);
+    final l = await JsWorker.spawn(ext, home: home, host: host);
     addTearDown(l.dispose);
     const odd = 'é あ 😀 "q" \\ \u0000 </script>\n';
     // Plain names go to the main isolate's host, local ones are answered inside the worker.
@@ -283,7 +289,7 @@ void main() {
   });
 
   test('typed arrays reach the host as bytes, and come back as typed arrays when asked', () async {
-    final l = await JsWorker.spawn(ext, host: host, local: DoubleHost.create, localConfig: 1);
+    final l = await JsWorker.spawn(ext, home: home, host: host);
     addTearDown(l.dispose);
     for (final local in [false, true]) {
       expect(await l.call('extension.typed', [local]), [
@@ -301,8 +307,8 @@ void main() {
   });
 
   test('a script that fails to load', () async {
-    await expectLater(JsWorker.spawn('var x = ;', name: 'broken.js'), fails(JsStatus.error, 'SyntaxError'));
-    await expectLater(JsWorker.spawn('for (;;) {}', limits: const JsLimits(slice: Duration(milliseconds: 100))), fails(JsStatus.timeout));
+    await expectLater(JsWorker.spawn('var x = ;', name: 'broken.js', home: home), fails(JsStatus.error, 'SyntaxError'));
+    await expectLater(JsWorker.spawn('for (;;) {}', home: home, limits: const JsLimits(slice: Duration(milliseconds: 100))), fails(JsStatus.timeout));
   });
 
   test('dispose fails what is still waiting', () async {
