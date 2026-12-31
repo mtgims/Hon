@@ -13,7 +13,7 @@ import 'work.dart';
 
 /// Titles' larger pictures ([Gallery.cover]): whether one may be drawn in place of the usual one,
 /// and getting its address for a title in the library that has none.
-class LargeCovers {
+class LargeCovers with ChangeNotifier {
   LargeCovers(this._images, this._shelf, this._sources);
   final ImageCacheDisk _images;
   final Shelf _shelf;
@@ -48,6 +48,18 @@ class LargeCovers {
 
   bool _gives(Source src) => _shelf.entries.values.any((e) => e.gallery.source == src.id && e.gallery.cover.isNotEmpty);
   final _answers = <String, bool>{};
+
+  final _drawn = <String, bool>{};
+
+  /// Whether [g]'s source's larger picture was drawn before, so that small covers show it too: it
+  /// may be other artwork.
+  bool drawn(Gallery g) => g.cover.isNotEmpty && g.cover != g.thumb && (_drawn[g.cover] ??= _images.has(g.cover));
+
+  void drew(Gallery g) {
+    if (drawn(g)) return;
+    _drawn[g.cover] = true;
+    notifyListeners();
+  }
 
   /// Whether [g]'s source has a larger picture that may be drawn for it.
   FutureOr<bool> mayShow(Gallery g, LibraryItem? item, {Stop? stop}) =>

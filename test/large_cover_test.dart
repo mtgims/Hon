@@ -5,10 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/catalogue.dart';
+import 'package:hon/core/large_covers.dart';
 import 'package:hon/core/library_item.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/ui/gallery_card.dart';
+import 'package:hon/ui/widgets.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
@@ -257,9 +259,78 @@ void main() {
     await t.runAsync(app.images.clear);
     imageCache..clear()..clearLiveImages();
     await showIt();
+    await t.pump(const Duration(milliseconds: 500));
     await until(t, () => width(t) != null);
     await settle(t);
     expect(width(t), 40);
     await end(t);
+  });
+
+  testWidgets("a title drawn with the catalogue's cover has it in lists too, and never shows the other first", (t) async {
+    await serve(t);
+    App.testCatalogue = (_) => MangaBaka(FakeFetch((_, _) => mbSearch(const [FakeTitle(1, 'One')], 1, 50, base: base)).call, away: false);
+    addTearDown(() => App.testCatalogue = (_) => memoryCatalogue());
+    final g = title()..cover = '';
+    sharp = '/cover/w960/1.jpg';
+    Widget cover({required bool large}) =>
+        SizedBox(width: large ? 200 : 60, height: large ? 300 : 90, child: GalleryCover(g, width: large ? 200 : 60, large: large));
+    await t.pumpWidget(MaterialApp(home: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [cover(large: true), cover(large: false)]))));
+    bool from(String path) => t.widgetList<RawImage>(find.byType(RawImage)).isNotEmpty &&
+        t.widgetList<CoverImage>(find.byType(CoverImage)).any((c) => switch (c.image) { BoxImage(image: AppImage(:final key)) => key.endsWith(path), _ => false });
+    int sharpOnes() => t.widgetList<CoverImage>(find.byType(CoverImage)).where((c) => switch (c.image) { BoxImage(image: AppImage(:final key)) => key.endsWith(sharp), _ => false }).length;
+    await until(t, () => width(t) != null);
+    expect(from(sharp), isFalse);
+    await t.pump(const Duration(seconds: 1));
+    await until(t, () => sharpOnes() == 2);
+    expect(sharpOnes(), 2, reason: 'the large one and the small one');
+
+    // Built again, as on scrolling back to it.
+    await t.pumpWidget(const SizedBox());
+    imageCache..clear()..clearLiveImages();
+    await t.pumpWidget(MaterialApp(home: Center(child: cover(large: false))));
+    for (var i = 0; i < 40; i++) {
+      expect(from('/small.png'), isFalse);
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump();
+    }
+    expect(from(sharp), isTrue);
+
+    // Saved, with the site's small one as its cover.
+    late Directory dir;
+    await t.runAsync(() async => dir = await Directory.systemTemp.createTemp('hon_cover'));
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final item = LibraryItem(g, dir.path, DateTime(2026), art: File('${dir.path}/cover.png')..writeAsBytesSync(png(40)));
+    await t.pumpWidget(const SizedBox());
+    imageCache..clear()..clearLiveImages();
+    await t.pumpWidget(MaterialApp(home: Center(child: SizedBox(width: 60, height: 90, child: GalleryCover(g, item: item, width: 60)))));
+    for (var i = 0; i < 60; i++) {
+      expect(width(t), isNot(40));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+      await t.pump();
+    }
+    expect(from(sharp), isTrue);
+
+    app.settings.set('detail.largePicture', 'source');
+    await t.pump();
+    expect(from(sharp), isFalse);
+    await end(t);
+  });
+
+  testWidgets("a title drawn with its site's larger picture has it in lists too, also after a start", (t) async {
+    await serve(t);
+    Widget both({required bool large}) => MaterialApp(home: Center(child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (large) SizedBox(width: 200, height: 300, child: GalleryCover(title(), width: 200, large: true)),
+          SizedBox(width: 60, height: 90, child: GalleryCover(title(), width: 60)),
+        ])));
+    int larges() => t.widgetList<CoverImage>(find.byType(CoverImage)).where((c) => switch (c.image) { BoxImage(image: AppImage(:final key)) => key.endsWith('/large.png'), _ => false }).length;
+    await t.pumpWidget(both(large: true));
+    await until(t, () => larges() == 2);
+    expect(larges(), 2);
+    expect(asked.where((a) => a == '/large.png'), hasLength(1));
+    await end(t);
+
+    final again = LargeCovers(app.images, app.shelf, app.sources);
+    expect(again.drawn(title()), isTrue);
+    expect(again.drawn(Gallery(source: 'site', id: '2', title: 'Two', thumb: '$base/small.png', cover: '$base/other.png')), isFalse);
   });
 }

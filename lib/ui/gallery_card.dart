@@ -337,13 +337,23 @@ class GalleryCover extends StatelessWidget {
                   : site != null ? img(site) : const NoCover())
           : g.thumb.isEmpty ? const NoCover() : img(AppImage.url(g.thumb, source: g.source)),
     );
-    return large ? LargeCover(g, item: it, fit: fit, find: true, child: cover) : cover;
+    if (large) return LargeCover(g, item: it, fit: fit, find: true, child: cover);
+    // The larger one may be other artwork: a title drawn with it somewhere has it everywhere.
+    return ListenableBuilder(
+      listenable: _largeCover,
+      builder: (_, _) => _hasLarge(g) ? LargeCover(g, item: it, fit: fit, small: true, child: cover) : cover,
+    );
   }
 }
 
+bool _hasLarge(Gallery g) => app.catalogueCovers.of(g) != null || app.largeCovers.drawn(g);
+
+Listenable get _largeCover =>
+    Listenable.merge([app.catalogueCovers, app.largeCovers, app.settings.part('detail.largePicture'), app.settings.part('catalogue.on')]);
+
 /// [child], the cover [g] has, until its source's larger picture is in and may be shown.
 class LargeCover extends StatefulWidget {
-  const LargeCover(this.g, {super.key, this.item, required this.fit, this.find = false, this.ready = true, required this.child});
+  const LargeCover(this.g, {super.key, this.item, required this.fit, this.find = false, this.ready = true, this.small = false, required this.child});
   final Gallery g;
   final LibraryItem? item;
   final BoxFit fit;
@@ -353,6 +363,9 @@ class LargeCover extends StatefulWidget {
 
   /// Whether [g] is all there is to know of the title, enough to look for it elsewhere.
   final bool ready;
+
+  /// Drawn small: only a larger picture that's known already.
+  final bool small;
   final Widget child;
 
   @override
@@ -360,13 +373,19 @@ class LargeCover extends StatefulWidget {
 }
 
 class _LargeCoverState extends State<LargeCover> {
-  var _may = false;
+  var _may = false, _asked = false;
+
+  /// The larger one was known from the start, so the other isn't shown before it; only for a
+  /// moment, as it may have to be fetched again, or be out of reach.
+  late var _blank = _hasLarge(widget.g);
+  Timer? _blankEnds;
   var _stop = Stop();
   Timer? _finding;
 
   @override
   void initState() {
     super.initState();
+    if (_blank) _blankEnds = Timer(const Duration(milliseconds: 400), () => setState(() => _blank = false));
     _ask();
   }
 
@@ -379,7 +398,7 @@ class _LargeCoverState extends State<LargeCover> {
   /// Once it has been on screen a moment: not for covers only swiped past.
   void _find() {
     _finding?.cancel();
-    if (!widget.ready || !TickerMode.valuesOf(context).enabled) return;
+    if (widget.small || !widget.ready || !TickerMode.valuesOf(context).enabled) return;
     _finding = Timer(const Duration(milliseconds: 600), () async {
       final stop = _stop;
       if (widget.find && widget.g.cover.isEmpty) await app.largeCovers.find(widget.g, stop: stop);
@@ -406,10 +425,15 @@ class _LargeCoverState extends State<LargeCover> {
     switch (app.largeCovers.mayReplace(widget.g, widget.item, stop: stop)) {
       case final bool may:
         _may = may;
+        _asked = true;
       case final Future<bool> later:
-        _may = false;
+        _may = _asked = false;
         later.then((may) {
-          if (mounted && !stop.stopped && may) setState(() => _may = true);
+          if (!mounted || stop.stopped) return;
+          setState(() {
+            _may = may;
+            _asked = true;
+          });
         });
     }
   }
@@ -417,6 +441,7 @@ class _LargeCoverState extends State<LargeCover> {
   @override
   void dispose() {
     _finding?.cancel();
+    _blankEnds?.cancel();
     _stop.stop();
     super.dispose();
   }
@@ -424,27 +449,35 @@ class _LargeCoverState extends State<LargeCover> {
   @override
   Widget build(BuildContext context) {
     final g = widget.g;
-    if (!_may) return widget.child;
-    final sources = g.cover.isEmpty || g.cover == g.thumb
+    final blank = ColoredBox(color: Palette(context).raised, child: const SizedBox.expand());
+    if (!_may) return _asked || !_blank ? widget.child : blank;
+    final none = g.cover.isEmpty || g.cover == g.thumb || widget.small && !app.largeCovers.drawn(g);
+    final meanwhile = _blank ? blank : null;
+    final sources = none
         ? widget.child
-        : _over(widget.child, AppImage.url(g.cover, source: g.source), colorKey: coverKey(g, widget.item));
+        : _over(widget.child, AppImage.url(g.cover, source: g.source),
+            colorKey: coverKey(g, widget.item), meanwhile: meanwhile, onDrawn: () => app.largeCovers.drew(g));
     return ListenableBuilder(
-      listenable: Listenable.merge([app.catalogueCovers, app.settings.part('detail.largePicture'), app.settings.part('catalogue.on')]),
+      listenable: _largeCover,
       builder: (_, _) => switch (app.catalogueCovers.of(g)) {
-        final url? => _over(sources, AppImage.url(url)),
+        final url? => _over(sources, AppImage.url(url), meanwhile: meanwhile),
         null => sources,
       },
     );
   }
 
-  /// [image] once it's in; [below] until then, and when it can't be had.
-  Widget _over(Widget below, AppImage image, {String? colorKey}) => LayoutBuilder(
+  /// [image] once it's in; [below] when it can't be had, and until then, or [meanwhile].
+  Widget _over(Widget below, AppImage image, {String? colorKey, Widget? meanwhile, VoidCallback? onDrawn}) => LayoutBuilder(
       builder: (context, box) => CoverImage(
             BoxImage.of(context, image, box.biggest, widget.fit),
             fit: widget.fit,
             colorKey: colorKey,
             gaplessPlayback: true,
-            frameBuilder: (_, child, frame, sync) => frame != null || sync ? child : below,
+            frameBuilder: (_, child, frame, sync) {
+              if (frame == null && !sync) return meanwhile ?? below;
+              if (onDrawn != null) scheduleMicrotask(onDrawn);
+              return child;
+            },
             errorBuilder: (_, _, _) => below,
           ));
 }

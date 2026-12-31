@@ -21,6 +21,9 @@ class ImageCacheDisk {
 
   File _f(String key) => File(p.join(dir.path, sha1.convert(key.codeUnits).toString()));
 
+  /// Whether [key]'s picture is here already.
+  bool has(String key) => _f(key).existsSync();
+
   /// The picture [key]'s place had under its last address, until the new one is in.
   File _before(String key) => File('${_f(key).path}.before');
 
