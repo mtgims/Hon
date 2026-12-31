@@ -99,7 +99,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Reader settings on computers.** A button in the reader's bar opens them over the page, so you see each change as you make it.
 
 ### Changed
-- **One kind of menu on computers.** Every list of choices opens under what you clicked, at once, with the same look, and never covers its field. A click on another button switches to its menu, the arrow keys start from the current choice, and a letter jumps to what starts with it.
+- **One kind of menu on computers.** Every list of choices opens at once under what you clicked, and never covers it. One click switches from a menu to another, and the arrow keys and letters work in it.
 - **The reader's bars go when you read on.** Scroll, turn a page or press a key and they get out of the way. Tap the page to bring them back. Settings › Reader › Hide the bars when you read on turns this off.
 - **Reader settings for this title.** They start with the reading mode of what you're reading, and leave out what does nothing in that mode. On phones they and the chapters cover less of the page, and can be pulled taller.
 - **Automatic downloads wait for Wi-Fi on Android.** New chapters and favorites Hon downloads by itself wait while you're on mobile data. Download now in their menu starts one anyway, and Settings › Downloads can let them all use mobile data.
