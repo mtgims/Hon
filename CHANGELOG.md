@@ -136,6 +136,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- When a site stops working in Hon, Hon looks for a newer version of its extension right away instead of at the next check.
 - Checking for new versions of extensions downloads much less: a repo's list is only fetched again when it changed.
 - When a page can't be loaded, the reader and Downloads say why in words, such as “gone from the site” or “the site has trouble, try again later”, not only an error number.
 - Android ending Hon's work in the background no longer fails the chapter being downloaded: it waits and goes on from the same page.

@@ -659,7 +659,8 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     }
     final src = sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings, load: () => _codeOf(i)))
       ..append = i.append
-      ..defaultFilters = i.filters;
+      ..defaultFilters = i.filters
+      ..onBroken = () => unawaited(lookForFix(i.id));
     _signedIn[i.id] = src.signedIn;
   }
 
@@ -1150,12 +1151,14 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   /// Newest versions only. Repos that fail are skipped and listed in [failed]. An extension or
   /// theme updates only from an index signed by the keys it came with (any repo serving it), or
   /// from the same unsigned repo while it's added; one from a file never updates by itself.
-  Future<List<ExtensionUpdate>> updates({Map<String, String>? failed}) async {
+  /// [only]: one repo, by its link; what the others last gave stays.
+  Future<List<ExtensionUpdate>> updates({Map<String, String>? failed, String? only}) async {
     final best = <String, ExtensionUpdate>{};
     final newThemes = <String, ThemeUpdate>{};
-    _conversions.clear();
-    final read = <Repo>[], missed = <TrustedRepo>[];
-    for (final r in [...repos]) {
+    bool stays(String repo) => only != null && repo != only;
+    _conversions.removeWhere((u) => !stays(u.repo));
+    final read = <Repo>[], missed = [...repos.where((r) => stays(r.url))];
+    for (final r in [...repos.where((r) => !stays(r.url))]) {
       final Repo repo;
       try {
         repo = await repoClient(net).fetch(r.url, pinned: r.keys);
@@ -1194,8 +1197,8 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       }
     }
     _markUnlisted(read, missed);
-    themeUpdates = newThemes.values.toList();
-    return best.values.toList();
+    themeUpdates = [...newThemes.values, for (final u in themeUpdates) if (stays(u.repo) && !newThemes.containsKey(u.installed.id)) u];
+    return [...best.values, for (final u in available) if (stays(u.repo) && !best.containsKey(u.installed.id)) u];
   }
 
   /// What the added repos offer, as the last check read them.
@@ -1288,17 +1291,36 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     await checkUpdates();
   }
 
-  /// With 'auto', installs what it finds.
-  Future<void> checkUpdates({bool manual = false}) async {
-    if (checking) return;
+  /// When each repo was last asked because one of its sources broke.
+  final _askedFor = <String, DateTime>{};
+
+  /// [id]'s site gave something its code can't work with, or nothing: its repo may have a newer
+  /// version. Asked at most once an hour, and again after five minutes when the repo didn't answer.
+  Future<void> lookForFix(String id) async {
+    final i = installed[id];
+    if (i == null || i.dev != null || updateMode == 'off' || checking) return;
+    final from = i.repo ?? themes[i.theme]?.repo;
+    if (from == null || !repos.any((r) => r.url == from)) return;
+    final now = DateTime.now();
+    bool recent(DateTime? at) => at != null && !at.isAfter(now) && now.difference(at) < const Duration(hours: 1);
+    if (recent(lastChecked) || recent(_askedFor[from])) return;
+    _askedFor[from] = now;
+    if (!await checkUpdates(only: from)) _askedFor[from] = now.subtract(const Duration(minutes: 55));
+  }
+
+  /// With 'auto', installs what it finds. [only] as for [updates]. Whether every repo asked answered.
+  Future<bool> checkUpdates({bool manual = false, String? only}) async {
+    if (checking) return false;
     checking = true;
     notifyListeners();
     final failed = <String, String>{};
     try {
-      available = await updates(failed: failed);
-      checkFailed = failed;
-      lastChecked = DateTime.now();
-      _save();
+      available = await updates(failed: failed, only: only);
+      if (only == null) {
+        checkFailed = failed;
+        lastChecked = DateTime.now();
+        _save();
+      }
       for (final c in [..._conversions]) {
         try {
           await install(c.entry, _fetched[c.repo]!);
@@ -1311,6 +1333,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       notifyListeners();
     }
     if (updateMode == 'auto' && !manual) await updateAll(auto: true);
+    return failed.isEmpty;
   }
 
   /// Everything that needs no OK first; then, with [ask], each update that does,

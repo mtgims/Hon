@@ -386,6 +386,50 @@ void main() {
     expect(asked(), fetched, reason: 'pages already fetched are kept');
   });
 
+  group('a source that breaks', () {
+    int asked(Harness h) => h.site.hits.where((p) => p == '/repo/index.json.sig').length;
+    Future<void> fails(Source src) => expectLater(src.search(SearchQuery(text: 'Iron')), throwsA(isA<SourceException>()));
+
+    test('has its repo asked for a newer version once an hour, which comes in by itself', () async {
+      final (h, app, src, _) = await ready('1');
+      h.site
+        ..failing['/api/'] = 500
+        ..version = '1.1.0';
+      final before = asked(h);
+      await fails(src);
+      await until(app.extensions, () => app.extensions.installed[FakeSite.extensionId]!.version == '1.1.0', within: const Duration(seconds: 20));
+      await until(app.extensions, () => !app.extensions.checking);
+      await fails(app.sources[FakeSite.extensionId]!);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(asked(h) - before, 1);
+      h.site.failing.clear();
+      expect((await app.sources[FakeSite.extensionId]!.search(SearchQuery(text: 'Iron'))).items, hasLength(1));
+    });
+
+    test('is left alone with updates off, or when its site only says no', () async {
+      final (h, app, src, _) = await ready('1');
+      final before = asked(h);
+      await expectLater(src.detail(Gallery(source: FakeSite.extensionId, id: '99', title: 'Gone', kind: 'series')), throwsA(isA<SourceException>()));
+      app.settings.set('ext.updates', 'off');
+      h.site.failing['/api/'] = 500;
+      await fails(src);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(asked(h), before);
+    });
+
+    test('has no update to show while its repo can\'t be reached, and nothing says so', () async {
+      final (h, app, src, _) = await ready('1');
+      h.site.failing['/'] = 503;
+      final before = asked(h);
+      await fails(src);
+      await fails(src);
+      await until(app.extensions, () => !app.extensions.checking);
+      expect(asked(h) - before, 1);
+      expect(app.extensions.checkFailed, isEmpty);
+      expect(app.extensions.lastChecked, isNull);
+    });
+  });
+
   test('a new version in the repo is found and installed, and the source keeps working', () async {
     final (h, app, src, _) = await ready('1');
     h.site.version = '1.1.0';

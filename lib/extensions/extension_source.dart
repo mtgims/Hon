@@ -92,6 +92,9 @@ class ExtensionSource extends Source {
   bool? isFavorite(Gallery g) => _favorite[g.id];
 
   /// Once [stop] stops, the call is given up and throws [Stopped].
+  /// Told when a call fails in a way that a site that works doesn't.
+  void Function() onBroken = () {};
+
   Future<Object?> _call(String method, [List<Object?> args = const [], Stop? stop]) async {
     stop?.check();
     final cancel = Completer<void>();
@@ -105,7 +108,9 @@ class ExtensionSource extends Source {
     } on ExtensionException catch (e) {
       failed = true;
       stop?.check();
-      throw SourceException(e.message, code: e.code, source: id);
+      final why = SourceException(e.message, code: e.code, source: id);
+      if (!why.siteAnswered) onBroken();
+      throw why;
     } finally {
       off?.call();
       if (Telemetry.recording && (failed || ext.steps.now - from >= const Duration(seconds: 20))) {
@@ -129,6 +134,7 @@ class ExtensionSource extends Source {
       }
       return g;
     } on FormatException catch (e) {
+      onBroken();
       throw SourceException(tr('{site} returned a broken item: {error}', {'site': name, 'error': e.message}));
     }
   }
