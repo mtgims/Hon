@@ -77,6 +77,16 @@
             android:name=".DownloadJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <!-- A page sent to another app (ShareFile.kt). -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths"/>
+        </provider>
         <!-- Pages nobody sees, in a process of their own (WebService.kt). -->
         <service
             android:name=".WebService"

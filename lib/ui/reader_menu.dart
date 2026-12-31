@@ -40,18 +40,26 @@ mixin _PageMenu on _ReaderBase {
   Future<void> _menuFor(ReadChapter c, int i, Offset at) => showActions(context, at: at, [
         MenuAct.header(tr('Page {page} of {pages}', {'page': i + 1, 'pages': c.count})),
         MenuAct(tr('Save page…'), () => unawaited(_savePage(c, i)), icon: Icons.save_alt),
+        if (canShare) MenuAct(tr('Share…'), () => unawaited(_sharePage(c, i)), icon: iosStyle(context) ? Icons.ios_share : Icons.share),
         if (c.pages == null) MenuAct(tr('Load again'), () => unawaited(_loadAgain(c, i)), icon: Icons.refresh),
       ]);
 
-  Future<void> _savePage(ReadChapter c, int i) async {
+  Future<void> _savePage(ReadChapter c, int i) => _withFile(c, i, (name, bytes, mime) async {
+        final to = await saveBytes(name, bytes, mime: mime);
+        if (to != null && mounted) toast(context, tr('Saved to {path}', {'path': to}));
+      });
+
+  Future<void> _sharePage(ReadChapter c, int i) => _withFile(c, i, (name, bytes, mime) => shareBytes(name, bytes, mime: mime));
+
+  /// [then] gets the page's file as the site sent it, and says itself what came of it.
+  Future<void> _withFile(ReadChapter c, int i, Future<void> Function(String name, Uint8List bytes, String mime) then) async {
     try {
       final bytes = await switch (c.pages) {
         final pages? => pages[i].read(),
         null => (image(c, i) as AppImage).bytes(),
       };
-      final name = pageFileName(c.gallery, i, bytes), ext = imageExt(bytes, '');
-      final to = await saveBytes(name, bytes, mime: ext.isEmpty ? 'application/octet-stream' : 'image/${ext == 'jpg' ? 'jpeg' : ext}');
-      if (to != null && mounted) toast(context, tr('Saved to {path}', {'path': to}));
+      final ext = imageExt(bytes, '');
+      await then(pageFileName(c.gallery, i, bytes), bytes, ext.isEmpty ? 'application/octet-stream' : 'image/${ext == 'jpg' ? 'jpeg' : ext}');
     } on Stopped {
       return;
     } on Exception catch (e) {

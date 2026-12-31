@@ -21,5 +21,12 @@ Future<String?> saveBytes(String name, Uint8List bytes, {required String mime}) 
   return loc.path;
 }
 
+/// Whether the system has a sheet to send a file to another app ([shareBytes]).
+bool get canShare => defaultTargetPlatform == TargetPlatform.android || defaultTargetPlatform == TargetPlatform.iOS;
+
+/// Offers [bytes], as a file named [name], in the system's share sheet (ShareFile.kt,
+/// AppDelegate.swift).
+Future<void> shareBytes(String name, Uint8List bytes, {required String mime}) => _files.invokeMethod<void>('share', {'name': name, 'mime': mime, 'bytes': bytes});
+
 /// [saveBytes], for text.
 Future<String?> saveText(String name, String text, {String mime = 'application/json'}) => saveBytes(name, utf8.encode(text), mime: mime);

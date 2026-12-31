@@ -92,6 +92,7 @@ class HonFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
       picking = pick
       return top.present(pick.picker(), animated: true)
     }
+    if call.method == "share" { return share(call, result: result) }
     guard call.method == "save", let args = call.arguments as? [String: Any], let name = args["name"] as? String,
       let bytes = args["bytes"] as? FlutterStandardTypedData
     else { return result(FlutterMethodNotImplemented) }
@@ -112,6 +113,30 @@ class HonFiles: NSObject, FlutterPlugin, UIDocumentPickerDelegate {
     let picker = UIDocumentPickerViewController(forExporting: [url], asCopy: true)
     picker.delegate = self
     top.present(picker, animated: true)
+  }
+
+  /// Offers the bytes, as a file, in the system's share sheet.
+  private func share(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    guard let top = HonFiles.topController(), let args = call.arguments as? [String: Any], let name = args["name"] as? String,
+      let bytes = args["bytes"] as? FlutterStandardTypedData
+    else { return result(FlutterError(code: "unavailable", message: "No window to show the share sheet in", details: nil)) }
+    let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let url = dir.appendingPathComponent((name as NSString).lastPathComponent)
+    do {
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+      try bytes.data.write(to: url)
+    } catch {
+      return result(FlutterError(code: "failed", message: error.localizedDescription, details: nil))
+    }
+    let sheet = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+    sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: dir) }
+    // An iPad shows it as a popover, which needs a place to point at.
+    if let popover = sheet.popoverPresentationController {
+      popover.sourceView = top.view
+      popover.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.midY, width: 0, height: 0)
+      popover.permittedArrowDirections = []
+    }
+    top.present(sheet, animated: true) { result(nil) }
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {

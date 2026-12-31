@@ -1065,6 +1065,7 @@ const es419 = <String, Object>{
   'Last page': 'Última página',
   'Page menu': 'Menú de la página',
   'Save page…': 'Guardar página…',
+  'Share…': 'Compartir…',
   'Load again': 'Cargar de nuevo',
   'Next chapter': 'Capítulo siguiente',
   'Previous chapter': 'Capítulo anterior',

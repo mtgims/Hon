@@ -86,6 +86,30 @@ void main() {
     await close(t);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
+  testWidgets('a held page is shared on a phone as its file is, under the name it would be saved with', (t) async {
+    await open(t);
+    await t.longPressAt(const Offset(200, 400));
+    await load(t);
+    await t.tap(find.text('Share…'));
+    await load(t);
+    final args = calls.single.arguments as Map;
+    expect((calls.single.method, args['name'], args['mime']), ('share', 'Moon_River - Chapter 3 - 001.png', 'image/png'));
+    expect(args['bytes'], pngs[0]);
+    expect(find.byType(SnackBar), findsNothing);
+    await close(t);
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
+
+  testWidgets('a computer saves pages and has no share sheet', (t) async {
+    await open(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await load(t);
+    expect(find.text('Save page…'), findsOneWidget);
+    expect(find.text('Share…'), findsNothing);
+    Navigator.of(t.element(find.text('Save page…'))).pop();
+    await load(t);
+    await close(t);
+  }, variant: TargetPlatformVariant.desktop());
+
   testWidgets('backing out of the save says nothing', (t) async {
     await open(t);
     place = null;

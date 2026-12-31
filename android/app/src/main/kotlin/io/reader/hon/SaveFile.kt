@@ -16,12 +16,15 @@ import io.flutter.plugin.common.MethodChannel
 class SaveFile(private val activity: Activity, private val pickFiles: PickFiles) {
     private var waiting: MethodChannel.Result? = null
     private var bytes: ByteArray? = null
+    private val shareFile = ShareFile(activity)
 
     fun register(messenger: BinaryMessenger) {
         pickFiles.register(messenger)
+        shareFile.clear()
         MethodChannel(messenger, "hon/files").setMethodCallHandler { call, result ->
             when (call.method) {
                 "save" -> {}
+                "share" -> return@setMethodCallHandler shareFile.share(call, result)
                 "pick" -> return@setMethodCallHandler pickFiles.pick(call, result)
                 "stopPick" -> {
                     pickFiles.stopPick()
