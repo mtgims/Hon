@@ -186,7 +186,7 @@ const options = <Opt>[
   Opt('reader.runOn', 'Reader', 'Read on into the next chapter', SType.toggle, true),
   Opt('reader.askNext', 'Reader', 'Look for new chapters at the end', SType.toggle, true),
   Opt('reader.glow', 'Reader', 'Colors from the pages between chapters', SType.toggle, true),
-  Opt('reader.chapters', 'Reader', 'Keep the chapter list open', SType.toggle, false, ui: 'desktop'),
+  Opt('reader.chaptersOpen', 'Reader', 'Keep the chapter list open', SType.toggle, false, ui: 'desktop'),
   Opt('reader.wheel', 'Reader', 'Mouse wheel', SType.choice, 'page', ui: 'desktop',
       choices: {'page': 'Turn pages', 'zoom': 'Zoom'}),
   Opt('reader.hoverMenu', 'Reader', 'Show bars when the mouse nears an edge', SType.toggle, true, ui: 'desktop'),

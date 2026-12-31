@@ -1587,7 +1587,7 @@ Future<void> tourPages(Audit a) async {
   await settle(t);
 
   if (isDesktop(t.element(find.byType(Navigator).first)) && t.view.physicalSize.width / t.view.devicePixelRatio >= 800) {
-    app.settings.set('reader.chapters', true);
+    app.settings.set('reader.chaptersOpen', true);
     root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages, chapters: (_, _) async => null)));
     await settle(t, 6);
     await t.tapAt(t.getCenter(find.byType(PageView)));
@@ -1595,7 +1595,7 @@ Future<void> tourPages(Audit a) async {
     await a.check('Reader › chapters beside the page');
     root.pop();
     await settle(t);
-    app.settings.set('reader.chapters', false);
+    app.settings.set('reader.chaptersOpen', false);
   }
 
   root.push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(Site.series.chapterOf(Site.series.chapters[4]), pages: pages, chapters: (_, _) async => null)));

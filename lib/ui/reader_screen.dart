@@ -171,7 +171,7 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   bool get _ofSeries => widget.chapters != null;
 
   /// The chapters stay beside the page, which makes room.
-  bool get _listKept => _ofSeries && app.settings.b('reader.chapters') && ReaderChapters.fits(context);
+  bool get _listKept => _ofSeries && app.settings.b('reader.chaptersOpen') && ReaderChapters.fits(context);
   bool get _listOver => listOpen && !_listKept && ReaderChapters.fits(context);
 
   bool get glowing => app.settings.b('reader.glow');
@@ -923,7 +923,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void _toggleList() {
     final open = _listKept || _listOver;
-    if (_listKept) app.settings.set('reader.chapters', false);
+    if (_listKept) app.settings.set('reader.chaptersOpen', false);
     if (open) return _closePanels();
     setState(() {
       listOpen = true;
@@ -934,7 +934,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   @override
   void _keepList() {
     listOpen = _listKept;
-    app.settings.set('reader.chapters', !_listKept);
+    app.settings.set('reader.chaptersOpen', !_listKept);
   }
 
   @override

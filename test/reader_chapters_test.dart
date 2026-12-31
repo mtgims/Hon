@@ -51,7 +51,7 @@ void main() {
     app.sources['plain'] = site = _Site();
     app.shelf.add(book);
     app.settings
-      ..set('reader.chapters', beside)
+      ..set('reader.chaptersOpen', beside)
       ..pickMode(chapter(at), mode, tall: false);
     addTearDown(() => t.pumpWidget(const SizedBox()));
     await t.pumpWidget(MaterialApp(home: ReaderScreen(chapter(at)..pages = pages, start: page, chapters: app.readingOn.find, ending: app.readingOn.ending)));
@@ -159,7 +159,7 @@ void main() {
     await settle(t);
     await t.tap(find.byTooltip('Keep the chapter list open'));
     await settle(t);
-    expect(app.settings.b('reader.chapters'), isTrue);
+    expect(app.settings.b('reader.chaptersOpen'), isTrue);
     expect(t.getRect(panel).right, t.getRect(page).left);
     expect(t.getRect(page).right, 1400);
     expect(t.getRect(button), at);
@@ -184,10 +184,10 @@ void main() {
     await settle(t);
     final was = strip(t).width;
     expect(was, lessThan(1000));
-    app.settings.set('reader.chapters', true);
+    app.settings.set('reader.chaptersOpen', true);
     await settle(t);
     expect(strip(t).width, closeTo(was, .5));
-    app.settings.set('reader.chapters', false);
+    app.settings.set('reader.chaptersOpen', false);
     await settle(t);
     expect(strip(t).width, closeTo(was, .5));
   });
