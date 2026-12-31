@@ -192,7 +192,6 @@ void main() {
       t.view.physicalSize = layout == 'touch' ? const Size(375, 834) : const Size(1200, 800);
       app.settings.set('ui.layout', layout);
       final a = series('a'), b = series('b'), strip = series('c', category: 'Manhwa');
-      final two = layout == 'touch' ? 'Pages' : 'Two pages';
       Future<void> bars() async {
         if (layout == 'touch') {
           await t.tapAt(const Offset(187, 417));
@@ -216,7 +215,7 @@ void main() {
       await bars();
       expect(layout == 'touch' ? find.text('Rotation') : find.byTooltip('Reading mode'), findsOneWidget, reason: 'the bars are up');
       expect(find.byTooltip('Page fit'), findsNothing);
-      expect(find.byTooltip(two), findsNothing);
+      expect(find.byTooltip('Pages'), findsNothing);
       expect(find.text('Fit'), findsNothing);
       expect(find.text('One page'), findsNothing);
       await t.pumpWidget(const SizedBox());

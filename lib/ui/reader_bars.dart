@@ -78,10 +78,9 @@ mixin _ReaderBars on _ReaderBase {
             ),
           )),
         );
-    void choose(BuildContext at, String key, String now, void Function(String) set, {List<MenuAct> more = const []}) => showActions(at, [
+    void choose(BuildContext at, String key, String now, void Function(String) set) => showActions(at, [
           MenuAct.header(opt(key).label),
           for (final e in opt(key).choiceLabels.entries) MenuAct(e.value, () => set(e.key), checked: now == e.key),
-          ...more,
         ]);
 
     final tools = <(IconData, String, String, void Function(BuildContext), bool)>[
@@ -99,7 +98,7 @@ mixin _ReaderBars on _ReaderBase {
           Icons.menu_book_outlined,
           tr('Pages'),
           _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'),
-          (c) => choose(c, 'reader.double', s.pagesFor(widget.gallery), (v) => s.pickPages(widget.gallery, v), more: _shiftActs),
+          (c) => showActions(c, [MenuAct.header(tr('Pages')), ..._pagesActs]),
           false
         ),
       ],
@@ -269,7 +268,16 @@ mixin _ReaderBars on _ReaderBase {
     ];
   }
 
-  List<MenuAct> get _shiftActs => [if (paired) ...[const MenuAct.divider(), MenuAct(tr('Shift pages by one'), _shiftPages)]];
+  List<MenuAct> get _pagesActs {
+    final set = app.settings.pagesFor(widget.gallery);
+    final now = set != 'tablet' ? set : isTablet(context) ? 'landscape' : 'never';
+    return [
+      for (final (value, name) in [('never', tr('One page')), ('always', tr('Two pages')), ('landscape', tr('Two pages in landscape'))])
+        MenuAct(name, () => app.settings.pickPages(widget.gallery, value), checked: value == now),
+      const MenuAct.divider(),
+      MenuAct(tr('Shift pages by one'), paired ? _shiftPages : null),
+    ];
+  }
 
   List<Widget> desktopBars(BuildContext context) {
     // Beside the chapters there may be room only for the icons.
@@ -291,11 +299,8 @@ mixin _ReaderBars on _ReaderBase {
                     for (final e in opt('reader.fit').choiceLabels.entries)
                       MenuAct(e.value, () => app.settings.pickFit(widget.gallery, e.key), checked: fit == e.key),
                   ]),
-              MenuButton(Icons.chrome_reader_mode_outlined, tr('Two pages'), label: !named ? null : tr('Pages'), () => [
-                    for (final e in opt('reader.double').choiceLabels.entries)
-                      MenuAct(e.value, () => app.settings.pickPages(widget.gallery, e.key), checked: app.settings.pagesFor(widget.gallery) == e.key),
-                    ..._shiftActs,
-                  ]),
+              MenuButton(Icons.chrome_reader_mode_outlined, tr('Pages'),
+                  label: !named ? null : _two(MediaQuery.sizeOf(context)) ? tr('Two pages') : tr('One page'), () => _pagesActs),
             ],
             if (app.settings.b('reader.zoomButtons')) ...[
               IconButton(tooltip: tr('Zoom out'), icon: const Icon(Icons.zoom_out), onPressed: () => act('zoomOut')),

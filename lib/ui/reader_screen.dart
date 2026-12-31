@@ -803,7 +803,11 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   @override
   void _shiftPages() {
-    if (!paired) return;
+    if (webtoon) return;
+    if (!paired) {
+      return toast(context, tr('Only pages side by side can be shifted'),
+          action: (tr('Two pages'), () => app.settings.pickPages(widget.gallery, 'always')));
+    }
     if (chapter.session.shift(joinStrips: app.settings.b('reader.joinStrips'))) return setState(() {});
     app.settings.pickCoverAlone(widget.gallery, !app.settings.coverAloneFor(widget.gallery));
   }

@@ -97,7 +97,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Quitting during downloads.** On computers, Hon asks before it closes while downloads aren't finished. Settings › Downloads › Ask before quitting during downloads turns this off.
 - **Undo after deleting.** Saved titles and chapters you delete can be brought back for a few seconds.
 - **Reader settings on computers.** A button in the reader's bar opens them over the page, so you see each change as you make it.
-- **Shift pages by one.** When two pages that belong together are shown apart, Pages › Shift pages by one puts them side by side. The title keeps it. On computers the S key does the same.
+- **Shift pages by one.** When two pages that belong together are shown apart, Pages › Shift pages by one puts them side by side. The title keeps it. On computers the S key does the same. The menu now has One page and Two pages by name.
 - **Share a page.** On phones and tablets, hold a page and tap Share… to send its picture to another app.
 - **Time and battery while reading.** Settings › Reader › Always show time and battery puts them at the bottom of the page. A computer without a battery shows the time.
 - **Private reading.** The eye button in History keeps what you read, search and open out of History and the recent lists until Hon closes. What you add or mark as read yourself still counts.

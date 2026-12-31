@@ -175,11 +175,40 @@ void main() {
     await load(t);
     await t.tap(find.text('One page'));
     await load(t);
-    expect(find.text('Shift pages by one'), findsNothing);
-    Navigator.of(t.element(find.text('Always'))).pop();
+    // There, though it does nothing until two pages are on.
+    await t.tap(find.text('Shift pages by one'));
     await load(t);
+    expect(app.settings.raw('seriesCovers'), isNull);
+    await t.tap(find.text('Two pages'));
+    await load(t);
+    expect(app.settings.pagesFor(g), 'always');
     await close(t);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('the Pages menu of a computer has two pages by name, and the key says what it needs', (t) async {
+    await open(t, size: const Size(1400, 900), set: {'ui.layout': 'desktop'});
+    final g = Gallery(source: 'none', id: 'menu', title: '', chapter: 'c3');
+    await t.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await load(t);
+    expect(find.text('Only pages side by side can be shifted'), findsOneWidget);
+    expect(app.settings.raw('seriesCovers'), isNull);
+    await t.tap(find.text('Two pages'));
+    await load(t);
+    expect(app.settings.pagesFor(g), 'always');
+    await t.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await load(t);
+    expect(app.settings.coverAloneFor(g), isFalse);
+
+    app.settings.pickPages(g, 'never');
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await load(t);
+    await t.tap(find.byTooltip('Pages'));
+    await load(t);
+    await t.tap(find.text('Two pages'));
+    await load(t);
+    expect(app.settings.pagesFor(g), 'always');
+    await close(t);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.linux));
 
   testWidgets('right-clicked on a strip it is the page there, and the key opens it too', (t) async {
     await open(t, size: const Size(800, 1300), set: {'ui.layout': 'desktop', 'reader.mode': 'webtoon', 'reader.maxWidth': 50.0});
