@@ -196,6 +196,7 @@ class Downloads extends ChangeNotifier with Store {
 
   /// [t] waits for Wi-Fi no longer, as if the user had added it.
   void now(DlTask t) {
+    onWanted(t.gallery.key);
     t.auto = false;
     _changed();
     _pump();

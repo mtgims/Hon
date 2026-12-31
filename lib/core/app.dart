@@ -49,6 +49,7 @@ import 'copies.dart';
 import 'cover_colors.dart';
 import 'catalogue.dart';
 import 'catalogue_covers.dart';
+import 'read_ahead.dart';
 import 'reading_on.dart';
 import 'series.dart';
 import 'summaries.dart';
@@ -112,6 +113,7 @@ class App {
   }
   late final series = SeriesPages(shelf);
   late final readingOn = ReadingOn(chapters, series, shelf, library, settings, sources);
+  late final ReadAhead readAhead;
   late final copies = Copies(sources, settings, series, net);
 
   /// Library titles compared on other sources, until the user is done with them.
@@ -400,6 +402,8 @@ class App {
       ..mayOpen = a.folder.mayOpen
       ..named = a.folder.named;
     settings.keepsFolder = storage != null;
+    a.readAhead = ReadAhead(settings, shelf, library, history, a.chapters, a.readingOn, downloads, jf('ahead.json'));
+    await a.readAhead.load();
     a.summaries = Summaries(db, shelf, history, settings, library);
     a.backups = Backups(shelf, history, a.summaries, settings, extensions,
         dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
@@ -430,12 +434,17 @@ class App {
       await a.openSeries(s.seriesKey);
       for (final c in pickChapters(fresh, settings.chapterFilterFor(s.key), (c) => c,
           isRead: (c) => history.finished(s.chapterOf(c)), isSaved: (c) => library.byKey.containsKey(s.chapterOf(c).key))) {
-        downloads.add(s.chapterOf(c), auto: true);
+        final g = s.chapterOf(c);
+        a.readAhead.leave(g.key);
+        downloads.add(g, auto: true);
       }
     };
     downloads
       ..deleted = ((key) => !settings.b('dl.syncDeleted') && shelf.deleted.contains(key))
-      ..onWanted = shelf.wanted
+      ..onWanted = ((key) {
+        shelf.wanted(key);
+        a.readAhead.leave(key);
+      })
       ..readPage = images.readPage;
     extensions.onLetIn = downloads.tryAgain;
     downloads.chaptersToGet = (s) async {
@@ -509,6 +518,9 @@ class App {
   /// of the library with them, and back with them.
   Deletion deleteFiles(Iterable<LibraryItem> items, {List<ShelfEntry> removed = const []}) {
     final left = {for (final e in removed) e.key: e};
+    for (final it in items) {
+      readAhead.leave(it.gallery.key);
+    }
     final d = library.deletions.start(items, onDeleted: (it) {
       if (!(sources[it.gallery.source]?.hasFavorites ?? false)) return;
       // Asked for again meanwhile, it isn't one the user did away with.
@@ -586,6 +598,7 @@ class App {
         if (settings.store case final f?) (tr('your settings'), f),
         (tr('your library and history'), history.db),
         if (downloads.file case final f?) (tr('your download list'), f),
+        (tr('your download list'), readAhead.file),
         (tr('your extensions'), extensions.file),
         (tr('your settings'), earlierSettings.file),
         if (extensions.checksFile case final f?) (tr('your extensions'), f),

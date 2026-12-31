@@ -59,16 +59,24 @@ class ReadingOn {
     return i >= 0 || n == null ? i : list.lastIndexWhere((e) => e.chapter.number == n);
   }
 
+  /// The chapters of [of] to read on into from [chapter], the nearest first.
+  Iterable<ChapterEntry> _from(Gallery of, Gallery chapter, int direction) {
+    // Position among all chapters: the current one may be filtered out by now.
+    final list = chapters.of(of), shown = {for (final e in chapters.shown(of)) e.gallery.key};
+    final i = _at(list, chapter);
+    if (i < 0) return const [];
+    final run = direction > 0 ? list.skip(i + 1) : list.take(i).toList().reversed;
+    return run.where((e) => chapters.readable(e) && shown.contains(e.gallery.key));
+  }
+
+  /// All the chapters after [chapter] to read on into.
+  Future<List<ChapterEntry>> after(Gallery chapter) async => switch (await seriesOf(chapter)) { final of? => [..._from(of, chapter, 1)], null => const [] };
+
   /// The chapter after ([direction] 1) or before (-1) [chapter] among those shown, to read on into.
   Future<Neighbour?> find(Gallery chapter, int direction) async {
     final of = await seriesOf(chapter);
     if (of == null) return null;
-    // Position among all chapters: the current one may be filtered out by now.
-    final list = chapters.of(of), shown = {for (final e in chapters.shown(of)) e.gallery.key};
-    final i = _at(list, chapter);
-    if (i < 0) return null;
-    final run = direction > 0 ? list.skip(i + 1) : list.take(i).toList().reversed;
-    final next = run.where((e) => chapters.readable(e) && shown.contains(e.gallery.key)).firstOrNull;
+    final list = chapters.of(of), i = _at(list, chapter), next = _from(of, chapter, direction).firstOrNull;
     if (next == null) return null;
     final (from, to) = direction > 0 ? (list[i], next) : (next, list[i]);
     return Neighbour(

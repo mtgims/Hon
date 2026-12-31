@@ -103,6 +103,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Time and battery while reading.** Settings › Reader › Always show time and battery puts them at the bottom of the page. A computer without a battery shows the time.
 - **Private reading.** The eye button in History keeps what you read, search and open out of History and the recent lists until Hon closes. What you add or mark as read yourself still counts.
 - **Page look.** While reading, trim a scan's empty borders, or show its pages gray or inverted. Each title keeps its own. Dim pages and warm their colors for all of them.
+- **The next chapters always ready.** Hon can download the next 1 to 10 chapters while you read a title in your library, and delete them once you've read them. It's off until you pick a number in Settings › Downloads.
 
 ### Changed
 - **One kind of menu on computers.** Every list of choices opens at once under what you clicked, and never covers it. One click switches from a menu to another, and the arrow keys and letters work in it.

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../core/deletions.dart';
 import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/library.dart';
@@ -129,6 +130,11 @@ void deleteNow(BuildContext context, List<LibraryItem> items, {List<ShelfEntry> 
       : items.every((i) => i.gallery.chapter.isNotEmpty)
           ? plural(items.length, 'Deleted 1 chapter', 'Deleted {n} chapters')
           : plural(items.length, 'Deleted 1 title', 'Deleted {n} titles');
+  offerUndo(to, d, said);
+}
+
+/// Says what [d] deleted, and offers to undo it for a moment.
+void offerUndo(ScaffoldMessengerState to, Deletion d, String said) {
   showToast(to, said, const Duration(seconds: 6), action: (tr('Undo'), () => d.undo() ? null : showToast(to, tr('Already deleted'), const Duration(seconds: 3))));
   unawaited(d.done.then((failed) {
     if (failed.isEmpty || !to.mounted) return;

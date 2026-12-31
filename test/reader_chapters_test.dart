@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/l10n.dart';
+import 'package:hon/core/library.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/reading_mode.dart';
 import 'package:hon/core/work.dart';
@@ -580,5 +581,33 @@ void main() {
     expect(panel, findsNothing);
     await bars(t);
     expect(find.byTooltip('Chapters'), findsNothing);
+  });
+
+  testWidgets('closed after a chapter Hon kept ready was read, it says the chapter is gone, and Undo brings it back', (t) async {
+    await l.start(t);
+    app.sources['plain'] = site = _Site();
+    app.shelf.add(book);
+    app.settings.set('dl.ahead', '1');
+    app.downloads.setPaused(true);
+    await t.runAsync(() => app.readAhead.fetch(chapter(29)));
+    expect([for (final d in app.downloads.tasks) d.gallery.key], [chapter(30).key]);
+    final saved = LibraryItem(chapter(30), '${app.root}/30', DateTime(2026));
+    app.library.items = [LibraryItem(book, app.root, DateTime(2026), chapters: [saved])];
+    app.library.byKey[chapter(30).key] = saved;
+    fileSizes[AppImage(ImageCacheDisk.pageKey(chapter(30), 3), (_) async => Uri())] = const Size(1000, 1400);
+
+    await t.pumpWidget(const MaterialApp(home: Scaffold()));
+    unawaited(t.state<NavigatorState>(find.byType(Navigator)).push(MaterialPageRoute<void>(builder: (_) => ReaderScreen(chapter(30), start: 3))));
+    await settle(t);
+    expect(find.byType(ReaderScreen), findsOneWidget);
+    t.state<NavigatorState>(find.byType(Navigator)).pop();
+    await settle(t);
+    expect(find.text('Deleted 1 read chapter'), findsOneWidget);
+    expect(app.library.byKey[chapter(30).key], isNull);
+    await t.tap(find.text('Undo'));
+    await settle(t);
+    expect(app.library.byKey[chapter(30).key], saved);
+    await t.pumpWidget(const SizedBox());
+    await t.pump(const Duration(seconds: 20));
   });
 }

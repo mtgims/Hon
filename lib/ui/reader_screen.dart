@@ -25,7 +25,7 @@ import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
 import 'feed.dart' show checkSourceOf, openCheckButton;
-import 'gallery_card.dart' show coverKey, displayTitle, leftAt;
+import 'gallery_card.dart' show coverKey, displayTitle, leftAt, offerUndo;
 import 'settings_screen.dart' show OptList, OptTile, readerActions;
 import 'tokens.dart';
 import 'widgets.dart';
@@ -266,7 +266,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       within: widget.within,
       find: widget.chapters,
       ending: widget.ending,
-      record: app.history.record,
+      record: (g, page, {within, quiet = false}) {
+        app.history.record(g, page, within: within, quiet: quiet);
+        app.readAhead.at(g, page);
+      },
       sizeOf: (c, i) => fileSizes[image(c, i)],
       seen: _pageThere,
       runOn: () => app.settings.b('reader.runOn'))
@@ -367,6 +370,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   /// Readers open now: a next chapter's starts before the last one's goes.
   static int _live = 0;
   ModalRoute<Object?>? _route;
+  ScaffoldMessengerState? _says;
   bool _leaving = false;
   double _dpr = 1;
 
@@ -374,6 +378,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   void didChangeDependencies() {
     super.didChangeDependencies();
     _dpr = MediaQuery.devicePixelRatioOf(context);
+    _says = ScaffoldMessenger.maybeOf(context);
     final r = ModalRoute.of(context);
     if (r == _route) return;
     _route?.animation?.removeStatusListener(_routeMoved);
@@ -468,12 +473,15 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     disposePager();
     glows.dispose();
     // Not under the next chapter's reader, which has its own.
-    if (--_live == 0 && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    final last = --_live == 0, says = _says;
+    if (last && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
     final left = reading;
     scheduleMicrotask(() {
       left.recordWithin();
       app.history.settle();
+      final gone = last ? app.readAhead.closed(left.chapter.gallery.seriesKey) : null;
+      if (gone != null && says != null && says.mounted) offerUndo(says, gone, plural(gone.items.length, 'Deleted 1 read chapter', 'Deleted {n} read chapters'));
     });
     super.dispose();
   }
