@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show RenderMetaData;
 import 'package:flutter/scheduler.dart' show Ticker;
@@ -186,6 +187,10 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
 
   void act(String a);
   void step(int d, {bool held = false});
+
+  /// Several pages at once; from the chapter's first or last page, into the one beside it.
+  void skip(int d);
+  Future<void> _skipChapter(int d);
 
   /// Reading goes on: bars brought up by hand go.
   void _readOn();
@@ -498,7 +503,9 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (mounted && (identical(_wanted, mine) || _wanted is ChapterEntry)) _wanted = null;
   }
 
-  /// To the chapter after ([d] 1) or before (-1), without reading this one to its end.
+  /// To the chapter after ([d] 1) or before (-1), without reading this one to its end. One read to
+  /// its end opens at its start.
+  @override
   Future<void> _skipChapter(int d) async {
     final find = widget.chapters, mine = _wanted = Object();
     if (find == null) return;
@@ -508,7 +515,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (!mounted || !identical(_wanted, mine)) return;
       if (next == null) return toast(context, d > 0 ? tr('No next chapter') : tr('No previous chapter'));
       final c = await next.load();
-      if (mounted && identical(_wanted, mine)) _show(c, next.label, leftAt(c.gallery));
+      if (mounted && identical(_wanted, mine)) _show(c, next.label, app.history.finished(c.gallery) ? chapterStart : leftAt(c.gallery));
     } on Exception catch (e) {
       if (mounted && identical(_wanted, mine)) toast(context, '$e');
     }
@@ -622,6 +629,12 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   }
 
   @override
+  void skip(int d) {
+    if (reading.gap != null || (d > 0 ? page >= count - 1 : page <= 0)) return step(d);
+    jumpTo(page + d * app.settings.i('reader.skip'));
+  }
+
+  @override
   void act(String a) {
     switch (a) {
       case 'next':
@@ -632,6 +645,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         jumpTo(0);
       case 'last':
         jumpTo(count - 1);
+      case 'skipNext':
+        skip(1);
+      case 'skipPrev':
+        skip(-1);
       case 'nextChapter':
         unawaited(_skipChapter(1));
       case 'prevChapter':
@@ -801,8 +818,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
       if (app.settings.keysFor(a).contains(name)) {
         // In right-to-left mode the arrow keys follow the page flow.
         var run = a;
-        if (mode == 'rtl' && name.startsWith('Arrow ')) {
-          run = switch (a) { 'next' when name == 'Arrow Right' => 'prev', 'prev' when name == 'Arrow Left' => 'next', _ => a };
+        if (mode == 'rtl') {
+          const back = {'next': 'prev', 'skipNext': 'skipPrev', 'nextChapter': 'prevChapter'};
+          if (name.endsWith('Arrow Right')) run = back[a] ?? a;
+          if (name.endsWith('Arrow Left')) run = {for (final e in back.entries) e.value: e.key}[a] ?? a;
         }
         final held = e is KeyRepeatEvent;
         if (run == 'next' || run == 'prev') {

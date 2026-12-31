@@ -46,7 +46,7 @@ void main() {
     }
   }
 
-  Future<void> open(WidgetTester t, {int at = 30, int page = 0, Size size = const Size(1400, 860), String layout = 'desktop', String mode = 'ltr', bool beside = true}) async {
+  Future<void> open(WidgetTester t, {int at = 30, int page = 0, Size size = const Size(1400, 860), String layout = 'desktop', String mode = 'ltr', bool beside = true, int pages = 4}) async {
     await l.start(t, layout: layout, size: size);
     app.sources['plain'] = site = _Site();
     app.shelf.add(book);
@@ -54,7 +54,7 @@ void main() {
       ..set('reader.chapters', beside)
       ..pickMode(chapter(at), mode, tall: false);
     addTearDown(() => t.pumpWidget(const SizedBox()));
-    await t.pumpWidget(MaterialApp(home: ReaderScreen(chapter(at), start: page, chapters: app.readingOn.find, ending: app.readingOn.ending)));
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(chapter(at)..pages = pages, start: page, chapters: app.readingOn.find, ending: app.readingOn.ending)));
     await settle(t);
   }
 
@@ -369,6 +369,111 @@ void main() {
     await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
     await settle(t);
     expect(reading(t).chapter, '30');
+  });
+
+  final next = find.byTooltip(RegExp('^Next page')), prev = find.byTooltip(RegExp('^Previous page'));
+  Finder at(int page, int of) => find.bySemanticsLabel('Page $page of $of');
+
+  Future<void> holding(WidgetTester t, LogicalKeyboardKey k, Future<void> Function() what) async {
+    await t.sendKeyDownEvent(k);
+    await what();
+    await t.sendKeyUpEvent(k);
+    await settle(t);
+  }
+
+  for (final mode in ['ltr', 'webtoon']) {
+    testWidgets('Shift skips ten pages, with the buttons and the arrows, and stops at the chapter\'s ends first ($mode)', (t) async {
+      await open(t, beside: false, mode: mode, pages: 24);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+      await settle(t);
+      await holding(t, LogicalKeyboardKey.shiftLeft, () => t.tap(next));
+      expect(at(11, 24), findsOneWidget);
+      expect(find.byTooltip('Back to page 1'), findsOneWidget);
+      await holding(t, LogicalKeyboardKey.shiftLeft, () => t.sendKeyEvent(LogicalKeyboardKey.arrowRight));
+      expect(at(21, 24), findsOneWidget);
+      await holding(t, LogicalKeyboardKey.shiftLeft, () => t.tap(next));
+      expect(at(24, 24), findsOneWidget);
+      await holding(t, LogicalKeyboardKey.shiftLeft, () => t.tap(prev));
+      expect(at(14, 24), findsOneWidget);
+      app.settings.set('reader.skip', 3);
+      await holding(t, LogicalKeyboardKey.shiftLeft, () => t.sendKeyEvent(LogicalKeyboardKey.arrowLeft));
+      expect(at(11, 24), findsOneWidget);
+      expect(app.history.finished(chapter(30)), isFalse);
+    });
+  }
+
+  testWidgets('Ctrl goes a whole chapter, with the buttons and the arrows; one read opens at its start', (t) async {
+    await open(t, beside: false, page: 2);
+    app.history.record(chapter(29), 3);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    expect(app.history.finished(chapter(29)), isTrue);
+    await holding(t, LogicalKeyboardKey.controlLeft, () => t.tap(prev));
+    expect(find.text('Book · Chapter 29'), findsOneWidget);
+    expect(at(1, 4), findsOneWidget);
+    await holding(t, LogicalKeyboardKey.controlLeft, () => t.sendKeyEvent(LogicalKeyboardKey.arrowRight));
+    expect(find.text('Book · Chapter 30'), findsOneWidget);
+    expect(at(3, 4), findsOneWidget, reason: 'where it was left');
+    await t.tap(find.byTooltip('Next chapter'));
+    await settle(t);
+    expect(find.text('Book · Chapter 31'), findsOneWidget);
+    await t.tap(find.byTooltip('Previous chapter'));
+    await settle(t);
+    expect(find.text('Book · Chapter 30'), findsOneWidget);
+  });
+
+  testWidgets('right to left, the buttons and arrows at the left go on', (t) async {
+    await open(t, beside: false, mode: 'rtl', pages: 24);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    final order = [find.byTooltip('Next chapter'), next, prev, find.byTooltip('Previous chapter')];
+    for (var i = 1; i < order.length; i++) {
+      expect(t.getCenter(order[i - 1]).dx, lessThan(t.getCenter(order[i]).dx));
+    }
+    await holding(t, LogicalKeyboardKey.shiftLeft, () => t.sendKeyEvent(LogicalKeyboardKey.arrowLeft));
+    expect(at(11, 24), findsOneWidget);
+    await holding(t, LogicalKeyboardKey.controlLeft, () => t.sendKeyEvent(LogicalKeyboardKey.arrowLeft));
+    expect(find.text('Book · Chapter 31'), findsOneWidget);
+  });
+
+  testWidgets('held down, the button turns page after page until it is let go, and stops at the chapter\'s end', (t) async {
+    await open(t, beside: false, pages: 12);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await settle(t);
+    final was = t.getRect(next);
+    int now() => [for (var i = 1; i <= 12; i++) if (at(i, 12).evaluate().isNotEmpty) i].single;
+    Future<void> hold(int ticks) async {
+      final m = await t.startGesture(t.getCenter(next), kind: PointerDeviceKind.mouse);
+      for (var i = 0; i < ticks; i++) {
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
+        await t.pump(const Duration(milliseconds: 60));
+      }
+      await m.up();
+      await settle(t);
+    }
+
+    await hold(25);
+    final after = now();
+    expect(after, greaterThan(2));
+    expect(after, lessThan(12));
+    await settle(t);
+    expect(now(), after, reason: 'let go');
+    await hold(120);
+    expect(now(), 12);
+    expect(find.text('Book · Chapter 30'), findsOneWidget);
+    expect(t.getRect(next), was, reason: 'the button stays under the pointer');
+  });
+
+  testWidgets('on a phone buttons beside the slider go to the chapters around', (t) async {
+    await open(t, layout: 'touch', size: const Size(320, 640), pages: 24);
+    await t.tapAt(const Offset(160, 320));
+    await settle(t);
+    await t.tap(find.byTooltip('Next chapter'));
+    await settle(t);
+    expect(app.history.of(chapter(31))?.page, 0);
+    await t.tap(find.byTooltip('Previous chapter'));
+    await settle(t);
+    expect(find.text('Book · Chapter 30'), findsOneWidget);
   });
 
   testWidgets('in Spanish the space bar and keys with Shift do what they do in English', (t) async {

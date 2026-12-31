@@ -176,12 +176,14 @@ mixin _ReaderBars on _ReaderBase {
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       island(
                         Row(children: [
+                          if (_ofSeries) _chapterButton(-_right),
                           ..._jumpBack(context),
                           Expanded(child: _slider(apple: true)),
                           // Not muted: under the glass a light page leaves grey too faint.
                           Text(tr('Page {at} of {n}', {'at': shown + 1, 'n': count}), style: text.labelMedium),
+                          if (_ofSeries) _chapterButton(_right),
                         ]),
-                        padding: const EdgeInsets.fromLTRB(8, 0, 18, 0),
+                        padding: _ofSeries ? const EdgeInsets.symmetric(horizontal: 4) : const EdgeInsets.fromLTRB(8, 0, 18, 0),
                       ),
                       const SizedBox(height: 8),
                       Row(children: [
@@ -233,12 +235,14 @@ mixin _ReaderBars on _ReaderBase {
               Directionality(
                 textDirection: mode == 'rtl' ? TextDirection.rtl : TextDirection.ltr,
                 child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                  padding: EdgeInsets.fromLTRB(_ofSeries ? 4 : 16, 4, _ofSeries ? 4 : 16, 0),
                   child: Row(children: [
+                    if (_ofSeries) _chapterButton(-1),
                     ..._jumpBack(context),
                     SizedBox(width: 34, child: Text('${shown + 1}', textAlign: TextAlign.center, style: const TextStyle(fontWeight: FontWeight.w700))),
                     Expanded(child: _slider()),
                     SizedBox(width: 34, child: Text('$count', textAlign: TextAlign.center, style: TextStyle(color: p.muted))),
+                    if (_ofSeries) _chapterButton(1),
                   ]),
                 ),
               ),
@@ -311,9 +315,15 @@ mixin _ReaderBars on _ReaderBase {
           top: false,
           child: Row(children: [
             const SizedBox(width: 8),
-            IconButton(tooltip: tr('Previous'), icon: const Icon(Icons.chevron_left), onPressed: () => step(mode == 'rtl' ? 1 : -1)),
-            Text('${_shownPage + 1} / $count', style: const TextStyle(fontWeight: FontWeight.w600)),
-            IconButton(tooltip: tr('Next'), icon: const Icon(Icons.chevron_right), onPressed: () => step(mode == 'rtl' ? -1 : 1)),
+            if (_ofSeries) _chapterButton(-_right),
+            _turnButton(-_right),
+            // As wide as its last page's number, so the buttons after it stay put.
+            ConstrainedBox(
+              constraints: BoxConstraints(minWidth: measureText(context, '$count / $count', _number, maxLines: 1).width),
+              child: Text('${_shownPage + 1} / $count', textAlign: TextAlign.center, style: _number),
+            ),
+            _turnButton(_right),
+            if (_ofSeries) _chapterButton(_right),
             ..._jumpBack(context),
             Expanded(child: _slider()),
           ]),
@@ -321,6 +331,34 @@ mixin _ReaderBars on _ReaderBase {
       ),
     ])),
       ];
+  }
+
+  static const _number = TextStyle(fontWeight: FontWeight.w600);
+
+  /// Which way the buttons at the right go.
+  int get _right => mode == 'rtl' ? -1 : 1;
+
+  Widget _chapterButton(int d) => IconButton(
+      tooltip: d > 0 ? tr('Next chapter') : tr('Previous chapter'),
+      icon: Icon(d == _right ? Icons.skip_next : Icons.skip_previous),
+      onPressed: () => unawaited(_skipChapter(d)));
+
+  Widget _turnButton(int d) {
+    final jump = defaultTargetPlatform == TargetPlatform.macOS ? 'Cmd' : chordLabel('Ctrl');
+    final more = [
+      tr('{key}: {n} pages', {'key': tr('Shift'), 'n': app.settings.i('reader.skip')}),
+      if (_ofSeries) tr('{key}: chapter', {'key': jump}),
+    ];
+    return HeldButton(
+      tooltip: '${d > 0 ? tr('Next page') : tr('Previous page')}\n${more.join(' · ')}',
+      icon: Icon(d == _right ? Icons.chevron_right : Icons.chevron_left),
+      onPressed: () {
+        final keys = HardwareKeyboard.instance;
+        if (_ofSeries && (keys.isControlPressed || keys.isMetaPressed)) return unawaited(_skipChapter(d));
+        keys.isShiftPressed ? skip(d) : step(d);
+      },
+      onHeld: () => step(d, held: true),
+    );
   }
 
   /// The way back and the chapter list: in the same place with the list open, kept open or closed.
@@ -361,4 +399,44 @@ mixin _ReaderBars on _ReaderBase {
         ),
       );
 
+}
+
+/// A button that does more while it's held down.
+class HeldButton extends StatefulWidget {
+  const HeldButton({super.key, required this.tooltip, required this.icon, required this.onPressed, required this.onHeld});
+  final String tooltip;
+  final Widget icon;
+
+  /// [onHeld]: over and over, until it's let go.
+  final VoidCallback onPressed, onHeld;
+
+  @override
+  State<HeldButton> createState() => _HeldButtonState();
+}
+
+class _HeldButtonState extends State<HeldButton> {
+  Timer? _again;
+
+  void _stop([PointerEvent? _]) => _again?.cancel();
+
+  @override
+  void dispose() {
+    _stop();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Listener(
+        onPointerUp: _stop,
+        onPointerCancel: _stop,
+        child: IconButton(
+          tooltip: widget.tooltip,
+          icon: widget.icon,
+          onPressed: widget.onPressed,
+          onLongPress: () {
+            _stop();
+            _again = Timer.periodic(const Duration(milliseconds: 50), (_) => widget.onHeld());
+          },
+        ),
+      );
 }

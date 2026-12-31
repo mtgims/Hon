@@ -348,7 +348,7 @@ String _card(String k) => switch (k) {
       _ when k.startsWith('grid.badge') || k == 'grid.hideSaved' || k == 'grid.hover' || k == 'grid.longPress' => trKey('Badges and actions'),
       _ when k.startsWith('grid.title') => trKey('Titles'),
       _ when k.startsWith('grid.') => trKey('Layout'),
-      _ when k.startsWith('reader.tap') || k == 'reader.wholePage' || k == 'reader.keepZoom' || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.barsGo' || k == 'reader.hidePointer' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
+      _ when k.startsWith('reader.tap') || k == 'reader.wholePage' || k == 'reader.keepZoom' || k == 'reader.wheel' || k == 'reader.hoverMenu' || k == 'reader.barsGo' || k == 'reader.skip' || k == 'reader.hidePointer' || k == 'reader.doubleTapZoom' || k == 'reader.fastTaps' || k == 'reader.volumeKeys' => trKey('Mouse and touch'),
       'reader.mode' || 'reader.modeManga' || 'reader.mangaKinds' || 'reader.modeStrip' || 'reader.stripKinds' || 'reader.double' || 'reader.coverAlone' || 'reader.fit' => trKey('Pages'),
       _ when k.startsWith('reader.') => trKey('Behavior'),
       'dl.dir' || 'dl.format' || 'dl.folder' || 'dl.chapter' || 'dl.file' => trKey('Files'),
@@ -1136,6 +1136,7 @@ class NavPage extends StatelessWidget {
 
 Map<String, String> get readerActions => {
   'next': tr('Next page'), 'prev': tr('Previous page'), 'first': tr('First page'), 'last': tr('Last page'),
+  'skipNext': tr('Skip pages ahead'), 'skipPrev': tr('Skip pages back'),
   'pageMenu': tr('Page menu'), 'nextChapter': tr('Next chapter'), 'prevChapter': tr('Previous chapter'),
   'menu': tr('Show or hide the bars'), 'auto': tr('Auto-advance'), 'mode': tr('Change reading mode'),
   'fullscreen': tr('Full screen'), 'close': tr('Close reader'),
