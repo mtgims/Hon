@@ -14,14 +14,15 @@ typedef PageCookie = ({String name, String value, String domain, String path});
 typedef SignedIn = Map<String, List<Map<String, Object?>>>;
 
 /// Web views don't say when a cookie expires, so it is kept [passKept] like pasted ones.
-Map<String, Object?> jarCookie(PageCookie c, String host) {
+/// Sent over HTTPS only, unless [secure] is off, for a check of a site that has none.
+Map<String, Object?> jarCookie(PageCookie c, String host, {bool secure = true}) {
   final domain = c.domain.replaceFirst(RegExp(r'^\.'), '').toLowerCase();
   return {
     'name': c.name,
     'value': c.value,
     'domain': domain.isEmpty || !(host == domain || host.endsWith('.$domain')) ? host : domain,
     'path': c.path.startsWith('/') ? c.path : '/',
-    'secure': true,
+    'secure': secure,
     'maxAge': passKept.inSeconds,
   };
 }
@@ -176,7 +177,7 @@ class BrowserChecks {
           ? null
           : page.userAgent().then((ua) => ua == null || ua.isEmpty
               ? null
-              : (cookies: [for (final c in now) if (c.name.isNotEmpty) jarCookie(c, url.host)], userAgent: ua)));
+              : (cookies: [for (final c in now) if (c.name.isNotEmpty) jarCookie(c, url.host, secure: !url.isScheme('http'))], userAgent: ua)));
     }
 
     final until = Awake.timer(timeout, () => finish(null));

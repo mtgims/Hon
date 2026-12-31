@@ -813,6 +813,7 @@ var extension = {
     PageCookie c(String domain, {String path = '/'}) => (name: 'sid', value: 'v', domain: domain, path: path);
     expect(jarCookie(c('.example.com'), 'example.com'),
         {'name': 'sid', 'value': 'v', 'domain': 'example.com', 'path': '/', 'secure': true, 'maxAge': 365 * 86400});
+    expect(jarCookie(c(''), 'example.com', secure: false)['secure'], isFalse);
     // A parent domain is kept; anything else falls back to the host.
     expect(jarCookie(c('.example.com'), 'm.example.com')['domain'], 'example.com');
     expect(jarCookie(c('other.org'), 'example.com')['domain'], 'example.com');

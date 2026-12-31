@@ -141,6 +141,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 
+- A browser check passed for a site without HTTPS is no longer asked for again and again.
 - A title no longer has one cover in the Library's list and another where it's drawn large.
 - In a computer's menus the highlight goes when the pointer leaves, and rows no longer keep space for icons they don't have.
 - Downloading a chapter you've just read online uses the pages Hon already has instead of fetching them from the site again.

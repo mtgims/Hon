@@ -103,6 +103,24 @@ void main() {
   }, skip: !desktop);
   }
 
+  testWidgets('a pass is kept to HTTPS, except from a site that has none, and a sign-in always', (t) async {
+    final context = await start(t);
+    cookies = [{'name': 'cf_clearance', 'value': 'ok', 'domain': 'example.test', 'path': '/'}];
+    for (final scheme in ['https', 'http']) {
+      final web = DeviceWebPages(() => context), url = Uri.parse('$scheme://example.test/');
+      final pass = web.showCheck(name: 'Example', url: url);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpAndSettle();
+      expect((await pass)!.cookies.single['secure'], scheme == 'https');
+      final signedIn = web.signIn(name: 'Example', start: url, hosts: ['example.test'], needed: ['cf_clearance']);
+      await t.pumpAndSettle();
+      await t.pump(const Duration(seconds: 2));
+      await t.pumpAndSettle();
+      expect((await signedIn)!['example.test']!.single['secure'], isTrue);
+    }
+  }, skip: !desktop);
+
   testWidgets('closing the window cancels', (t) async {
     final context = await start(t);
     var done = false;

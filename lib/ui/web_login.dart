@@ -185,7 +185,7 @@ class _WebLoginPageState extends State<_WebLoginPage> {
         for (final h in widget.hosts)
           h: [
             for (final c in await web.cookies(Uri.parse('https://$h/')))
-              if (c.name.isNotEmpty) jarCookie(c, h),
+              if (c.name.isNotEmpty) jarCookie(c, h, secure: !(widget.check && widget.start.isScheme('http'))),
           ],
       };
 
