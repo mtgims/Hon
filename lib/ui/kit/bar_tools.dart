@@ -27,7 +27,10 @@ IconData moreIcon(BuildContext context) => iosStyle(context) ? Icons.more_horiz 
 /// page has been scrolled.
 class EdgeFade extends StatefulWidget {
   final Widget child;
-  const EdgeFade({super.key, required this.child});
+
+  /// How far the list scrolls before anything of it passes under the bar, 0 when not given.
+  final ValueGetter<double>? from;
+  const EdgeFade({super.key, this.from, required this.child});
   @override
   State<EdgeFade> createState() => _EdgeFadeState();
 }
@@ -41,7 +44,7 @@ class _EdgeFadeState extends State<EdgeFade> {
     return NotificationListener<ScrollUpdateNotification>(
       onNotification: (n) {
         // Lists inside a page view report from one level down; swiping to another page starts over.
-        final on = n.metrics.axis == Axis.vertical ? n.metrics.pixels > 0 : false;
+        final on = n.metrics.axis == Axis.vertical ? n.metrics.pixels > (widget.from?.call() ?? 0) : false;
         if (on != _on && (n.metrics.axis == Axis.vertical || !on)) setState(() => _on = on);
         return false;
       },

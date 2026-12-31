@@ -25,6 +25,12 @@ class Pane extends StatelessWidget {
   /// Desktop: over what the page draws behind it, without a colour or a line of its own.
   final bool clear;
 
+  /// On touch, drawn on the page's colour, behind its bar and what it holds.
+  final Widget? behind;
+
+  /// See [EdgeFade.from].
+  final ValueGetter<double>? fadeFrom;
+
   /// How much of a desktop bar its buttons may take, without a [fab] beside them.
   static const actionsShare = .65;
   const Pane(
@@ -40,7 +46,9 @@ class Pane extends StatelessWidget {
       this.compact = const [],
       this.search,
       this.heading,
-      this.clear = false});
+      this.clear = false,
+      this.behind,
+      this.fadeFrom});
 
   String _mode(BuildContext context) {
     if (isDesktop(context)) return 'desktop';
@@ -65,6 +73,13 @@ class Pane extends StatelessWidget {
                   : _Linked(header: header!, builder: (c, link) => _build(c, width, link)))))));
 
   Widget _build(BuildContext context, double width, _Link? link) {
+    final page = _page(context, width, link);
+    if (behind == null || isDesktop(context)) return page;
+    return ColoredBox(color: Theme.of(context).scaffoldBackgroundColor, child: Stack(fit: StackFit.expand, children: [behind!, page]));
+  }
+
+  Widget _page(BuildContext context, double width, _Link? link) {
+    final under = behind == null ? null : Colors.transparent;
     final p = Palette(context), text = Theme.of(context).textTheme;
     final toolbar = link == null ? this.toolbar : null;
     final body = link == null ? this.body : link.wrap(this.body);
@@ -78,6 +93,7 @@ class Pane extends StatelessWidget {
     // the compact bar.
     if (isTablet(context) && onBack == null && !hasPageBelow(context)) {
       return Scaffold(
+        backgroundColor: under,
         floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: SafeArea(
           bottom: false,
@@ -96,7 +112,7 @@ class Pane extends StatelessWidget {
               ]),
             )),
             if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(24, 4, 24, 10), child: SizedBox(width: double.infinity, child: toolbar)),
-            Expanded(child: ios ? EdgeFade(child: body) : body),
+            Expanded(child: ios ? EdgeFade(from: fadeFrom, child: body) : body),
           ]),
         ),
       );
@@ -114,12 +130,15 @@ class Pane extends StatelessWidget {
           body: body,
           fab: fab,
           link: link,
-          search: search);
+          search: search,
+          background: under,
+          fadeFrom: fadeFrom);
     }
     if (!isDesktop(context)) {
       // iOS: the back chevron in a glass circle, the actions in a glass capsule.
       final back = onBack != null || (ios && hasPageBelow(context));
       final bar = AppBar(
+          backgroundColor: under,
           leading: !back ? null : glassBack(context, onPressed: onBack) ?? BackButton(onPressed: onBack),
           leadingWidth: ios ? Glass.leadingWidth : null,
           toolbarHeight: ios ? Glass.bar + 4 : null,
@@ -134,6 +153,7 @@ class Pane extends StatelessWidget {
           actions: ios ? [barActions(context, actions), const SizedBox(width: Glass.margin)] : [...actions, const SizedBox(width: 4)],
         );
       return Scaffold(
+        backgroundColor: under,
         appBar: search == null
             ? bar
             : PreferredSize(
@@ -149,7 +169,7 @@ class Pane extends StatelessWidget {
         floatingActionButton: fab == null ? null : UncoveredBottom(child: fab!),
         body: Column(children: [
           if (toolbar != null) Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: toolbar)),
-          Expanded(child: ios ? EdgeFade(child: body) : body),
+          Expanded(child: ios ? EdgeFade(from: fadeFrom, child: body) : body),
         ]),
       );
     }
@@ -233,7 +253,9 @@ class _LargeTitle extends StatefulWidget {
   /// In the bar beside the buttons, see [titleInBar].
   final bool inline;
   const _LargeTitle(
-      {this.inline = false, this.heading, required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search});
+      {this.inline = false, this.heading, required this.title, this.subtitle, required this.actions, this.leading, this.toolbar, required this.body, this.fab, this.link, this.search, this.background, this.fadeFrom});
+  final Color? background;
+  final ValueGetter<double>? fadeFrom;
   @override
   State<_LargeTitle> createState() => _LargeTitleState();
 }
@@ -264,6 +286,7 @@ class _LargeTitleState extends State<_LargeTitle> {
       middleSpacing: 8,
     );
     return Scaffold(
+      backgroundColor: widget.background,
       floatingActionButton: widget.fab == null ? null : UncoveredBottom(child: widget.fab!),
       body: SafeArea(
         bottom: false,
@@ -308,6 +331,7 @@ class _LargeTitleState extends State<_LargeTitle> {
             Padding(padding: const EdgeInsets.fromLTRB(16, 4, 16, 10), child: SizedBox(width: double.infinity, child: widget.toolbar)),
           Expanded(
             child: EdgeFade(
+            from: widget.fadeFrom,
             child: link != null
                 ? widget.body
                 : NotificationListener<ScrollUpdateNotification>(

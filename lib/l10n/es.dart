@@ -287,6 +287,7 @@ const es419 = <String, Object>{
   '{chapter}, page {page} of {pages}': '{chapter}, página {page} de {pages}',
   '{chapter}, page {page}': '{chapter}, página {page}',
   'Books you’re reading': 'Lo que estás leyendo',
+  'Blurred cover behind the large covers': 'Portada difuminada detrás de las portadas grandes',
   'Large covers open or close fully': 'Las portadas grandes se abren o cierran del todo',
   'Large covers': 'Portadas grandes',
   'One line': 'Una línea',

@@ -12,6 +12,7 @@ import '../core/l10n.dart';
 import '../core/shelf.dart';
 import 'beside.dart';
 import 'chapters.dart';
+import 'cover_behind.dart';
 import 'gallery_card.dart';
 import 'kit/kit.dart';
 import 'picked_series.dart';
@@ -116,28 +117,23 @@ class _CategoryLineState extends State<CategoryLine> {
         IconButton(tooltip: tr('New category'), icon: const Icon(Icons.add), color: p.muted, onPressed: widget.onAdd),
       ]),
     );
-    final page = desk ? p.page : Theme.of(context).scaffoldBackgroundColor;
-    Widget fade(bool start) => PositionedDirectional(
-          start: start ? 0 : null,
-          end: start ? null : 0,
-          top: 0,
-          bottom: 0,
-          width: 24,
-          child: IgnorePointer(
-            child: DecoratedBox(
-                decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                        begin: start ? AlignmentDirectional.centerEnd : AlignmentDirectional.centerStart,
-                        end: start ? AlignmentDirectional.centerStart : AlignmentDirectional.centerEnd,
-                        colors: [page.withValues(alpha: 0), page]))),
-          ),
-        );
     // Names go on past the edge they fade at.
-    return Stack(alignment: AlignmentDirectional.centerStart, children: [
-      line,
-      ListenableBuilder(listenable: _scroll, builder: (_, _) => _scroll.hasClients && _scroll.offset > 1 ? fade(true) : const SizedBox.shrink()),
-      fade(false),
-    ]);
+    return ListenableBuilder(
+      listenable: _scroll,
+      child: line,
+      builder: (context, child) => ShaderMask(
+        blendMode: BlendMode.dstIn,
+        shaderCallback: (r) {
+          final edge = math.min(.5, 24 / math.max(1, r.width)), more = _scroll.hasClients && _scroll.offset > 1;
+          return LinearGradient(
+              begin: AlignmentDirectional.centerStart,
+              end: AlignmentDirectional.centerEnd,
+              stops: [0, edge, 1 - edge, 1],
+              colors: [more ? Colors.transparent : Colors.black, Colors.black, Colors.black, Colors.transparent]).createShader(r, textDirection: Directionality.of(context));
+        },
+        child: child,
+      ),
+    );
   }
 }
 
@@ -152,12 +148,13 @@ typedef _Ends = ({double whole, double line});
 /// a slim line that stays; a desktop has only that line. They slide away under the bar while [hidden], and back. [room] is the
 /// size of the page's list, [scroll] its position.
 class LibraryTop extends StatefulWidget {
-  const LibraryTop({super.key, required this.category, required this.books, required this.room, required this.grid, this.scroll, this.hidden = false});
+  const LibraryTop({super.key, required this.category, required this.books, required this.room, required this.grid, this.scroll, this.behind, this.hidden = false});
   final String category;
   final List<LibraryRow> books;
   final Size room;
   final Widget Function(List<Widget> top, Widget? end, ScrollPhysics? physics) grid;
   final ScrollController? scroll;
+  final CoversBehind? behind;
   final bool hidden;
   @override
   State<LibraryTop> createState() => _LibraryTopState();
@@ -193,6 +190,7 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     _was = _shown.value;
+    _at.addListener(_tell);
   }
 
   @override
@@ -274,8 +272,31 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     return _pages = PageController(initialPage: first, viewportFraction: share);
   }
 
+  /// What of the large covers is left, 1 with them whole.
+  double get left {
+    final px = widget.scroll;
+    if (!mounted || _shrinks <= 0 || px == null || !px.hasClients) return 0;
+    return (1 - (px.offset - _above) / _shrinks).clamp(0.0, 1.0) * _shown.value;
+  }
+
+  double _coversEnd = 0;
+
+  /// After the frame, as the page may be building.
+  void _tell() {
+    final behind = widget.behind;
+    if (behind == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final sliver = _header.currentContext?.findRenderObject();
+      if (sliver is RenderSliver) _above = sliver.constraints.precedingScrollExtent;
+      final on = _count > 0 && _coversEnd > 0 && app.settings.b('lib.behind');
+      behind._set(this, on ? _book(_at.value) : null, widget.room.height, _above + _coversEnd);
+    });
+  }
+
   @override
   void dispose() {
+    if (widget.behind case final b?) WidgetsBinding.instance.addPostFrameCallback((_) => b._set(this, null, 0, 0));
     _shown.dispose();
     _slide.dispose();
     _pages?.dispose();
@@ -297,11 +318,15 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
 
   // Always one sliver, so the grid under it isn't made again when the covers come or go.
   @override
-  Widget build(BuildContext context) => Listener(
+  Widget build(BuildContext context) {
+    if (_count == 0) _coversEnd = 0;
+    _tell();
+    return Listener(
         onPointerDown: (_) => _byFinger = true,
         onPointerSignal: (_) => _byFinger = false,
         child: widget.grid([_count == 0 ? const SliverToBoxAdapter() : _top(context)], _ShrinkRoom(_ends), _physics),
       );
+  }
 
   Widget _top(BuildContext context) {
     final look = _look(context);
@@ -337,6 +362,7 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
     );
     _full = shape.full;
     _shrinks = shape.full - shape.slim;
+    _coversEnd = look == null ? 0 : _Shape.above + cover;
 
     Widget now(Widget Function(BuildContext context, LibraryRow row) build) => ValueListenableBuilder<int>(
         valueListenable: _at, builder: (_, i, _) => CoverAccent(_book(i).title.gallery, item: _book(i).title.item, child: Builder(builder: (c) => build(c, _book(i)))));
@@ -363,7 +389,7 @@ class _LibraryTopState extends State<LibraryTop> with SingleTickerProviderStateM
             );
           }),
         ),
-        look == null ? const SizedBox() : now((_, _) => const _Glow()),
+        look == null ? const SizedBox() : app.settings.b('lib.behind') ? const SizedBox() : now((_, _) => const _Glow()),
         look == null
             ? const SizedBox()
             : _Covers(
@@ -517,6 +543,140 @@ class _BigCover extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What [LibraryTop] tells the page it's on, which draws the middle cover behind its bar too.
+class CoversBehind extends ChangeNotifier {
+  LibraryRow? _row;
+
+  /// The list's height, and how far down it the covers go.
+  double _room = 0, _bottom = 0;
+  _LibraryTopState? _from;
+  bool _gone = false;
+
+  /// How far the list scrolls before the covers are gone.
+  double get until => _row == null ? 0 : _from!._ends()?.line ?? 0;
+
+  @override
+  void dispose() {
+    _gone = true;
+    super.dispose();
+  }
+
+  void _set(_LibraryTopState from, LibraryRow? row, double room, double bottom) {
+    if (_gone || row == null && _from != from) return;
+    if (row?.title == _row?.title && room == _room && bottom == _bottom && _from == from) return;
+    _from = from;
+    _row = row;
+    if (row != null) {
+      _room = room;
+      _bottom = bottom;
+    }
+    notifyListeners();
+  }
+}
+
+/// The middle cover, blurred, behind the covers and the bar over them. It goes up with them.
+class CoverBehind extends StatefulWidget {
+  const CoverBehind(this.covers, {super.key, required this.scroll});
+  final CoversBehind covers;
+  final ScrollController scroll;
+  @override
+  State<CoverBehind> createState() => _CoverBehindState();
+}
+
+class _CoverBehindState extends State<CoverBehind> {
+  /// Still the last one while it fades.
+  LibraryRow? _row;
+
+  /// Small, as the blur hides what more would add: it's drawn larger as a picture.
+  static const _width = 120.0;
+
+  @override
+  Widget build(BuildContext context) => IgnorePointer(
+        child: ExcludeSemantics(
+          child: LayoutBuilder(
+            builder: (context, box) => ListenableBuilder(
+              listenable: widget.covers,
+              builder: (context, _) {
+                final c = widget.covers, row = _row = c._row ?? _row;
+                if (row == null) return const SizedBox();
+                final page = Theme.of(context).scaffoldBackgroundColor, t = row.title;
+                final height = box.maxHeight - c._room + c._bottom;
+                return Flow(
+                  delegate: _GoesUp(c._from!, Listenable.merge([widget.scroll, c._from!._slide]), height),
+                  children: [
+                    AnimatedOpacity(
+                      opacity: c._row == null ? 0 : 1,
+                      duration: Motion.of(Motion.slow),
+                      child: CoverLayers(
+                        of: t.key,
+                        child: FittedBox(
+                          fit: BoxFit.fill,
+                          child: SizedBox(
+                            width: _width,
+                            height: _width * height / box.maxWidth,
+                            child: KeptPicture(
+                              child: ClipRect(
+                                child: Stack(fit: StackFit.expand, children: [
+                                  // Short of the end, where the page's colour doesn't cover the last row whole.
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 1),
+                                    child: ClipRect(
+                                      child: Transform.scale(
+                                        scale: 1.25,
+                                        child: ImageFiltered(
+                                          imageFilter: ImageFilter.blur(sigmaX: 7, sigmaY: 7, tileMode: TileMode.decal),
+                                          child: GalleryCover(t.gallery, item: t.item, width: _width),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  DecoratedBox(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                          begin: Alignment.topCenter,
+                                          end: Alignment.bottomCenter,
+                                          stops: const [0, .6, 1],
+                                          colors: [page.withValues(alpha: .6), page.withValues(alpha: .6), page]),
+                                    ),
+                                  ),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      );
+}
+
+/// Lower as the covers shrink, and gone with them.
+class _GoesUp extends FlowDelegate {
+  _GoesUp(this.top, Listenable moves, this.height) : super(repaint: moves);
+  final _LibraryTopState top;
+  final double height;
+
+  @override
+  BoxConstraints getConstraintsForChild(int i, BoxConstraints constraints) => BoxConstraints.tightFor(width: constraints.maxWidth, height: height);
+
+  @override
+  void paintChildren(FlowPaintingContext context) {
+    final left = top.left;
+    if (left > 0) context.paintChild(0, transform: Matrix4.diagonal3Values(1, left, 1));
+  }
+
+  @override
+  bool shouldRelayout(_GoesUp old) => old.height != height;
+
+  @override
+  bool shouldRepaint(_GoesUp old) => old.top != top;
 }
 
 /// The middle cover's colour behind the covers.

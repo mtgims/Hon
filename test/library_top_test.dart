@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
 import 'package:hon/main.dart';
+import 'package:hon/ui/cover_behind.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/gallery_card.dart';
 import 'package:hon/ui/kit/kit.dart';
@@ -273,8 +274,46 @@ void main() {
     expect(list(t).pixels, let);
   });
 
+  testWidgets('the middle cover is behind the page, from the top of the screen, and gone with the covers', (t) async {
+    await open(t, 3);
+    final behind = find.descendant(of: find.byType(CoverBehind), matching: find.byType(GalleryCover));
+    String title() => t.widget<GalleryCover>(behind).g.title;
+    Rect at() => t.getRect(find.descendant(of: find.byType(CoverBehind), matching: find.byType(CoverLayers)));
+    expect(title(), 'Book 3');
+    expect(at().top, 0);
+    expect(at().bottom, closeTo(t.getRect(covers).bottom, 1));
+    final whole = at().height;
+    list(t).jumpTo(150);
+    await t.pump();
+    expect(at().top, 0);
+    expect(at().height, inExclusiveRange(1, whole - 50));
+    list(t).jumpTo(0);
+    await t.pump();
+
+    await t.fling(covers, const Offset(-300, 0), 1000);
+    await t.pumpAndSettle();
+    expect(title(), 'Book 2');
+    app.settings.set('lib.behind', false);
+    await t.pumpAndSettle();
+    expect(t.widget<AnimatedOpacity>(find.descendant(of: find.byType(CoverBehind), matching: find.byType(AnimatedOpacity))).opacity, 0);
+    expect(find.byWidgetPredicate((w) => w.runtimeType.toString() == '_Glow'), findsOneWidget);
+  });
+
+  testWidgets('in the iOS style nothing fades under the bar until titles pass there', (t) async {
+    await open(t, 3, style: 'ios', size: const Size(390, 844));
+    double fade() => t.widget<AnimatedOpacity>(find.descendant(of: find.byType(EdgeFade), matching: find.byType(AnimatedOpacity)).last).opacity;
+    list(t).jumpTo(150);
+    await t.pumpAndSettle();
+    expect(fade(), 0);
+    list(t).jumpTo(900);
+    await t.pumpAndSettle();
+    expect(fade(), 1);
+  });
+
   testWidgets('scrolling leaves no edge in the colour behind the covers', (t) async {
     await open(t, 1);
+    app.settings.set('lib.behind', false);
+    await t.pumpAndSettle();
     final at = list(t);
     for (final px in [100.0, 200.0, 300.0]) {
       at.jumpTo(px);

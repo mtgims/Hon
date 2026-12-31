@@ -91,6 +91,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   final _swipe = CategorySwipe(), _categories = GlobalKey<_SwipeCategoriesState>();
   final _scroll = ScrollController();
+  final _behind = CoversBehind();
   late final _pick = Pick(onClick: () => _showOptions(false));
 
   /// Filter, sort and display beside the list, in the picked title's place.
@@ -118,6 +119,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
     _swipe.dispose();
     _pick.dispose();
     _scroll.dispose();
+    _behind.dispose();
     _search.dispose();
     _text.dispose();
     super.dispose();
@@ -365,11 +367,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
                 end: end,
                 physics: physics,
                 rowHeight: columns == null ? null : ListColumns.height(context));
-            final covers = LibraryTop(category: c.id, books: beside ? const [] : books, room: room, scroll: _scroll, hidden: searching, grid: list);
+            final covers = LibraryTop(category: c.id, books: beside ? const [] : books, room: room, scroll: _scroll, behind: _behind, hidden: searching, grid: list);
             return head == null ? covers : Column(children: [head, Expanded(child: covers)]);
           }
           final page = Pane(
             clear: beside,
+            behind: saved ? null : CoverBehind(_behind, scroll: _scroll),
+            fadeFrom: () => _behind.until,
             title: saved ? tr('Downloads') : desk && c.id != Shelf.allId ? c.name : tr('Library'),
             heading: inBar ? const DownloadsHeading() : heading,
             subtitle: heading == null ? count : null,

@@ -7,10 +7,11 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/l10n.dart';
+import 'cover_behind.dart';
 import 'gallery_card.dart' show blurredCover;
 import 'kit/kit.dart';
 import 'tokens.dart';
-import 'widgets.dart' show CoverSettled, Watch;
+import 'widgets.dart' show Watch;
 
 /// The title a wide desktop page shows beside its list. Cards tell it what's clicked and follow it
 /// for their outline, like a [Selection].
@@ -156,56 +157,10 @@ class Beside extends StatelessWidget {
       );
 }
 
-/// The picked title's cover, blurred. Another title's comes in over the one before, once it has
-/// something to show.
-class _Backdrop extends StatefulWidget {
+/// The picked title's cover, blurred.
+class _Backdrop extends StatelessWidget {
   const _Backdrop(this.at);
   final Picked at;
-  @override
-  State<_Backdrop> createState() => _BackdropState();
-}
-
-class _Layer {
-  _Layer(this.at, TickerProvider vsync) : shown = AnimationController(vsync: vsync);
-  final key = GlobalKey();
-  Picked at;
-  final AnimationController shown;
-}
-
-class _BackdropState extends State<_Backdrop> with TickerProviderStateMixin {
-  /// The last is the picked title's; each hides those before it once it's all there.
-  late final _layers = [_Layer(widget.at, this)];
-
-  @override
-  void didUpdateWidget(_Backdrop old) {
-    super.didUpdateWidget(old);
-    if (_layers.last.at.key != widget.at.key) {
-      _drop(_layers.where((l) => l.shown.value == 0).toList());
-      if (_layers.lastOrNull?.at.key != widget.at.key) _layers.add(_Layer(widget.at, this));
-    }
-    _layers.last.at = widget.at;
-  }
-
-  void _drop(List<_Layer> gone) {
-    for (final l in gone) {
-      _layers.remove(l);
-      l.shown.dispose();
-    }
-  }
-
-  void _show(_Layer l) {
-    if (!_layers.contains(l) || l.shown.value > 0 || l.shown.isAnimating) return;
-    l.shown.duration = Motion.of(Motion.slow);
-    l.shown.forward().then((_) {
-      if (mounted && _layers.contains(l)) setState(() => _drop(_layers.sublist(0, _layers.indexOf(l))));
-    });
-  }
-
-  @override
-  void dispose() {
-    _drop([..._layers]);
-    super.dispose();
-  }
 
   @override
   Widget build(BuildContext context) => Watch(on: [app.settings.part('grid.aspect')], builder: (context, _) => _build(context));
@@ -225,20 +180,10 @@ class _BackdropState extends State<_Backdrop> with TickerProviderStateMixin {
                 scale: 1.25,
                 child: ImageFiltered(
                   imageFilter: ImageFilter.blur(sigmaX: 36, sigmaY: 36, tileMode: TileMode.decal),
-                  child: Stack(fit: StackFit.expand, children: [
-                    for (final l in _layers)
-                      NotificationListener<CoverSettled>(
-                        key: l.key,
-                        onNotification: (_) {
-                          _show(l);
-                          return true;
-                        },
-                        child: FadeTransition(
-                          opacity: l.shown,
-                          child: FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox.fromSize(size: small, child: l.at.cover(width))),
-                        ),
-                      ),
-                  ]),
+                  child: CoverLayers(
+                    of: at.key,
+                    child: FittedBox(fit: BoxFit.cover, clipBehavior: Clip.hardEdge, child: SizedBox.fromSize(size: small, child: at.cover(width))),
+                  ),
                 ),
               ),
             ),
