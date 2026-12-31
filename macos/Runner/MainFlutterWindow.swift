@@ -14,6 +14,7 @@ class MainFlutterWindow: NSWindow {
     RegisterGeneratedPlugins(registry: flutterViewController)
     HonLinks.attach(flutterViewController.engine.binaryMessenger)
     HonMotion.attach(flutterViewController.engine.binaryMessenger)
+    HonBattery.attach(flutterViewController.engine.binaryMessenger)
 
     super.awakeFromNib()
   }

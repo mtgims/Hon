@@ -1,5 +1,6 @@
 import Cocoa
 import FlutterMacOS
+import IOKit.ps
 
 @main
 class AppDelegate: FlutterAppDelegate {
@@ -54,6 +55,49 @@ enum HonMotion {
       forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main
     ) { _ in
       c.invokeMethod("changed", arguments: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+  }
+}
+
+/// How full the battery is (lib/platform/battery.dart), when it changes and only while asked for.
+/// Nothing on a Mac without one.
+class HonBattery: NSObject, FlutterStreamHandler {
+  private var events: FlutterEventSink?
+  private var source: CFRunLoopSource?
+
+  static func attach(_ messenger: FlutterBinaryMessenger) {
+    FlutterEventChannel(name: "hon/battery", binaryMessenger: messenger).setStreamHandler(HonBattery())
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    self.events = events
+    let me = Unmanaged.passUnretained(self).toOpaque()
+    source = IOPSNotificationCreateRunLoopSource({ me in
+      guard let me = me else { return }
+      Unmanaged<HonBattery>.fromOpaque(me).takeUnretainedValue().tell()
+    }, me)?.takeRetainedValue()
+    if let source = source { CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode) }
+    tell()
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    if let source = source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .defaultMode) }
+    source = nil
+    events = nil
+    return nil
+  }
+
+  private func tell() {
+    let info = IOPSCopyPowerSourcesInfo().takeRetainedValue()
+    let all = IOPSCopyPowerSourcesList(info).takeRetainedValue() as [CFTypeRef]
+    for one in all {
+      guard let d = IOPSGetPowerSourceDescription(info, one)?.takeUnretainedValue() as? [String: Any],
+        d[kIOPSTypeKey] as? String == kIOPSInternalBatteryType,
+        let now = d[kIOPSCurrentCapacityKey] as? Int, let full = d[kIOPSMaxCapacityKey] as? Int, full > 0
+      else { continue }
+      events?([now * 100 / full, d[kIOPSPowerSourceStateKey] as? String == kIOPSACPowerValue])
+      return
     }
   }
 }

@@ -1,7 +1,10 @@
 // The time and battery over a page.
+import 'dart:io';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/platform/battery.dart';
 import 'package:hon/ui/reader_clock.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -69,7 +72,18 @@ void main() {
     await t.pump(const Duration(seconds: 16));
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  testWidgets('a computer shows the time only', (t) async {
+  testWidgets('a laptop that tells of its battery shows it', (t) async {
+    await open(t);
+    expect(find.text('21:05'), findsOneWidget);
+    expect(find.text('82%'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    expect(left, isTrue);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
+
+  testWidgets('a computer without a battery shows the time only', (t) async {
+    final real = powerSupplies;
+    powerSupplies = Directory('/nonexistent');
+    addTearDown(() => powerSupplies = real);
     await open(t);
     expect(find.text('21:05'), findsOneWidget);
     expect(find.textContaining('%'), findsNothing);
