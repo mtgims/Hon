@@ -39,6 +39,13 @@ class Copies {
   static const sourcesAtOnce = 12;
   int atOnce = sourcesAtOnce;
 
+  /// The sources whose last search on every source failed or took over [sourceWithin].
+  final failing = <String>{};
+
+  /// [l] with the [failing] ones at the end: they'd hold up the others while they fail again.
+  List<T> failingLast<T>(Iterable<T> l, String Function(T) id) =>
+      [...l.where((x) => !failing.contains(id(x))), ...l.where((x) => failing.contains(id(x)))];
+
   /// How many of a source's first results are opened as series pages.
   int depth = 2;
 
@@ -642,7 +649,7 @@ class NameSearch {
   }
 
   void _askMissing(NameList names) {
-    for (final id in _sources) {
+    for (final id in copies.failingLast(_sources, (id) => id)) {
       final s = copies.sources[id];
       if (s == null || _running.contains(id) || _failed.contains(id) || _has(id)) continue;
       final asked = _asked.putIfAbsent(id, () => {?(_holding ?? _query)});
@@ -664,7 +671,7 @@ class NameSearch {
             stop.stop();
             throw TimeoutException(null, _within ?? copies.sourceWithin);
           });
-      final got = await (_run == null ? _pool.run(ask, stop: stop) : _run(s, ask, stop));
+      final got = await (_run == null ? _pool.run(ask, stop: stop, letGo: s.onCheck) : _run(s, ask, stop));
       results[s.id] = got;
       found[s.id] = [for (final g in got) if (names.matches(g)) g];
       _set(s.id, true, [for (final g in got) if (copies.shown(g)) (g, CopyFacts(g))]);

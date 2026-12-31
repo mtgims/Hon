@@ -123,6 +123,10 @@ abstract class Source {
   /// the site's answers.
   Duration get heldBack => Duration.zero;
 
+  /// Calls [f] each time one of its requests starts waiting on a browser check, and at once if
+  /// one is waiting now. Returns what takes it back.
+  void Function() onCheck(void Function() f) => () {};
+
   /// Codes like `en`, when the source says.
   List<String> get languages => const [];
 

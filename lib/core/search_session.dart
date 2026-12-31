@@ -292,9 +292,7 @@ class SearchSession extends ChangeNotifier with Store {
 
   void start() {
     Telemetry.log('allSearch', {'sources': sources.length});
-    for (final s in sources) {
-      _run(s);
-    }
+    (copies?.failingLast(sources, (s) => s.id) ?? sources).forEach(_run);
   }
 
   /// [id]'s answer; null while it waits its turn or searches.
@@ -378,15 +376,17 @@ class SearchSession extends ChangeNotifier with Store {
       });
       return _stop.within(answered, copies?.sourceWithin ?? Copies.patience, onTimeout: () {
         _slow.add(s.id);
+        copies?.failing.add(s.id);
         _bestChanged();
         _checkNothing();
       });
-    }, stop: _stop).catchError((Object _) {}, test: (e) => e is Stopped));
+    }, stop: _stop, letGo: s.onCheck).catchError((Object _) {}, test: (e) => e is Stopped));
   }
 
   void _answer(Source s, List<Gallery> items, Object? error) {
     if (_stop.stopped) return;
     _slow.remove(s.id);
+    error == null ? copies?.failing.remove(s.id) : copies?.failing.add(s.id);
     _answers[s.id] = (items: items, shown: error == null ? _shownOf(s.id, items) : const [], error: error);
     if (error == null) {
       _sourcesChanged.add(s.id);

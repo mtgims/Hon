@@ -67,6 +67,41 @@ class HeldPages extends SeriesSource {
   }
 }
 
+/// Waits on its site's browser check, as an extension does, until the test passes it.
+class AtCheck extends FeedSource {
+  AtCheck(String id) : super(id, id);
+  final passed = Completer<void>();
+  final _told = <void Function()>[];
+  @override
+  void Function() onCheck(void Function() f) {
+    _told.add(f);
+    return () => _told.remove(f);
+  }
+
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
+    await null;
+    for (final f in [..._told]) {
+      f();
+    }
+    await passed.future;
+    return ResultPage([g(id, '1', '$id found')]);
+  }
+}
+
+/// Fails or answers, as the test says, and notes when it was asked.
+class Failing extends FeedSource {
+  Failing(String id, this.order, {this.fails = false}) : super(id, id);
+  final List<String> order;
+  bool fails;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
+    order.add(id);
+    if (fails) throw SourceException('$id did not answer', source: id);
+    return ResultPage([]);
+  }
+}
+
 /// Counts reads of its title: filtering and matching a result read it.
 class Counted extends Gallery {
   Counted(String source, String id, String title) : super(source: source, id: id, title: title, pages: 3);
@@ -126,6 +161,38 @@ void main() {
 
   SearchSession session(List<Source> sources, {Duration batch = Duration.zero, int? atOnce}) =>
       SearchSession(sources, SearchQuery(text: 'x'), settings: app.settings, library: app.library, batch: batch, atOnce: atOnce);
+
+  test("a source waiting on its site's browser check leaves its turn to the next, and its answer still comes", () async {
+    final a = AtCheck('a'), b = ListSource('b', [g('b', '1', 'x')]);
+    b.gate.complete();
+    final s = session([a, b], atOnce: 1)..start();
+    addTearDown(s.dispose);
+    await pumpEventQueue();
+    expect(s.answer('b')?.items, hasLength(1));
+    expect(s.answer('a'), isNull);
+    expect(s.done, isFalse);
+    a.passed.complete();
+    await pumpEventQueue();
+    expect(s.answer('a')?.items.single.title, 'a found');
+    expect(s.done, isTrue);
+  });
+
+  test('sources whose last search failed are asked last, until one works', () async {
+    final asked = <String>[], a = Failing('a', asked, fails: true), b = Failing('b', asked), c = Failing('c', asked);
+    Future<List<String>> search() async {
+      asked.clear();
+      final s = SearchSession([a, b, c], SearchQuery(text: 'x'), settings: app.settings, library: app.library, copies: app.copies, batch: Duration.zero, away: false)..start();
+      await pumpEventQueue();
+      expect(s.done, isTrue);
+      s.dispose();
+      return [...asked];
+    }
+
+    expect(await search(), ['a', 'b', 'c']);
+    a.fails = false;
+    expect(await search(), ['b', 'c', 'a']);
+    expect(await search(), ['a', 'b', 'c']);
+  });
 
   /// How often each part of [s] is told.
   Map<Object, int> count(SearchSession s, Iterable<Object> parts) {

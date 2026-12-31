@@ -956,7 +956,7 @@ class Shelf extends ChangeNotifier with Store {
 
     final pool = Pool(max(parallel, 1));
     try {
-      await Future.wait([for (final MapEntry(:key, :value) in bySource.entries) pool.run(() => run(key, value), stop: stop)]);
+      await Future.wait([for (final MapEntry(:key, :value) in bySource.entries) pool.run(() => run(key, value), stop: stop, letGo: key.onCheck)]);
     } on Stopped {
       // stopCheck: the sources still answering were waited for.
     } finally {

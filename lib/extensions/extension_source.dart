@@ -52,6 +52,8 @@ class ExtensionSource extends Source {
   @override
   Duration get heldBack => ext.heldBack;
   @override
+  void Function() onCheck(void Function() f) => ext.onCheck(f);
+  @override
   bool get hasFavorites => _caps.contains('favorites');
   @override
   bool get canEditFavorites => _caps.contains('editFavorites');
