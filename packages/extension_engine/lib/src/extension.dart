@@ -246,6 +246,9 @@ class Extension {
   /// itself.
   final Future<BrowserCheckPass?> Function(Uri url, List<String> cookies, OnScreen onScreen, {required bool person})? onBrowserCheck;
 
+  /// Told when one more request waits on [host]'s check, already asked for.
+  final void Function(String host)? onCheckAgain;
+
   /// Runs `host.browser.run` and returns the JSON text of its value, or null if none came in
   /// time. Without this the call fails with `browser`.
   final Future<String?> Function(BrowserRun run)? onBrowserRun;
@@ -322,6 +325,16 @@ class Extension {
   /// [SiteLimits.held].
   Duration get heldBack => siteLimits.held;
 
+  final _onCheck = <void Function()>[];
+
+  /// Calls [f] each time a browser check starts, and at once if one is under way. Returns what
+  /// takes it back.
+  void Function() onCheck(void Function() f) {
+    _onCheck.add(f);
+    if (_checkWaits > 0) f();
+    return () => _onCheck.remove(f);
+  }
+
   /// Completes when the app may send its own request to [u] (a page image, a cover, a download),
   /// counted against limits marked `images` and held back by Retry-After. [later] for what nobody
   /// is looking at yet. Fails with [SlotDropped] once [wanted] turns false, and with [SiteWait]
@@ -386,6 +399,7 @@ class Extension {
     this.onLog,
     this.onCookies,
     this.onBrowserCheck,
+    this.onCheckAgain,
     this.onBrowserRun,
     this.onAgents,
     this.onChallenge,
@@ -758,9 +772,13 @@ class Extension {
           throw JsHostError('browserCheck', '${url.host} asks to check the browser first$who, and this app cannot show one');
         }
         // Several requests can hit the check at once; one browser for all of them.
+        if (_checks.containsKey(url.host)) onCheckAgain?.call(url.host);
         final pass = await (_checks[url.host] ??= () async {
           final BrowserCheckPass? p;
           _checkWaits++;
+          for (final f in [..._onCheck]) {
+            f();
+          }
           try {
             p = await steps.run('browser check', url.host, () => solve(url, names, _onScreen, person: args.elementAtOrNull(2) == true));
           } on JsHostError {

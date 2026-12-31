@@ -749,7 +749,7 @@ var extension = {
       m.browserCheck = (name, url, cookies, {required show, required person, required plain, required onScreen}) =>
           checks.pass(name, url, cookies, show: show, openWhenNeeded: open);
 
-      expect(await ext().call('guarded'), contains('wants a person'));
+      expect(await ext().call('guarded'), contains("didn't finish"));
       expect(seen, ['hidden', 'hidden'], reason: 'nothing on screen by surprise; one more try out of sight first');
       expect(m.installed[id]!.checks, isEmpty, reason: 'nothing passed yet');
 
@@ -778,11 +778,11 @@ var extension = {
       expect(seen, ['hidden', 'hidden']);
       secondPasses = false;
 
-      // One that sat on its challenge (Cloudflare's checkbox) wants a person: no second wait.
+      // One that sat on its challenge gets no second wait.
       forget();
       seen.clear();
       challenge = true;
-      expect(await ext().call('guarded'), contains('wants a person'));
+      expect(await ext().call('guarded'), contains("didn't finish"));
       expect(seen, ['hidden']);
       challenge = false;
 
@@ -1733,6 +1733,6 @@ class _HiddenFaked extends BrowserChecks {
 
   @override
   Future<BrowserCheckPass?> hidden(Uri url,
-          {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge, bool plain = false}) =>
+          {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge, void Function()? wantsPerson, bool plain = false}) =>
       look(url, sawChallenge ?? () {});
 }

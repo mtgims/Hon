@@ -1,9 +1,18 @@
 import 'dart:async';
 
+import 'package:extension_engine/extension_engine.dart' show BrowserCheckPass;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/extensions/web_pages.dart';
 
 import 'fake_web_pages.dart';
+
+/// Reports the test sends.
+class ControlledReports extends Stream<PageSeen> {
+  final to = StreamController<PageSeen>();
+  @override
+  StreamSubscription<PageSeen> listen(void Function(PageSeen)? onData, {Function? onError, void Function()? onDone, bool? cancelOnError}) =>
+      to.stream.listen(onData, onError: onError, onDone: onDone, cancelOnError: cancelOnError);
+}
 
 void main() {
   final url = Uri.parse('https://site.test/');
@@ -50,6 +59,57 @@ void main() {
       expect(await checks(showing(FakeHiddenPage(state: 'blank'))).hidden(url, timeout: const Duration(milliseconds: 100)), isNull);
       expect(await checks(showing(FakeHiddenPage())).hidden(url, cookies: ['pass'], timeout: const Duration(milliseconds: 100)), isNull,
           reason: 'the cookie the extension named');
+    });
+
+    test("a check that ran out of time doesn't say a person is wanted", () async {
+      final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(state: 'check'));
+      final short = BrowserChecks(pages, tries: const [Duration(milliseconds: 100)], checkEvery: const Duration(milliseconds: 5));
+      await expectLater(short.pass('Site', url, const [], show: false, openWhenNeeded: false),
+          throwsA(isA<StateError>().having((e) => e.message, 'message', "site.test's browser check didn't finish. Try again, or open it to pass it yourself")));
+    });
+
+    group('two at once', () {
+      late FakeWebPages pages;
+      late BrowserChecks all;
+      List<String> opened() => [for (final p in pages.pages) p.opened!.host];
+      Future<BrowserCheckPass?> ask(String host) =>
+          all.pass(host, Uri.parse('https://$host/'), const [], show: false, openWhenNeeded: false);
+      void passes(int page) => (pages.pages[page].reports as ControlledReports).to.add((value: 'check', cookies: const [clearance]));
+
+      setUp(() {
+        pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(reports: ControlledReports()));
+        all = BrowserChecks(pages, tries: const [Duration(seconds: 1)]);
+      });
+
+      test('the others wait, the last asked for first, or one asked for again', () async {
+        final asked = <Future<Object?>>[];
+        for (final h in ['a.test', 'b.test', 'c.test', 'd.test', 'e.test']) {
+          asked.add(ask(h));
+          await pumpEventQueue();
+        }
+        expect(opened(), ['a.test', 'b.test']);
+        all.hurry('c.test');
+        for (var i = 0; i < 5; i++) {
+          passes(i);
+          await pumpEventQueue();
+        }
+        expect(opened(), ['a.test', 'b.test', 'c.test', 'e.test', 'd.test']);
+        await Future.wait(asked);
+      });
+
+      test("waiting for a turn doesn't count toward a check's limit", () async {
+        final first = [ask('a.test'), ask('b.test')];
+        for (final f in first) {
+          f.ignore();
+        }
+        await pumpEventQueue();
+        final late = ask('c.test');
+        await Future.wait([for (final f in first) f.then((_) {}, onError: (Object _) {})]);
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+        expect(opened(), ['a.test', 'b.test', 'c.test']);
+        passes(2);
+        expect(await late, isNotNull);
+      });
     });
 
     group('a page that stops answering ends the check at its limits', () {

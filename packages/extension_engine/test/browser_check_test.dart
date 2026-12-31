@@ -220,6 +220,44 @@ void main() {
     expect(await e.call('page', ['$base/slow']), [200, 'page /slow']);
   });
 
+  test('says when a check starts, and when another request joins one', () async {
+    final gate = Completer<void>(), again = <String>[];
+    var told = 0;
+    final e = Extension(
+      code: _code,
+      manifest: await Extension.readManifest(_code),
+      cache: ExtensionCache(),
+      onCheckAgain: again.add,
+      onBrowserCheck: (_, _, _, {required person}) async {
+        await gate.future;
+        return passed;
+      },
+    );
+    addTearDown(e.dispose);
+    final started = Completer<void>();
+    e.onCheck(() {
+      told++;
+      if (!started.isCompleted) started.complete();
+    });
+    final off = e.onCheck(() => fail('taken back'));
+    off();
+    final first = e.call('page', ['$base/a']);
+    await started.future;
+    expect(again, isEmpty);
+    var late = false;
+    e.onCheck(() => late = true);
+    expect(late, isTrue, reason: 'one is under way');
+    final second = e.call('page', ['$base/b']);
+    while (again.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(again, ['127.0.0.1']);
+    expect(told, 1);
+    gate.complete();
+    expect(await first, [200, 'page /a']);
+    expect(await second, [200, 'page /b']);
+  });
+
   test("a block page is a plain response: there is no check to pass", () async {
     var asked = false;
     final e = await make(solve: (_, _) async {

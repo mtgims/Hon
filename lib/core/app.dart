@@ -230,6 +230,7 @@ class App {
     extensions
       ..browserCheck = ((name, url, cookies, {required show, required person, required plain, required onScreen}) =>
           c.pass(name, url, cookies, show: show, openWhenNeeded: settings.s('ext.checkShow') == 'open', person: person, plain: plain, onScreen: onScreen))
+      ..hurryCheck = c.hurry
       ..browserRun = c.run;
   }
 

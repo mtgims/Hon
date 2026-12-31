@@ -1228,6 +1228,7 @@ const es419 = <String, Object>{
   '{host} asks to check the browser first, and Hon can\'t show it here': '{host} pide verificar el navegador primero, y Hon no puede mostrarlo aquí',
   'Or open the site in your browser and paste its cookies on the extension\'s page': 'O abre el sitio en tu navegador y pega sus cookies en la página de la extensión',
   '{host} wants a person to pass its browser check. Open it to answer it': '{host} quiere que una persona pase su verificación del navegador. Ábrela para responderla',
+  "{host}'s browser check didn't finish. Try again, or open it to pass it yourself": 'La verificación del navegador de {host} no terminó. Inténtalo de nuevo, o ábrela para pasarla tú',
   '{host} asks to check the browser first, and Hon is not showing a window': '{host} pide verificar el navegador primero, y Hon no está mostrando ninguna ventana',
   'The hidden page stopped working': 'La página oculta dejó de funcionar',
   'The page is open in its own window': 'La página está abierta en su propia ventana',

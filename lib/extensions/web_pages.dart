@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/l10n.dart';
 import '../core/telemetry.dart';
+import '../core/work.dart';
 
 typedef PageCookie = ({String name, String value, String domain, String path});
 
@@ -122,7 +123,7 @@ class BrowserChecks {
   final WebPages pages;
 
   /// 30 s like Mihon, then once more on a fresh page, but only if the first never got to show
-  /// its challenge (slow or VPN connection). One that sat on a challenge wants a person.
+  /// its challenge (slow or VPN connection).
   final List<Duration> tries;
   final Duration retryPause;
   final Duration checkEvery, runEvery;
@@ -130,6 +131,10 @@ class BrowserChecks {
   /// The most one call to the web engine may take (opening a page, reading it): one that stops
   /// answering would otherwise hold up the extension's call, and its whole search, for good.
   final Duration answerWithin;
+
+  /// Checks out of sight take turns, the last asked for first: each takes one or two of a phone's
+  /// cores, and with more at once they take several times as long and some never end.
+  final _turns = Pool(2, newestFirst: true);
 
   /// The longest `host.browser.run` answer, in characters: as much as an extension may fetch.
   final int maxAnswer;
@@ -146,12 +151,16 @@ class BrowserChecks {
 
   Future<void> _look() => _within('look', pages.look(), answerWithin, () {});
 
+  /// [host]'s check, if it still waits its turn, is next.
+  void hurry(String host) => _turns.hurry(host);
+
   /// Tries the check in a page the user doesn't see, like Mihon: most checks only want a real
   /// browser to run their script. Done once a check cookie is newly set, or, with [cookies]
   /// empty (a check Hon ran into itself), once the page loads with no challenge, since sites
-  /// often let browsers straight through. Null once it asks for a person, or after [timeout].
+  /// often let browsers straight through. Null once it asks for a person ([wantsPerson]), or
+  /// after [timeout].
   Future<BrowserCheckPass?> hidden(Uri url,
-      {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge, bool plain = false}) async {
+      {List<String> cookies = const [], Duration timeout = const Duration(seconds: 30), void Function()? sawChallenge, void Function()? wantsPerson, bool plain = false}) async {
     final needed = cookies.isEmpty ? passCookies : cookies;
     final page = _hidden(check: true, plain: plain);
     // Apple pages share the app's cookies, and an Android one keeps its process's, so an old one isn't a pass.
@@ -180,7 +189,10 @@ class BrowserChecks {
       }
       settled?.cancel();
       if (seen.cookies.any((c) => needed.contains(c.name) && before[c.name] != c.value)) return finish(seen.cookies);
-      if (state == 'person') return finish(null);
+      if (state == 'person') {
+        wantsPerson?.call();
+        return finish(null);
+      }
       // A page that stays a page, with no challenge coming up on it.
       if (cookies.isEmpty && !sawCheck && state == 'page') settled = Awake.timer(checkEvery * 2, () => finish(latest));
     }, onError: (Object e, StackTrace s) {
@@ -209,18 +221,24 @@ class BrowserChecks {
           '${tr("Or open the site in your browser and paste its cookies on the extension's page")}');
     }
     if (!show) {
-      var challenged = false;
+      var challenged = false, asked = person;
       for (final (i, time) in tries.indexed) {
         if (challenged || person) break;
         if (i > 0) await Future<void>.delayed(retryPause);
         try {
-          final pass = await hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true, plain: plain);
+          final pass = await _turns.run(
+              () => hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true, wantsPerson: () => asked = true, plain: plain),
+              apart: {url.host});
           if (pass != null) return pass;
         } catch (_) {
           // Same as not passing.
         }
       }
-      if (!openWhenNeeded) throw StateError(tr('{host} wants a person to pass its browser check. Open it to answer it', {'host': url.host}));
+      if (!openWhenNeeded) {
+        throw StateError(asked
+            ? tr('{host} wants a person to pass its browser check. Open it to answer it', {'host': url.host})
+            : tr("{host}'s browser check didn't finish. Try again, or open it to pass it yourself", {'host': url.host}));
+      }
     }
     Future<BrowserCheckPass?> shown() => pages.showCheck(name: name, url: url, cookies: cookies, plain: plain);
     return onScreen == null ? shown() : onScreen(shown);

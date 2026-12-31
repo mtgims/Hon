@@ -260,6 +260,9 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   /// time on screen goes through [onScreen]. `person` and `plain` as for [BrowserChecks.pass]. Null where the device has no web view.
   Future<BrowserCheckPass?> Function(String name, Uri url, List<String> cookies, {required bool show, required bool person, required bool plain, required OnScreen onScreen})? browserCheck;
 
+  /// [BrowserChecks.hurry].
+  void Function(String host)? hurryCheck;
+
   /// Extensions whose next check opens on screen (the user pressed Open after one failed out of
   /// sight), until when.
   final _showCheck = <String, DateTime>{};
@@ -702,6 +705,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
           rethrow;
         }
       },
+      onCheckAgain: (host) => hurryCheck?.call(host),
       onBrowserRun: (r) async {
         final run = browserRun;
         if (run == null) {
