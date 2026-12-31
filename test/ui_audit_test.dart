@@ -1602,6 +1602,7 @@ Future<void> tourPages(Audit a) async {
   await settle(t, 6);
   await t.tapAt(t.getCenter(find.byType(PageView)));
   await settle(t, 4);
+  await a.check('Reader › controls of a chapter');
   await t.tap(find.byTooltip(tr('Chapters')).hitTestable());
   await settle(t, 6);
   await a.check('Reader › chapters over the page');
