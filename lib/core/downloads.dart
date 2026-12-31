@@ -122,8 +122,10 @@ class Downloads extends ChangeNotifier with Store {
     notifyListeners();
   }
 
-  static String? _wantedBy(Object e) => switch (e) {
-        SourceException(code: final code? && ('browserCheck' || 'login')) => code,
+  /// Where nobody can sign in, `login` is a chapter the site keeps locked: only that one fails.
+  String? _wantedBy(String source, Object e) => switch (e) {
+        SourceException(code: 'browserCheck') => 'browserCheck',
+        SourceException(code: 'login') when sources[source]?.canSignIn ?? false => 'login',
         _ => null,
       };
 
@@ -560,7 +562,7 @@ class Downloads extends ChangeNotifier with Store {
       t.status = DlStatus.queued;
       return _setPaused(true, diskFull: true);
     }
-    if (_wantedBy(e) case final what?) {
+    if (_wantedBy(t.gallery.source, e) case final what?) {
       t.status = DlStatus.queued;
       return needs(t.gallery.source, what);
     }
@@ -649,7 +651,7 @@ class Downloads extends ChangeNotifier with Store {
   Future<void> _page(Source src, DlTask t, int i, Directory dir, Stop stop) {
     final g = t.gallery;
     Uint8List? cut;
-    return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && _wantedBy(e) == null && !isDiskFull(e)).run((attempt) async {
+    return Retry(retries + 1, wait: retryWait, when: (e) => e is Exception && e is! AskedToWait && e is! NetworkRefused && _wantedBy(src.id, e) == null && !isDiskFull(e)).run((attempt) async {
       final original = settings.b('dl.original');
       final u = await src.pageUrl(g, i, attempt: attempt, original: original);
       // The original may have the name of the smaller one that was read.

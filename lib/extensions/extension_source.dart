@@ -46,6 +46,8 @@ class ExtensionSource extends Source {
   @override
   bool get signedIn => ext.signedIn;
   @override
+  bool get canSignIn => ext.loginCookies.isNotEmpty || ext.loginSecrets.isNotEmpty;
+  @override
   Duration get waiting => ext.waiting;
   @override
   DateTime? get asksToWaitUntil => ext.asksToWaitUntil;
@@ -91,10 +93,10 @@ class ExtensionSource extends Source {
   @override
   bool? isFavorite(Gallery g) => _favorite[g.id];
 
-  /// Once [stop] stops, the call is given up and throws [Stopped].
   /// Told when a call fails in a way that a site that works doesn't.
   void Function() onBroken = () {};
 
+  /// Once [stop] stops, the call is given up and throws [Stopped].
   Future<Object?> _call(String method, [List<Object?> args = const [], Stop? stop]) async {
     stop?.check();
     final cancel = Completer<void>();

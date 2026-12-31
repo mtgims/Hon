@@ -61,8 +61,9 @@ class _NoRoom extends Fake implements File {
 }
 
 void main() {
-  Future<(Harness, dynamic, Source, Gallery)> ready(String id) async {
+  Future<(Harness, dynamic, Source, Gallery)> ready(String id, {String? locked}) async {
     final h = await Harness.start();
+    h.site.locked = locked;
     final app = await h.open();
     final src = await h.install(app);
     app.settings.set('dl.format', 'cbz');
@@ -277,6 +278,18 @@ void main() {
       expect(downloads.tasks.map((t) => t.error).toSet(), {'reached'});
       expect(src.asked - before, 3);
     });
+  });
+
+  test('a chapter the site keeps locked fails alone where nobody can sign in; the others go on', () async {
+    final (_, app, _, series) = await ready('1', locked: 'c1');
+    final Downloads downloads = app.downloads..retries = 0;
+    for (final c in series.chapters) {
+      downloads.add(series.chapterOf(c));
+    }
+    await settled(downloads, within: const Duration(seconds: 30));
+    expect(downloads.wanting, isEmpty);
+    expect([for (final t in downloads.tasks) (t.status, t.error)],
+        [(DlStatus.failed, 'Fake Site keeps this chapter locked'), (DlStatus.done, ''), (DlStatus.done, '')]);
   });
 
   group('a site that wants its check passed first', () {

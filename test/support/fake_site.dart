@@ -84,6 +84,9 @@ class FakeSite {
   /// Whether the extension has a password setting, and a plain one beside it.
   bool signsIn = false;
 
+  /// A chapter the extension says needs an account, by id, though its site has no sign-in.
+  String? locked;
+
   /// The key the repo is signed with; null: unsigned.
   List<int>? signer;
 
@@ -149,7 +152,7 @@ var extension = {
     item.chapters = s.chapters.map(function (c) { return { id: c.id, title: c.title, number: c.number, pages: c.pages, language: c.language, groups: c.groups }; });
     return item;
   },
-  async page(req) {
+  async page(req) {${locked == null ? '' : "\n    if (req.chapter === '$locked') throw host.error('login', 'Fake Site keeps this chapter locked');"}
     return BASE + '/img/' + req.id + '/' + req.chapter + '/' + (req.index + 1) + '.png';
   },
 };

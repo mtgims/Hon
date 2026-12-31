@@ -107,6 +107,9 @@ abstract class Source {
   String get id;
   String get name;
   bool get signedIn;
+
+  /// Whether Hon has a way to sign in to it.
+  bool get canSignIn => false;
   bool get hasFavorites;
   bool get canEditFavorites => false;
 
