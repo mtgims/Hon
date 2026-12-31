@@ -85,7 +85,8 @@ void main() {
     }
 
     final own = nice(0, 0);
-    expect(await levels(await Apart.open()), List.filled(5, 5));
+    // One that is lower already stays there.
+    expect(await levels(await Apart.open()), List.filled(5, own < 5 ? 5 : own));
     expect(await levels(const JsHere(DoubleHost.create)), List.filled(5, own));
     expect(nice(0, 0), own);
   }, testOn: 'linux');

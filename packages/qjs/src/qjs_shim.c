@@ -154,7 +154,7 @@ static void lower_thread(void) {
   static __thread int lowered;
   if (lowered) return;
   lowered = 1;
-  setpriority(PRIO_PROCESS, 0, 5);
+  if (getpriority(PRIO_PROCESS, 0) < 5) setpriority(PRIO_PROCESS, 0, 5);
 #endif
 }
 
