@@ -37,10 +37,15 @@ part 'reader_pager.dart';
 part 'reader_bars.dart';
 part 'reader_menu.dart';
 
-Map<String, String> get modeNames => {'ltr': tr('Left to right'), 'rtl': tr('Right to left'), 'vertical': tr('Vertical pages'), 'webtoon': tr('Continuous')};
+Map<String, String> get modeNames => opt('reader.mode').choiceLabels;
 
 /// For the reader's toolbar, where a label gets two short lines.
-Map<String, String> get modeShortNames => {...modeNames, 'ltr': tr('Left to right', const {}, 'short'), 'rtl': tr('Right to left', const {}, 'short')};
+Map<String, String> get modeShortNames => {
+      ...modeNames,
+      'ltr': tr('Left to right', const {}, 'short'),
+      'rtl': tr('Right to left', const {}, 'short'),
+      'webtoon': tr('Continuous'),
+    };
 
 Opt opt(String key) => options.firstWhere((o) => o.key == key);
 

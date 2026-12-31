@@ -332,11 +332,6 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Radii.sm), side: BorderSide(color: c.outlineVariant)),
       labelPadding: desktop ? const EdgeInsets.symmetric(horizontal: 6) : null,
     ),
-    popupMenuTheme: PopupMenuThemeData(
-      color: c.surfaceContainerHigh,
-      elevation: 8,
-      shape: RoundedRectangleBorder(borderRadius: r, side: BorderSide(color: c.outlineVariant)),
-    ),
     dialogTheme: DialogThemeData(
       backgroundColor: c.surfaceContainer,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(ios ? 28 : 12), side: BorderSide(color: c.outlineVariant)),

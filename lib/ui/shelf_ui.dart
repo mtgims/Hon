@@ -225,11 +225,10 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
               : Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   row(
                       tr('From'),
-                      DropdownButton<String>(
-                        isExpanded: true,
+                      ChoiceField(
                         value: src.id,
-                        items: [for (final s in sources) DropdownMenuItem(value: s.id, child: Text(s.name))],
-                        onChanged: (v) => update(() {
+                        choices: {for (final s in sources) s.id: s.name},
+                        onPicked: (v) => update(() {
                           src = sources.firstWhere((s) => s.id == v);
                           fold = '';
                         }),
@@ -239,26 +238,21 @@ Future<void> importFavoritesDialog(BuildContext context, {Source? from, String f
                       future: foldersOf(src),
                       builder: (_, f) => row(
                           tr('Folder'),
-                          DropdownButton<String>(
-                            isExpanded: true,
+                          ChoiceField(
                             value: (f.data ?? const []).any((x) => x.id == fold) ? fold : '',
-                            items: [
-                              DropdownMenuItem(value: '', child: Text(tr('All folders'))),
-                              for (final x in f.data ?? const <FavoriteFolder>[]) DropdownMenuItem(value: x.id, child: Text(x.name)),
-                            ],
-                            onChanged: (v) => update(() => fold = v ?? ''),
+                            choices: {'': tr('All folders'), for (final x in f.data ?? const <FavoriteFolder>[]) x.id: x.name},
+                            onPicked: (v) => update(() => fold = v),
                           )),
                     ),
                   row(
                       tr('Into'),
-                      DropdownButton<String>(
-                        isExpanded: true,
+                      ChoiceField(
                         value: target,
-                        items: [
-                          for (final x in cats) DropdownMenuItem(value: x.id, child: Text(x.id == Shelf.allId ? tr('All (no category)') : x.name)),
-                          DropdownMenuItem(value: '+', child: Text(tr('New category: {site} favorites', {'site': src.name}))),
-                        ],
-                        onChanged: (v) => update(() => target = v ?? target),
+                        choices: {
+                          for (final x in cats) x.id: x.id == Shelf.allId ? tr('All (no category)') : x.name,
+                          '+': tr('New category: {site} favorites', {'site': src.name}),
+                        },
+                        onPicked: (v) => update(() => target = v),
                       )),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

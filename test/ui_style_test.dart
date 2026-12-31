@@ -92,6 +92,11 @@ void main() {
     expect(bad, isEmpty, reason: 'pass Motion.popup as its animation style');
   });
 
+  test('menus and choice fields are the app\'s own', () {
+    expect(lines(RegExp(r'\b(DropdownButton|DropdownButtonFormField|DropdownMenu|PopupMenuButton|MenuAnchor|showMenu)\b')), isEmpty,
+        reason: 'use showActions, MenuButton or ChoiceField');
+  });
+
   test('panels go through showPanel, which opens a window on computers', () {
     expect(lines(RegExp(r'\bshowModalBottomSheet\b'), except: (f, _) => f.endsWith('kit/menus.dart')), isEmpty, reason: 'use showPanel or showActions');
   });

@@ -206,7 +206,7 @@ void main() {
     await t.tap(card('Other 29'), buttons: kSecondaryButton, kind: PointerDeviceKind.mouse);
     await t.pump();
     await t.pump();
-    final item = find.widgetWithText(PopupMenuItem<MenuAct>, 'Remove from library');
+    final item = find.widgetWithText(InkWell, 'Remove from library');
     double seen() => t.widgetList<FadeTransition>(find.ancestor(of: item, matching: find.byType(FadeTransition))).fold(1, (o, f) => o * f.opacity.value);
     final menu = find.ancestor(of: item, matching: find.byType(IntrinsicWidth)).first;
     final size = t.getSize(menu);

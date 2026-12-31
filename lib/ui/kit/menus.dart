@@ -18,71 +18,20 @@ class MenuAct {
       : run = null, icon = null, hint = '', divider = false, danger = false, header = true, checked = false, quick = false, short = null;
 }
 
-List<PopupMenuEntry<MenuAct>> _entries(BuildContext context, List<MenuAct> items) {
-  final p = Palette(context), text = Theme.of(context).textTheme;
-  return [
-    for (final i in items)
-      if (i.divider)
-        const PopupMenuDivider(height: 9)
-      else if (i.header)
-        PopupMenuItem(
-          enabled: false,
-          height: 30,
-          child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 300),
-              child: Text(i.label, maxLines: 1, overflow: TextOverflow.ellipsis, style: text.labelMedium?.copyWith(color: p.muted, fontWeight: FontWeight.w700))),
-        )
-      else
-        PopupMenuItem(
-          value: i,
-          enabled: i.run != null,
-          height: 36,
-          child: Row(children: [
-            SizedBox(
-                width: 28,
-                child: i.checked
-                    ? const Icon(Icons.check, size: 18)
-                    : i.icon == null
-                        ? null
-                        : Icon(i.icon, size: 18, color: i.danger ? p.s.error : p.muted)),
-            Flexible(
-                child: Text(i.label, maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: text.bodyMedium?.copyWith(color: i.run == null ? p.muted : i.danger ? p.s.error : null))),
-            if (i.hint.isNotEmpty) ...[const SizedBox(width: 24), Text(i.hint, style: text.bodySmall?.copyWith(color: p.muted))],
-          ]),
-        ),
-  ];
-}
-
 void haptic() {
   if (app.settings.b('ui.haptics')) HapticFeedback.mediumImpact();
 }
 
-/// Context menu at the pointer on desktop, bottom sheet on touch. [top] goes above the
-/// sheet's first header.
+/// A menu at the pointer ([at]) or under the control of [context] on desktop, [width] wide when
+/// given; a sheet or popover on touch, where [top] goes above the first header.
 /// Tests see every menu as it opens (the UI audit checks their wording).
 @visibleForTesting
 void Function(List<MenuAct> items)? debugMenuShown;
 
-Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at, Widget? top}) async {
+Future<void> showActions(BuildContext context, List<MenuAct> items, {Offset? at, Widget? top, double? width}) async {
   debugMenuShown?.call(items);
   if (isDesktop(context)) {
-    final overlay = Overlay.of(context, rootOverlay: true).context.findRenderObject() as RenderBox;
-    final Offset pos;
-    if (at != null) {
-      pos = at;
-    } else {
-      final b = context.findRenderObject() as RenderBox;
-      pos = b.localToGlobal(Offset(0, b.size.height));
-    }
-    final a = await showMenu<MenuAct>(
-      popUpAnimationStyle: AnimationStyle.noAnimation,
-      context: context,
-      useRootNavigator: true,
-      position: RelativeRect.fromRect(pos & Size.zero, Offset.zero & overlay.size),
-      constraints: const BoxConstraints(minWidth: 220, maxWidth: 380),
-      items: _entries(context, items),
-    );
+    final a = await _dropMenu(context, items, at: at, width: width);
     a?.run?.call();
     return;
   }
@@ -649,18 +598,22 @@ class MenuButton extends StatelessWidget {
   final bool pill; // touch: keep the label
   const MenuButton(this.icon, this.tooltip, this.items, {super.key, this.label, this.pill = false});
   @override
-  Widget build(BuildContext context) => Builder(
-        builder: (c) => label != null && isDesktop(context)
-            ? Tooltip(
-                message: tooltip,
-                child: TextButton.icon(
-                    icon: Icon(icon, size: 18),
-                    label: Row(mainAxisSize: MainAxisSize.min, children: [Text(label!), const Icon(Icons.arrow_drop_down, size: 18)]),
-                    onPressed: () => showActions(c, items())))
-            : label != null && pill
-                ? PillButton(icon, label!, () => showActions(c, items()), tooltip: tooltip)
-                : IconButton(tooltip: tooltip, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: () => showActions(c, items())),
-      );
+  Widget build(BuildContext context) => Builder(builder: (c) {
+        void open() => unawaited(showActions(c, items()));
+        return MetaData(
+          metaData: _Opens(open),
+          child: label != null && isDesktop(context)
+              ? Tooltip(
+                  message: tooltip,
+                  child: TextButton.icon(
+                      icon: Icon(icon, size: 18),
+                      label: Row(mainAxisSize: MainAxisSize.min, children: [Text(label!), const Icon(Icons.arrow_drop_down, size: 18)]),
+                      onPressed: open))
+              : label != null && pill
+                  ? PillButton(icon, label!, open, tooltip: tooltip)
+                  : IconButton(tooltip: tooltip, icon: Icon(icon, size: isDesktop(context) ? 20 : 23), onPressed: open),
+        );
+      });
 }
 
 class PillButton extends StatelessWidget {

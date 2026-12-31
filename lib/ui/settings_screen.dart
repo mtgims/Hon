@@ -170,13 +170,7 @@ class OptTile extends StatelessWidget {
       case SType.choice:
         return row(
           wide: true,
-          DropdownButtonFormField<String>(
-            key: ValueKey(_choice),
-            initialValue: _choice,
-            isExpanded: true,
-            items: [for (final e in choicesOf(o).entries) DropdownMenuItem(value: e.key, child: Text(e.value, overflow: TextOverflow.ellipsis))],
-            onChanged: (v) => v == null ? null : _choose(v),
-          ),
+          ChoiceField(value: _choice, choices: choicesOf(o), onPicked: _choose),
         );
       case SType.color:
         Future<void> pick() async {

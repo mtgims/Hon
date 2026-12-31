@@ -4,6 +4,7 @@ import '../core/app.dart';
 import '../core/blacklist.dart';
 import '../core/catalogue.dart' show catalogueSource;
 import '../core/l10n.dart';
+import 'kit/kit.dart';
 import 'tokens.dart';
 
 Map<BlAction, String> get actionLabels => {
@@ -100,27 +101,24 @@ class _RuleFieldsState extends State<RuleFields> {
         LayoutBuilder(builder: (context, box) {
           // Side by side when both fit, else as wide as the fields below.
           final w = box.maxWidth < 412 ? box.maxWidth : 200.0;
-          // Not DropdownMenu: this one's list is a route, so Back closes the list rather than the editor.
           return Wrap(spacing: Gaps.wide, runSpacing: Gaps.wide, children: [
             SizedBox(
               width: w,
-              child: DropdownButtonFormField<BlField>(
-                initialValue: r.field,
-                isExpanded: true,
-                decoration: InputDecoration(labelText: tr('What to check')),
-                onChanged: (v) => _set(() => r.field = v ?? r.field),
-                items: [for (final f in BlField.values) DropdownMenuItem(value: f, child: Text(fieldLabels[f]!))],
+              child: ChoiceField(
+                label: tr('What to check'),
+                value: r.field,
+                choices: {for (final f in BlField.values) f: fieldLabels[f]!},
+                onPicked: (v) => _set(() => r.field = v),
               ),
             ),
             if (!numeric)
               SizedBox(
                 width: w,
-                child: DropdownButtonFormField<BlMatch>(
-                  initialValue: r.match,
-                  isExpanded: true,
-                  decoration: InputDecoration(labelText: tr('How')),
-                  onChanged: (v) => _set(() => r.match = v ?? r.match),
-                  items: [for (final m in BlMatch.values) DropdownMenuItem(value: m, child: Text(matchLabels[m]!))],
+                child: ChoiceField(
+                  label: tr('How'),
+                  value: r.match,
+                  choices: {for (final m in BlMatch.values) m: matchLabels[m]!},
+                  onPicked: (v) => _set(() => r.match = v),
                 ),
               ),
           ]);
