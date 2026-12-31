@@ -175,6 +175,36 @@ void main() {
     expect(found, isEmpty, reason: 'Awake (packages/extension_engine/lib/src/awake.dart): the wall clock runs on while Android keeps the app frozen');
   });
 
+  test("extensions' engines start in one way, and on Android in a memory of their own", () {
+    final starts = RegExp(r'\b(JsEngine|JsWorker\.spawn|JsHere|serveExtensions)\(|\bspawn\(serveExtensions\b');
+    const own = {
+      'packages/extension_engine/lib/src/extension.dart',
+      'packages/extension_engine/lib/src/home.dart',
+      'lib/platform/extension_home.dart',
+    };
+    final found = [
+      for (final dir in ['lib', 'packages/extension_engine/lib', 'packages/extension_engine/bin'])
+        for (final f in Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !own.contains(f.path)))
+          for (final (i, line) in f.readAsLinesSync().indexed)
+            if (starts.hasMatch(line) && !line.trimLeft().startsWith('//')) '${f.path}:${i + 1}: $line',
+    ];
+    expect(found, isEmpty, reason: 'Extension starts its engine where its home says (packages/extension_engine/lib/src/home.dart)');
+    expect(File('lib/extensions/extensions.dart').readAsStringSync(), contains('home: _engineHome,'));
+    expect(File('lib/main.dart').readAsStringSync(), contains('extensionHome: openExtensionHome,'));
+  });
+
+  test('an isolate that uses timers and lives on always has one waiting', () {
+    // These use none.
+    const none = {'lib/core/db.dart', 'lib/core/versions.dart', 'lib/core/folder_walk.dart', 'lib/core/local_works.dart'};
+    final found = [
+      for (final dir in ['lib', 'packages/qjs/lib', 'packages/extension_engine/lib'])
+        for (final f in Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !none.contains(f.path)))
+          if (f.readAsStringSync() case final text when text.contains('Isolate.spawn(') && !text.contains('spawn(serveExtensions') && !text.contains('keepTimerWaiting();')) f.path,
+    ];
+    expect(found, isEmpty, reason: 'keepTimerWaiting (packages/qjs/lib/src/timers.dart), or another isolate\'s timers can fire late');
+    expect(File('lib/main.dart').readAsStringSync(), contains('keepTimerWaiting();'));
+  });
+
   test("the library's folder is written to only through LibraryWrites", () {
     final place = RegExp(r'library\.root\(\)'), makes = RegExp(r'\.(create|rename|copy|delete|writeAs\w+|openWrite)(Sync)?\(');
     final found = [

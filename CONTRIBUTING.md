@@ -65,6 +65,12 @@ Changes that go against these aren't accepted.
   is left out. Limits count time the app could run (`Awake`), not the wall clock, which runs on
   while the phone keeps the app frozen. Nothing that shows overall progress waits for the slowest
   source.
+- Extensions' engines start only through `Extension`. On Android they run in a memory of their own
+  (`ExtensionHome`, a second Flutter engine without a window), at a lower priority, so what they
+  leave behind never stops the screen; elsewhere, and if that one is lost, beside the app. What
+  goes to them is plain values, which any isolate can be sent.
+- An isolate that uses timers and lives on calls `keepTimerWaiting()` once: without a timer
+  waiting, it can make another isolate's fire late (dart-lang/sdk#65320).
 - Everything written in the library's folder goes through `library.writes`
   (`lib/core/library_writes.dart`): `title` for one title, which stays hidden until it's
   finished and is dropped after a failure or a crash, and `whole` for a change of the folder
