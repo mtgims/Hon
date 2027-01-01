@@ -105,7 +105,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Page look.** While reading, trim a scan's empty borders, or show its pages gray or inverted. Each title keeps its own. Dim pages and warm their colors for all of them.
 - **The next chapters always ready.** Hon can download the next 1 to 10 chapters while you read a title in your library, and delete them once you've read them. It's off until you pick a number in Settings › Downloads.
 - **Automatic downloads for one title.** The library button on a title's page can always or never download its new chapters, whatever its category does.
-- **Jump in a long chapter list.** From 100 chapters, a line over the list goes to where you stopped, or to chapter 100, 200 and so on. It's on the title's page, beside the Library and in the reader.
+- **Jump in a long chapter list.** From 100 chapters, a line that stays over the list goes to the top, to where you stopped, or to chapter 100, 200 and so on. It's on the title's page, beside the Library and in the reader.
 
 ### Changed
 - **Quieter covers.** The language shows only where it isn't the one most of your library is in, and downloaded titles are marked only outside the Library. Settings › Cover grid can show them everywhere.

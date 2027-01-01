@@ -231,12 +231,13 @@ class Pane extends StatelessWidget {
 /// Fades out what scrolls past the top of [child].
 class TopFade extends StatelessWidget {
   const TopFade({super.key, required this.child});
+  static const height = 14.0;
   final Widget child;
   @override
   Widget build(BuildContext context) => ShaderMask(
         blendMode: BlendMode.dstIn,
         shaderCallback: (r) => LinearGradient(
-            begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0, math.min(1, 14 / math.max(1, r.height))], colors: const [Colors.transparent, Colors.black]).createShader(r),
+            begin: Alignment.topCenter, end: Alignment.bottomCenter, stops: [0, math.min(1, height / math.max(1, r.height))], colors: const [Colors.transparent, Colors.black]).createShader(r),
         child: child,
       );
 }

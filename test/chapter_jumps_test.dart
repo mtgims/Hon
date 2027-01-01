@@ -1,4 +1,5 @@
 // The line of places to jump to in a long list of chapters.
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/models.dart';
@@ -75,6 +76,18 @@ void main() {
       expect(row(499).hitTestable(), findsOneWidget, reason: 'newest first, so the one before is under it');
       expect(t.takeException(), isNull);
 
+      // The line is right over it, and a row under the line can't be tapped.
+      final line = t.getRect(find.byType(ChapterJumps));
+      expect(top, inInclusiveRange(line.bottom, line.bottom + 24));
+      expect(row(501).hitTestable(), findsNothing);
+
+      final deep = page.pixels;
+      await t.tap(find.descendant(of: find.byType(ChapterJumps), matching: find.text('Top')));
+      await t.pumpAndSettle();
+      expect(page.pixels, 0);
+      page.jumpTo(deep);
+      await t.pumpAndSettle();
+
       // All the way back up, the list starts where it did.
       for (var i = 0; page.pixels > 0 && i < 400; i++) {
         page.jumpTo((page.pixels - 300).clamp(0, double.infinity));
@@ -114,6 +127,39 @@ void main() {
     });
   }
 
+  testWidgets('a mouse moves along the line with its wheel or the arrows, and the page stays', (t) async {
+    await start(t, layout: 'desktop', size: const Size(400, 800));
+    final s = long(3600);
+    app.sources['ch'] = _Source(s);
+    app.shelf.add(s);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: ReaderChapterList(s.chapterOf(s.chapters.last), onRead: (_, _, _) async {}))));
+    await t.pumpAndSettle();
+    final page = Scrollable.of(t.element(find.byType(ChapterJumps)), axis: Axis.vertical).position, at = page.pixels;
+    Finder place(String name) => find.descendant(of: find.byType(ChapterJumps), matching: find.text(name)).hitTestable();
+    expect(place('3500'), findsOneWidget);
+    expect(place('100'), findsNothing);
+    final line = t.getCenter(find.byType(ChapterJumps));
+    for (var i = 0; i < 40; i++) {
+      await t.sendEventToBinding(PointerScrollEvent(position: line, kind: PointerDeviceKind.mouse, scrollDelta: const Offset(0, 100)));
+      await t.pump();
+    }
+    expect(place('100'), findsOneWidget);
+    expect(place('Top'), findsOneWidget);
+    expect(page.pixels, at);
+    final left = find.byTooltip('Scroll left'), before = t.getRect(left);
+    for (var i = 0; i < 20; i++) {
+      await t.tap(left, warnIfMissed: false);
+      await t.pumpAndSettle();
+    }
+    expect(place('3500'), findsOneWidget);
+    expect(t.getRect(left), before);
+    await t.tap(place('3400'));
+    await t.pumpAndSettle();
+    expect(row(3400).hitTestable(), findsOneWidget);
+    expect(page.pixels, isNot(at));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets("the places follow the list's order, and a short list has none", (t) async {
     await start(t, layout: 'desktop', size: const Size(1400, 860));
     List<String?> places() => [for (final x in t.widgetList<Text>(find.descendant(of: find.byType(ChapterJumps), matching: find.byType(Text)))) x.data];
@@ -124,10 +170,10 @@ void main() {
     }
 
     await open(long(320));
-    expect(places(), ['300', '200', '100']);
+    expect(places(), ['Top', '300', '200', '100']);
     app.settings.set('detail.chapterOrder', 'oldest');
     await t.pumpAndSettle();
-    expect(places(), ['100', '200', '300']);
+    expect(places(), ['Top', '100', '200', '300']);
     await open(long(99));
     expect(find.byType(ChapterJumps), findsNothing);
     await t.pumpWidget(const SizedBox());

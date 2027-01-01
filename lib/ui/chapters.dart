@@ -175,9 +175,9 @@ class ChapterList extends StatelessWidget {
             }
             return r - skipped;
           }
+          final marks = chapterMarks(list);
           Widget item(BuildContext context, int i) {
               if (i == 0) {
-                final marks = chapterMarks(list);
                 final head = Padding(
                   padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty && marks.isEmpty ? 8 : 0),
                   child: Row(children: [
@@ -220,13 +220,6 @@ class ChapterList extends StatelessWidget {
                                 style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
                       ]),
                     ),
-                  if (marks.isNotEmpty)
-                    ChapterJumps(
-                      stopped: _stoppedAt(series, list),
-                      marks: marks,
-                      rowHeight: PlainRows.of(context) ? _plainHeight(context) : null,
-                      rowOf: (k) => _rowOf(k, between),
-                    ),
                 ]);
               }
               if (i == rows + 1) return const SizedBox(height: 24);
@@ -249,13 +242,17 @@ class ChapterList extends StatelessWidget {
                       },
               );
           }
-          if (!PlainRows.of(context)) return JumpRows(count: rows + 2, builder: item);
+          final plain = PlainRows.of(context) && list.isNotEmpty ? _plainHeight(context) : null;
           return SliverMainAxisGroup(slivers: [
             SliverToBoxAdapter(child: item(context, 0)),
-            if (list.isEmpty)
-              SliverToBoxAdapter(child: item(context, 1))
-            // All as tall, so opening far down the list builds only what's there.
-            else SliverFixedExtentList.builder(itemExtent: _plainHeight(context), itemCount: rows, itemBuilder: (context, i) => item(context, i + 1)),
+            if (marks.isNotEmpty)
+              PinnedHeaderSliver(child: ChapterJumps(stopped: _stoppedAt(series, list), marks: marks, rowHeight: plain, rowOf: (k) => _rowOf(k, between))),
+            UnderJumps(
+              // All as tall, so opening far down the list builds only what's there.
+              sliver: plain != null
+                  ? SliverFixedExtentList.builder(itemExtent: plain, itemCount: rows, itemBuilder: (context, i) => item(context, i + 1))
+                  : JumpRows(count: rows, builder: (context, i) => item(context, i + 1)),
+            ),
             SliverToBoxAdapter(child: item(context, rows + 1)),
           ]);
   }

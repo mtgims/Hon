@@ -1,6 +1,7 @@
+import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -31,8 +32,8 @@ List<(int, int)> _marksOf(List<ChapterEntry> list) {
 
 TextStyle? _style(BuildContext context) => Theme.of(context).textTheme.labelLarge;
 
-/// Places to jump to in a long list of chapters, on one line of its header.
-class ChapterJumps extends StatelessWidget {
+/// Places to jump to in a long list of chapters, on a line that stays over its rows as they scroll.
+class ChapterJumps extends StatefulWidget {
   const ChapterJumps({super.key, required this.stopped, required this.marks, required this.rowHeight, required this.rowOf});
 
   /// Where the chapter the user stopped at is; null when none was begun.
@@ -45,19 +46,62 @@ class ChapterJumps extends StatelessWidget {
   /// The row a chapter is on.
   final int Function(int chapter) rowOf;
 
-  static double heightOf(BuildContext context) => math.max(isDesktop(context) ? 32 : 48, measureText(context, '0', _style(context)).height + 8);
+  static double _line(BuildContext context) => math.max(isDesktop(context) ? 32 : 48, _word(context) + 8);
+  static double _word(BuildContext context) => measureText(context, '0', _style(context)).height;
+
+  /// Keeps the words clear of the [TopFade] over a list on the page itself.
+  static double _above(BuildContext context) => PlainRows.of(context) ? math.max(0, TopFade.height - (_line(context) - _word(context)) / 2) : 0;
+
+  static double heightOf(BuildContext context) => _above(context) + _line(context);
+
+  @override
+  State<ChapterJumps> createState() => _ChapterJumpsState();
+}
+
+class _ChapterJumpsState extends State<ChapterJumps> {
+  static const _arrow = 32.0;
+  final _along = ScrollController();
+
+  /// More places than there's room for.
+  var _more = false;
+
+  @override
+  void dispose() {
+    _along.dispose();
+    super.dispose();
+  }
+
+  bool _measured(ScrollMetricsNotification n) {
+    final arrows = _more && isDesktop(context) ? 2 * _arrow : 0;
+    final more = n.metrics.maxScrollExtent > arrows;
+    if (more != _more) setState(() => _more = more);
+    return false;
+  }
+
+  void _slide(double by) {
+    final at = _along.position, to = (at.pixels + by).clamp(0.0, at.maxScrollExtent);
+    unawaited(Motion.scroll(_along, to));
+  }
+
+  void _wheel(PointerSignalEvent e) {
+    if (e is! PointerScrollEvent || !_more || e.scrollDelta.dy == 0) return;
+    GestureBinding.instance.pointerSignalResolver.register(e, (_) {
+      final at = _along.position;
+      _along.jumpTo((at.pixels + e.scrollDelta.dy).clamp(0.0, at.maxScrollExtent));
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final color = Palette(context).muted, least = isDesktop(context) ? 32.0 : 48.0;
-    Widget place(String name, String? says, int chapter) => Semantics(
+    final color = Palette(context).muted, desktop = isDesktop(context), least = desktop ? 32.0 : 48.0;
+    Widget place(String name, String? says, VoidCallback go) => Semantics(
           button: true,
           label: says,
           excludeSemantics: says != null,
-          onTap: says == null ? null : () => _jump(context, chapter),
+          onTap: says == null ? null : go,
           child: InkWell(
             borderRadius: BorderRadius.circular(Radii.sm),
-            onTap: () => _jump(context, chapter),
+            onTap: go,
             child: Container(
               constraints: BoxConstraints(minWidth: least),
               alignment: Alignment.center,
@@ -66,47 +110,120 @@ class ChapterJumps extends StatelessWidget {
             ),
           ),
         );
-    return SizedBox(
-      height: heightOf(context),
-      child: ScrollConfiguration(
-        // A mouse has no other way along it.
-        behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false, dragDevices: PointerDeviceKind.values.toSet()),
-        child: ListView(scrollDirection: Axis.horizontal, primary: false, padding: EdgeInsets.zero, children: [
-          if (stopped case final at?) place(tr('Where you stopped'), null, at),
-          for (final (hundred, at) in marks) place('$hundred', tr('Go to chapter {n}', {'n': hundred}), at),
+    Widget arrow(IconData icon, String name, int way) => ListenableBuilder(
+          listenable: _along,
+          builder: (context, _) {
+            final at = _along.hasClients && _along.position.hasContentDimensions ? _along.position : null;
+            final end = at == null || (way < 0 ? at.pixels <= 0 : at.pixels >= at.maxScrollExtent);
+            return IconButton(
+              tooltip: name,
+              style: IconButton.styleFrom(fixedSize: const Size.square(_arrow), minimumSize: Size.zero, padding: EdgeInsets.zero, tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+              icon: Icon(icon, size: 20),
+              onPressed: end ? null : () => _slide(way * at.viewportDimension * .8),
+            );
+          },
+        );
+    return Material(
+      type: MaterialType.transparency,
+      child: Container(
+        height: ChapterJumps.heightOf(context),
+        padding: EdgeInsets.only(top: ChapterJumps._above(context)),
+        child: Row(children: [
+          place(tr('Top'), tr('Go to the top'), _toTop),
+          if (desktop && _more) arrow(Icons.chevron_left, tr('Scroll left'), -1),
+          Expanded(
+            // The same one as the arrows come and go.
+            key: const ValueKey('places'),
+            child: Listener(
+              onPointerSignal: _wheel,
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: _measured,
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false, dragDevices: PointerDeviceKind.values.toSet()),
+                  child: SingleChildScrollView(controller: _along, scrollDirection: Axis.horizontal, primary: false, child: Row(children: [
+                    if (widget.stopped case final at?) place(tr('Where you stopped'), null, () => _jump(at)),
+                    for (final (hundred, at) in widget.marks) place('$hundred', tr('Go to chapter {n}', {'n': hundred}), () => _jump(at)),
+                  ])),
+                ),
+              ),
+            ),
+          ),
+          if (desktop && _more) arrow(Icons.chevron_right, tr('Scroll right'), 1),
         ]),
       ),
     );
   }
 
-  /// Puts [chapter] near the top, clear of what's pinned there, without building the rows on the way.
-  void _jump(BuildContext context, int chapter) {
-    final row = rowOf(chapter), scroll = Scrollable.of(context, axis: Axis.vertical).position;
-    final RenderSliver list;
-    final double at;
-    if (rowHeight case final height?) {
-      list = context.findAncestorRenderObjectOfType<RenderSliverToBoxAdapter>()!;
-      at = list.geometry!.scrollExtent + row * height;
-    } else {
-      final rows = context.findAncestorRenderObjectOfType<_RenderJumpRows>()!;
-      list = rows;
-      at = rows.startAt(row + 1);
+  _RenderUnderJumps get _rows {
+    final group = context.findAncestorRenderObjectOfType<RenderSliverMainAxisGroup>()!;
+    var rows = group.firstChild;
+    while (rows is! _RenderUnderJumps) {
+      rows = group.childAfter(rows!);
     }
-    RenderObject top = list;
+    return rows;
+  }
+
+  double _startOf(int row, _RenderUnderJumps rows) => switch (widget.rowHeight) { final height? => row * height, null => (rows.child! as _RenderJumpRows).startAt(row) };
+
+  void _toTop() {
+    _startOf(0, _rows);
+    Scrollable.of(context, axis: Axis.vertical).position.jumpTo(0);
+  }
+
+  /// Puts [chapter] right under this line, without building the rows on the way.
+  void _jump(int chapter) {
+    final rows = _rows, at = _startOf(widget.rowOf(chapter), rows), scroll = Scrollable.of(context, axis: Axis.vertical).position;
+    RenderObject top = rows;
     while (top.parent is! RenderViewport) {
       top = top.parent!;
     }
     final view = top.parent! as RenderViewport;
-    var pinned = 0.0;
+    var pinned = ChapterJumps.heightOf(context);
     for (var s = view.childBefore(top as RenderSliver); s != null; s = view.childBefore(s)) {
       pinned += s.geometry!.maxScrollObstructionExtent;
     }
-    final to = list.constraints.precedingScrollExtent + at - pinned - 48;
+    final to = rows.constraints.precedingScrollExtent + at - pinned;
     scroll.jumpTo(to.clamp(0, math.max(0, scroll.maxScrollExtent)));
     // How long the list is was a guess until its last rows were built.
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (scroll.hasPixels && scroll.pixels > scroll.maxScrollExtent) scroll.jumpTo(scroll.maxScrollExtent);
     });
+  }
+}
+
+/// The rows [ChapterJumps] stays over: drawn and tapped only below it, as it has the page behind it.
+class UnderJumps extends SingleChildRenderObjectWidget {
+  const UnderJumps({super.key, required Widget sliver}) : super(child: sliver);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderUnderJumps();
+}
+
+class _RenderUnderJumps extends RenderProxySliver {
+  final _clip = LayerHandle<ClipRectLayer>();
+
+  Rect get _below => Rect.fromLTRB(0, math.min(constraints.overlap, geometry!.paintExtent), constraints.crossAxisExtent, geometry!.paintExtent);
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (constraints.overlap <= 0) {
+      _clip.layer = null;
+      return super.paint(context, offset);
+    }
+    _clip.layer = context.pushClipRect(needsCompositing, offset, _below, super.paint, oldLayer: _clip.layer);
+  }
+
+  @override
+  Rect? describeApproximatePaintClip(RenderObject child) => constraints.overlap > 0 ? _below : null;
+
+  @override
+  bool hitTestChildren(SliverHitTestResult result, {required double mainAxisPosition, required double crossAxisPosition}) =>
+      mainAxisPosition >= constraints.overlap && super.hitTestChildren(result, mainAxisPosition: mainAxisPosition, crossAxisPosition: crossAxisPosition);
+
+  @override
+  void dispose() {
+    _clip.layer = null;
+    super.dispose();
   }
 }
 
@@ -133,7 +250,7 @@ class _RenderJumpRows extends RenderSliverList {
     }
     final from = indexOf(first), begin = childScrollOffset(first)!;
     final each = (childScrollOffset(last)! + paintExtentOf(last) - begin) / (indexOf(last) - from + 1);
-    final at = math.max(0.0, begin + (index - from) * each);
+    final at = index == 0 ? 0.0 : math.max(0.0, begin + (index - from) * each);
     _start = (index, at);
     markNeedsLayout();
     return at;

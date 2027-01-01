@@ -1308,12 +1308,14 @@ Future<void> tourPages(Audit a) async {
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.long)));
   await settle(t, 6);
   final jumps = find.descendant(of: find.byType(ChapterJumps, skipOffstage: false), matching: find.text(tr('Where you stopped'), skipOffstage: false), skipOffstage: false).last;
-  await t.ensureVisible(jumps);
+  // Halfway down, so no row is cut by the line.
+  await Scrollable.ensureVisible(t.element(jumps), alignment: .5);
   await settle(t, 2);
   await a.check('Series page › places to jump to');
   await t.tap(jumps.hitTestable());
   await settle(t, 2);
   expect(find.textContaining('612').hitTestable(), findsWidgets);
+  await a.check('Series page › deep in the chapters');
   nav.keys['library']!.currentState!.pop();
   await settle(t);
   app.history.markUnread([Site.long.chapterOf(Site.long.chapters[611])]);
