@@ -37,6 +37,7 @@ import 'ui/start_failed.dart';
 import 'ui/widgets.dart' show Watch, confirm;
 import 'ui/navigation.dart';
 import 'ui/page_keys.dart';
+import 'ui/wheel.dart';
 
 final _navigator = GlobalKey<NavigatorState>();
 
@@ -366,12 +367,6 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
   );
 }
 
-class _NoScrollbars extends MaterialScrollBehavior {
-  const _NoScrollbars();
-  @override
-  Widget buildScrollbar(BuildContext context, Widget child, ScrollableDetails details) => child;
-}
-
 class _NoTransition extends PageTransitionsBuilder {
   const _NoTransition();
   // Otherwise the old screen stays up, dead, for the whole animation.
@@ -512,7 +507,7 @@ class _ReaderAppState extends State<ReaderApp> with WidgetsBindingObserver {
             supportedLocales: const [Locale('en'), Locale('es'), Locale('es', '419'), Locale('es', 'ES')],
             localizationsDelegates: GlobalMaterialLocalizations.delegates,
             debugShowCheckedModeBanner: false,
-            scrollBehavior: app.settings.s('theme.scrollbars') == 'off' ? const _NoScrollbars() : null,
+            scrollBehavior: HonScroll(scrollbars: app.settings.s('theme.scrollbars') != 'off'),
             themeMode: ThemeMode.values.byName(app.settings.s('theme.mode')),
             theme: buildTheme(Brightness.light, desktop: d, large: large, ios: ios),
             darkTheme: buildTheme(Brightness.dark, desktop: d, large: large, ios: ios),

@@ -87,6 +87,8 @@ const options = <Opt>[
   Opt('theme.motion', 'Appearance', 'Animations', SType.choice, 'system', choices: {'system': 'Follow system', 'on': 'On|animations', 'off': 'Off|animations'}),
   Opt('theme.scrollbars', 'Appearance', 'Scrollbars', SType.choice, 'off',
       choices: {'off': 'Hidden', 'scrolling': 'While scrolling', 'always': 'Always'}, ui: 'desktop'),
+  Opt('ui.wheel', 'Appearance', 'Mouse wheel speed', SType.choice, 'normal',
+      choices: {'system': 'Follow system', 'normal': 'Normal', 'fast': 'Fast'}, ui: 'desktop'),
   Opt('theme.predictiveBack', 'Appearance', 'Shrink the page when swiping back', SType.toggle, false, ui: 'touch'),
   Opt('ui.haptics', 'Appearance', 'Vibrate on long-press', SType.toggle, true, ui: 'touch'),
   Opt('ui.hideBars', 'Appearance', 'Hide bars while scrolling', SType.toggle, true, ui: 'touch'),

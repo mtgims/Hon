@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 
 import '../core/images.dart';
+import 'wheel_claims.dart';
 
 /// Every [ImageProvider] decodes through here, so AVIF works in all of them.
 class HonBinding extends WidgetsFlutterBinding {
@@ -20,6 +21,10 @@ class HonBinding extends WidgetsFlutterBinding {
 
   @override
   bool get disableAnimations => still?.call() ?? super.disableAnimations;
+
+  final _wheel = WheelClaims();
+  @override
+  WheelClaims get pointerSignalResolver => _wheel;
 
   @override
   ImageCache createImageCache() => HonImageCache();
