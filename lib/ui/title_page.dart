@@ -7,7 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/l10n.dart';
-import 'chapter_ruler.dart';
+import 'chapter_browse.dart';
 import 'kit/kit.dart';
 import 'tokens.dart';
 import 'widgets.dart';
@@ -81,7 +81,7 @@ class TitlePage extends StatefulWidget {
     this.controller,
     this.wrapScroll,
     this.bottomRoom = 0,
-    this.ruler,
+    this.browse,
     this.counts,
   });
 
@@ -118,7 +118,7 @@ class TitlePage extends StatefulWidget {
   final double bottomRoom;
 
   /// Of a button that turns through the chapters.
-  final RulerLink? ruler;
+  final BrowseLink? browse;
 
   /// When the tabs' counts change: only the tabs are built again.
   final Listenable? counts;
@@ -320,7 +320,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                 height: backH,
                 child: _Backdrop(scroll: scroll, look: look, height: backH, cover: widget.cover!),
               ),
-            Positioned.fill(child: ChapterRuler(link: widget.ruler, child: view)),
+            Positioned.fill(child: ChapterBrowse(link: widget.browse, child: view)),
           ]),
         );
       });
@@ -416,7 +416,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                           listenable: widget.counts ?? const _Never(),
                           builder: (_, _) => _PlainTabs(labels: [for (final i in shown) _labels[i]], current: shown.indexOf(now!), onTap: (i) => show(shown[i])),
                         ),
-                      Expanded(child: ChapterRuler(link: widget.ruler, child: list)),
+                      Expanded(child: ChapterBrowse(link: widget.browse, child: list)),
                     ]),
                   ),
                 ]),

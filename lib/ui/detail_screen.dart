@@ -18,7 +18,7 @@ import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
-import 'chapter_ruler.dart';
+import 'chapter_browse.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
 import 'linked_ui.dart';
@@ -47,7 +47,7 @@ class _DetailScreenState extends State<DetailScreen> {
   double _barHeight = _lastBarHeight;
 
   /// Turns the chapters by the floating main button.
-  final _ruler = RulerLink();
+  final _browse = BrowseLink();
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
   String? error;
@@ -96,7 +96,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   void dispose() {
-    _ruler.dispose();
+    _browse.dispose();
     _stop.stop();
     nav.refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
@@ -384,7 +384,7 @@ class _DetailScreenState extends State<DetailScreen> {
       onCoverTap: readable ? _read : null,
       controller: _scroll,
       wrapScroll: _selecting,
-      ruler: below ? _ruler : null,
+      browse: below ? _browse : null,
       // Fixed rather than following the shell bar's fold, which would lay a long list out again
       // every frame.
       bottomRoom: below ? _barHeight + room - BarRoom.of(context) : 0,
@@ -425,7 +425,7 @@ class _DetailScreenState extends State<DetailScreen> {
           final kept = app.shelf.contains(g);
           final read = FilledButton.icon(
             icon: const Icon(Icons.menu_book, size: 20),
-            label: TurnedLabel(link: _ruler, child: ReadLabel(_readLabel(progress, short: true))),
+            label: TurnedLabel(link: _browse, child: ReadLabel(_readLabel(progress, short: true))),
             onPressed: readable ? _read : null,
           );
           return TitleButtons(
@@ -433,7 +433,7 @@ class _DetailScreenState extends State<DetailScreen> {
             main: !readable && app.sources.isNotEmpty && (kept || _movedOn != null)
                 ? FilledButton.icon(icon: const Icon(Icons.travel_explore, size: 20), label: ReadLabel(tr('Find a source')), onPressed: _findSource)
                 : floating && g.isSeries
-                    ? TurnsChapters(link: _ruler, child: read)
+                    ? TurnsChapters(link: _browse, child: read)
                     : read,
             side: [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)

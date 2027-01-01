@@ -13,7 +13,7 @@ import '../core/reading_on.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
-import 'chapter_ruler.dart';
+import 'chapter_browse.dart';
 import 'kit/kit.dart';
 import 'detail_screen.dart';
 import 'gallery_card.dart';
@@ -175,7 +175,7 @@ class ChapterList extends StatelessWidget {
             }
             return r - skipped;
           }
-          final newest = app.settings.s('detail.chapterOrder') == 'newest', scale = app.settings.b('chapters.ruler') ? rulerScale(list, newestFirst: newest) : null;
+          final newest = app.settings.s('detail.chapterOrder') == 'newest', scale = app.settings.b('chapters.browse') ? chapterScale(list, newestFirst: newest) : null;
           Widget item(BuildContext context, int i) {
               if (i == 0) {
                 final head = Padding(
@@ -221,7 +221,7 @@ class ChapterList extends StatelessWidget {
                   ),
                 ]);
               }
-              if (i == rows + 1) return SizedBox(height: scale == null ? 24 : math.max(24, ChapterRuler.roomIn(context)));
+              if (i == rows + 1) return const SizedBox(height: 24);
               final first = i == 1, last = i == rows;
               return SectionRow(
                 first: first,
@@ -244,7 +244,7 @@ class ChapterList extends StatelessWidget {
           final plain = PlainRows.of(context) && list.isNotEmpty ? _plainHeight(context) : null;
           return SliverMainAxisGroup(slivers: [
             SliverToBoxAdapter(child: item(context, 0)),
-            RulerRows(
+            BrowseRows(
               scale: sel?.active ?? false ? null : scale,
               newestFirst: newest,
               stopped: switch (_stoppedAt(series, list)) { final i? => newest ? list.length - 1 - i : i, null => null },

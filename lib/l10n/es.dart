@@ -1407,7 +1407,7 @@ const es419 = <String, Object>{
   'Chapter languages': 'Idiomas de los capítulos',
   'Codes like en, es, pt-br. Empty: all': 'Códigos como en, es, pt-br. Vacío: todos',
   'Show missing chapter numbers': 'Mostrar números de capítulo faltantes',
-  'Ruler for long chapter lists': 'Regla para listas largas de capítulos',
+  'Browse long chapter lists quickly': 'Recorrer rápido las listas largas de capítulos',
   'Long-press on a chapter': 'Mantener presionado un capítulo',
   'Tapping a tag': 'Al tocar una etiqueta',
   'Searches it': 'La busca',

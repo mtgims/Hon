@@ -144,7 +144,7 @@ const options = <Opt>[
       help: 'Codes like en, es, pt-br. Empty: all'),
   Opt('chapters.onePerNumber', 'Title page', 'One copy of each chapter', SType.toggle, true, main: true),
   Opt('chapters.gaps', 'Title page', 'Show missing chapter numbers', SType.toggle, true),
-  Opt('chapters.ruler', 'Title page', 'Ruler for long chapter lists', SType.toggle, true),
+  Opt('chapters.browse', 'Title page', 'Browse long chapter lists quickly', SType.toggle, true),
   Opt('detail.chapterLongPress', 'Title page', 'Long-press on a chapter', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
   Opt('detail.tagTap', 'Title page', 'Tapping a tag', SType.choice, 'search',
@@ -566,7 +566,7 @@ class Settings extends ChangeNotifier with Store {
   static const _ofDevice = {
     ..._place, 'reader.dim', 'reader.warm', 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'sync.filters', 'sync.searches', 'sync.extensions', 'update.skip', 'update.checked', 'about.seen',
   };
-  static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved', 'chapters.rulerHints'};
+  static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved', 'chapters.browseHints'};
 
   /// Those of a backup, [m], in the place of these; or with [add], only what isn't set here, and
   /// lists and per-title settings joined. [folder]: the library folder of [m] can be used here.
@@ -824,11 +824,11 @@ class Settings extends ChangeNotifier with Store {
     _file?.schedule(() => _written);
   }
 
-  /// How often the ruler over long chapter lists showed how it's used.
-  int get rulerHints => switch (_r('chapters.rulerHints')) { final int n => n, _ => 0 };
-  set rulerHints(int n) {
-    if (n == rulerHints) return;
-    _v['chapters.rulerHints'] = n;
+  /// How often a long chapter list showed how it's browsed.
+  int get browseHints => switch (_r('chapters.browseHints')) { final int n => n, _ => 0 };
+  set browseHints(int n) {
+    if (n == browseHints) return;
+    _v['chapters.browseHints'] = n;
     _file?.schedule(() => _written);
   }
 

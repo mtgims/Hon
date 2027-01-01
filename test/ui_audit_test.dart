@@ -35,7 +35,7 @@ import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
-import 'package:hon/ui/chapter_ruler.dart';
+import 'package:hon/ui/chapter_browse.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
 import 'package:hon/ui/empty_library.dart';
@@ -1307,9 +1307,9 @@ Future<void> tourPages(Audit a) async {
   app.history.record(Site.long.chapterOf(Site.long.chapters[611]), 4);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.long)));
   await settle(t, 6);
-  Finder ruler() => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tr('Go to a chapter')).hitTestable();
-  app.settings.rulerHints = 0;
-  await Scrollable.ensureVisible(t.element(find.byType(RulerRows, skipOffstage: false).last));
+  Finder handle() => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tr('Go to a chapter'));
+  app.settings.browseHints = 0;
+  await Scrollable.ensureVisible(t.element(find.byType(BrowseRows, skipOffstage: false).last));
   await settle(t, 2);
   await a.check('Series page › how chapters are browsed');
   await t.pump(const Duration(seconds: 5));
@@ -1330,14 +1330,20 @@ Future<void> tourPages(Audit a) async {
     await t.enterText(find.byType(TextField).last, '613');
     await t.tap(find.text(tr('Go')).last);
   } else {
-    await t.tap(ruler().last);
+    final g = await t.startGesture(t.getCenter(handle().last), kind: PointerDeviceKind.mouse);
+    await g.moveBy(const Offset(0, 5));
+    await g.moveBy(const Offset(0, 120));
     await settle(t, 2);
+    await a.check('Series page › browsing chapters');
+    await g.up();
+    await settle(t, 2);
+    await t.tapAt(t.getCenter(handle().last), kind: PointerDeviceKind.mouse);
     await t.sendKeyEvent(LogicalKeyboardKey.home);
-    for (var n = 0; n < 6; n++) {
+    for (var i = 0; i < 6; i++) {
       await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
     }
-    for (var n = 0; n < 12; n++) {
-      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    for (var i = 0; i < 11; i++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
     }
   }
   await settle(t, 2);

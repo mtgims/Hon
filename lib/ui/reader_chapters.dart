@@ -7,7 +7,7 @@ import '../core/app.dart';
 import '../core/l10n.dart';
 import '../core/library.dart' show LibraryItem;
 import '../core/models.dart';
-import 'chapter_ruler.dart';
+import 'chapter_browse.dart';
 import 'chapters.dart';
 import 'feed.dart' show checkSourceOf, openCheckButton;
 import 'gallery_card.dart' show GalleryCover, displayTitle;
@@ -230,7 +230,7 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
                         if (sheet && !_placed) _place(opens());
                         return Opacity(
                           opacity: sheet && !_placed ? 0 : 1,
-                          child: ChapterRuler(child: CustomScrollView(
+                          child: ChapterBrowse(child: CustomScrollView(
                             controller: widget.scroll ?? (_own ??= ScrollController(initialScrollOffset: opens())),
                             primary: false,
                             slivers: [

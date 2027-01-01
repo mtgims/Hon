@@ -141,7 +141,7 @@ abstract final class Delays {
   static const coverTooltip = Duration(milliseconds: 600);
 
   /// How a button that turns the chapters is used, on it.
-  static const rulerHint = Duration(seconds: 4);
+  static const browseHint = Duration(seconds: 4);
 }
 
 /// Fixed sizes: text that sits on pictures or follows a platform's own spec.
