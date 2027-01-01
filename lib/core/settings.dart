@@ -144,6 +144,7 @@ const options = <Opt>[
       help: 'Codes like en, es, pt-br. Empty: all'),
   Opt('chapters.onePerNumber', 'Title page', 'One copy of each chapter', SType.toggle, true, main: true),
   Opt('chapters.gaps', 'Title page', 'Show missing chapter numbers', SType.toggle, true),
+  Opt('chapters.dial', 'Title page', 'Dial over long chapter lists', SType.toggle, true),
   Opt('detail.chapterLongPress', 'Title page', 'Long-press on a chapter', SType.choice, 'menu', ui: 'touch',
       choices: {'menu': 'Show actions', 'select': 'Select several'}),
   Opt('detail.tagTap', 'Title page', 'Tapping a tag', SType.choice, 'search',

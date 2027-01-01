@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/l10n.dart';
+import 'chapter_dial.dart';
 import 'cover_behind.dart';
 import 'gallery_card.dart' show blurredCover;
 import 'kit/kit.dart';
@@ -325,15 +326,17 @@ class PickedBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         if (box.maxHeight < 600) {
-          return PlainRows(short: true, child: CustomScrollView(primary: false, slivers: [SliverToBoxAdapter(child: head), ...rest]));
+          return PlainRows(short: true, child: ChapterDial(child: CustomScrollView(primary: false, slivers: [SliverToBoxAdapter(child: head), ...rest])));
         }
         return Column(children: [
           head,
           Expanded(
             child: PlainRows(
               short: true,
-              child: TopFade(
-                child: CustomScrollView(key: list, controller: controller?.call(box.maxHeight - PickedHead.height), primary: false, slivers: rest),
+              child: ChapterDial(
+                child: TopFade(
+                  child: CustomScrollView(key: list, controller: controller?.call(box.maxHeight - PickedHead.height), primary: false, slivers: rest),
+                ),
               ),
             ),
           ),

@@ -13,7 +13,7 @@ import '../core/reading_on.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
-import 'chapter_jumps.dart';
+import 'chapter_dial.dart';
 import 'kit/kit.dart';
 import 'detail_screen.dart';
 import 'gallery_card.dart';
@@ -175,11 +175,11 @@ class ChapterList extends StatelessWidget {
             }
             return r - skipped;
           }
-          final marks = chapterMarks(list);
+          final newest = app.settings.s('detail.chapterOrder') == 'newest', scale = app.settings.b('chapters.dial') ? dialScale(list, newestFirst: newest) : null;
           Widget item(BuildContext context, int i) {
               if (i == 0) {
                 final head = Padding(
-                  padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty && marks.isEmpty ? 8 : 0),
+                  padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty ? 8 : 0),
                   child: Row(children: [
                     Expanded(
                         child: Text(
@@ -206,23 +206,22 @@ class ChapterList extends StatelessWidget {
                       ),
                   ]),
                 );
-                if (gaps.isEmpty && marks.isEmpty) return head;
+                if (gaps.isEmpty) return head;
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   head,
-                  if (gaps.isNotEmpty)
-                    Padding(
-                      padding: EdgeInsets.fromLTRB(4, 0, 0, marks.isEmpty ? 8 : 0),
-                      child: Row(children: [
-                        Icon(Icons.warning_amber_rounded, size: 16, color: StatusColors.warn(context)),
-                        const SizedBox(width: 6),
-                        Expanded(
-                            child: Text(missingLabel(gaps),
-                                style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
-                      ]),
-                    ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
+                    child: Row(children: [
+                      Icon(Icons.warning_amber_rounded, size: 16, color: StatusColors.warn(context)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                          child: Text(missingLabel(gaps),
+                              style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                    ]),
+                  ),
                 ]);
               }
-              if (i == rows + 1) return const SizedBox(height: 24);
+              if (i == rows + 1) return SizedBox(height: scale == null ? 24 : math.max(24, ChapterDial.roomIn(context)));
               final first = i == 1, last = i == rows;
               return SectionRow(
                 first: first,
@@ -245,9 +244,13 @@ class ChapterList extends StatelessWidget {
           final plain = PlainRows.of(context) && list.isNotEmpty ? _plainHeight(context) : null;
           return SliverMainAxisGroup(slivers: [
             SliverToBoxAdapter(child: item(context, 0)),
-            if (marks.isNotEmpty)
-              PinnedHeaderSliver(child: ChapterJumps(stopped: _stoppedAt(series, list), marks: marks, rowHeight: plain, rowOf: (k) => _rowOf(k, between))),
-            UnderJumps(
+            DialRows(
+              scale: sel?.active ?? false ? null : scale,
+              newestFirst: newest,
+              stopped: switch (_stoppedAt(series, list)) { final i? => newest ? list.length - 1 - i : i, null => null },
+              rowHeight: plain,
+              rowOf: (k) => _rowOf(k, between),
+              chapterAt: (row) => row - between.where((g) => _rowOf(g.$1, between) + 1 < row).length,
               // All as tall, so opening far down the list builds only what's there.
               sliver: plain != null
                   ? SliverFixedExtentList.builder(itemExtent: plain, itemCount: rows, itemBuilder: (context, i) => item(context, i + 1))
@@ -267,8 +270,7 @@ double _plainHeight(BuildContext context) => math.max(_plainLeast(context), meas
 double chapterOffset(BuildContext context, Gallery series, ChapterEntry e) {
   final list = _inOrder(series), at = list.indexWhere((x) => x.gallery.key == e.gallery.key);
   final gaps = app.settings.b('chapters.gaps') ? app.chapters.gaps(series) : const <(int, int)>[];
-  final jumps = chapterMarks(list).isEmpty ? 0 : ChapterJumps.heightOf(context);
-  return _plainLeast(context) + jumps + _rowOf(at, _gapsBetween(list, gaps)) * _plainHeight(context);
+  return _plainLeast(context) + _rowOf(at, _gapsBetween(list, gaps)) * _plainHeight(context);
 }
 
 /// The row of [list]'s chapter [k], with a row for each of the gaps [between] them.

@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/l10n.dart';
+import 'chapter_dial.dart';
 import 'kit/kit.dart';
 import 'tokens.dart';
 import 'widgets.dart';
@@ -315,7 +316,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                 height: backH,
                 child: _Backdrop(scroll: scroll, look: look, height: backH, cover: widget.cover!),
               ),
-            Positioned.fill(child: view),
+            Positioned.fill(child: ChapterDial(child: view)),
           ]),
         );
       });
@@ -411,7 +412,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                           listenable: widget.counts ?? const _Never(),
                           builder: (_, _) => _PlainTabs(labels: [for (final i in shown) _labels[i]], current: shown.indexOf(now!), onTap: (i) => show(shown[i])),
                         ),
-                      Expanded(child: list),
+                      Expanded(child: ChapterDial(child: list)),
                     ]),
                   ),
                 ]),
