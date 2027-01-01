@@ -53,10 +53,14 @@ class ReadChapter {
   final ReaderSession session;
   final String label;
 
+  /// The code its pages are fetched by ([Source.codeId]), the same while it's open: an update
+  /// meanwhile doesn't load again what is being read.
+  final String? codeId;
+
   /// Its pages still loading stop here once it isn't wanted.
   final stop = Stop();
 
-  ReadChapter(ChapterPages c, {String label = '', int start = 0})
+  ReadChapter(ChapterPages c, {String label = '', int start = 0, this.codeId})
       : gallery = c.gallery,
         label = c.gallery.chapterTitle.isNotEmpty ? c.gallery.chapterTitle : label,
         pages = c.pages,
@@ -108,9 +112,9 @@ final class GapSlot extends Slot {
 /// What the reader reads, apart from drawing it: a run of chapters, one after the other; where the reader is in it; and the chapters before and after, found and
 /// loaded as the reader nears them. Without [find] it holds one chapter and no gaps.
 class Reading extends ChangeNotifier {
-  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, this.ending, required this.record, this.sizeOf, this.seen = _seenAlways, bool Function()? runOn})
+  Reading(ChapterPages first, {int start = 0, this._within, String label = '', this.find, this.ending, required this.record, this.sizeOf, this.codeOf, this.seen = _seenAlways, bool Function()? runOn})
       : _runOn = runOn ?? _always {
-    final c = _sized(ReadChapter(first, label: label, start: start));
+    final c = _sized(ReadChapter(first, label: label, start: start, codeId: codeOf?.call(first.gallery)));
     chapters.add(c);
     _chapter = c;
     if (find == null) {
@@ -132,6 +136,9 @@ class Reading extends ChangeNotifier {
   /// A page's size in the file, when it was seen before: a chapter opened again has its pages'
   /// heights from the start.
   final Size? Function(ReadChapter chapter, int page)? sizeOf;
+
+  /// Names the code a chapter's pages would be fetched by now (see [ReadChapter.codeId]).
+  final String? Function(Gallery g)? codeOf;
 
   /// Whether a page can be read: loaded, or failed for good. Until then it isn't the reader's place;
   /// [arrived] says when it is.
@@ -437,7 +444,7 @@ class Reading extends ChangeNotifier {
     try {
       final got = await link.load();
       if (_gone || !identical(e.link, link)) return null;
-      final c = _sized(ReadChapter(got, label: link.label));
+      final c = _sized(ReadChapter(got, label: link.label, codeId: codeOf?.call(got.gallery)));
       if (d > 0) c.missing = link.missing;
       return c;
     } on Exception catch (err) {
@@ -480,7 +487,7 @@ class Reading extends ChangeNotifier {
   void goTo(ChapterPages chapter, {String label = '', int start = 0, double? within}) {
     if (_gone) return;
     recordWithin();
-    _replace(_sized(ReadChapter(chapter, label: label, start: start)), within);
+    _replace(_sized(ReadChapter(chapter, label: label, start: start, codeId: codeOf?.call(chapter.gallery))), within);
   }
 
   void _replace(ReadChapter c, [double? within]) {

@@ -910,17 +910,22 @@ var theme = {
         expect(File('${dir.path}/extensions/com.alpha.js').existsSync(), isFalse);
         expect(await listed(m, 'com.alpha'), 'https://alpha.com|manga|1.0.0');
 
+        final before = m.sources['com.alpha']!.codeId;
+        expect(before, isNotNull);
         publish(theme: '1.1.0');
         expect(await m.updates(), isEmpty, reason: 'the site itself did not change');
         expect(m.pendingThemes.single.theme.version, '1.1.0');
         await m.updateAll();
         expect(m.themes['wp']!.version, '1.1.0');
         expect(await listed(m, 'com.alpha'), 'https://alpha.com|manga|1.1.0');
+        final after = m.sources['com.alpha']!.codeId;
+        expect(after, isNot(before), reason: 'its theme is the code it runs');
 
         publish(theme: '1.1.0', version: '1.0.1');
         final ups = await m.updates();
         await m.update(ups.single);
         expect(m.installed['com.alpha']!.version, '1.0.1');
+        final codeId = m.sources['com.alpha']!.codeId;
         await m.flush();
 
         final again = Extensions(Directory('${dir.path}/extensions'), secrets, settings, sources = {},
@@ -928,6 +933,7 @@ var theme = {
         addTearDown(() => finish(again));
         await again.load();
         expect(await listed(again, 'com.alpha'), 'https://alpha.com|manga|1.1.0');
+        expect(sources['com.alpha']!.codeId, codeId, reason: 'the same after a restart');
       });
 
       test('a site that moves to another theme updates onto it and keeps its settings', () async {

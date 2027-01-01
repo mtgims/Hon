@@ -181,10 +181,13 @@ class AppImage extends ImageProvider<AppImage> {
   /// The source it's for, whose rate limits it keeps.
   final String? source;
 
+  /// The code that fetches it ([Source.codeId]), for a page: what other code fetched isn't it.
+  final String? by;
+
   /// A cover: fetched and decoded a few at a time, newest first, and dropped, or its download
   /// ended, once nothing shows it. Only its first frame is drawn.
   final bool cover;
-  const AppImage(this.key, this.url, {this.fix, this.stop, this.check, this.source, this.cover = false});
+  const AppImage(this.key, this.url, {this.fix, this.stop, this.check, this.source, this.by, this.cover = false});
 
   factory AppImage.url(String u, {String? source}) => AppImage(u, (_) async => Uri.parse(u), source: source, cover: true);
 
@@ -201,7 +204,7 @@ class AppImage extends ImageProvider<AppImage> {
   ImageStreamCompleter loadImage(AppImage key, ImageDecoderCallback decode) => loadAs(this, decode);
 
   /// The picture's file as the site sent it, kept already or fetched.
-  Future<Uint8List> bytes() => app.images.get(key, url, fix: fix, stop: stop, check: check, source: source);
+  Future<Uint8List> bytes() => app.images.get(key, url, fix: fix, stop: stop, check: check, source: source, by: by);
 
   /// Pages on their way, by the image cache's key.
   static final _loads = <Object, SharedStop>{};
@@ -254,7 +257,7 @@ class AppImage extends ImageProvider<AppImage> {
   Future<ui.Codec> _load(Object cacheKey, ImageDecoderCallback decode) async {
     final going = _loads[cacheKey] = SharedStop()..join(stop);
     try {
-      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: going.stop, check: check, source: source)));
+      return await decode(await imageBuffer(await app.images.get(key, url, fix: fix, stop: going.stop, check: check, source: source, by: by)));
     } catch (_) {
       // Only while it's still this load the cache has there.
       if (_loads[cacheKey] == going) _forget(cacheKey);
@@ -268,9 +271,9 @@ class AppImage extends ImageProvider<AppImage> {
   static void _forget(Object cacheKey) => Future.microtask(() => PaintingBinding.instance.imageCache.evict(cacheKey));
 
   @override
-  bool operator ==(Object other) => other is AppImage && other.key == key;
+  bool operator ==(Object other) => other is AppImage && other.key == key && other.by == by;
   @override
-  int get hashCode => key.hashCode;
+  int get hashCode => Object.hash(key, by);
 }
 
 /// A cover that is asked for only while its page is on screen. Flutter's [Image] keeps waiting

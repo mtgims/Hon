@@ -279,6 +279,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
         app.readAhead.at(g, page);
       },
       sizeOf: (c, i) => fileSizes[image(c, i)],
+      codeOf: (g) => app.sources[g.source]?.codeId,
       seen: _pageThere,
       runOn: () => app.settings.b('reader.runOn'))
     ..onPrepended = _prepended
@@ -329,7 +330,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     if (c.pages != null) return pageImage(c.pages![i]);
     final g = c.gallery;
     return AppImage(ImageCacheDisk.pageKey(g, i), (attempt) => _source(g).pageUrl(g, i, attempt: attempt),
-        fix: (u, b) => _source(g).fixPage(u, b), check: () => _source(g).listedPageUrl(g, i), source: g.source, stop: c.stop);
+        fix: (u, b) => _source(g).fixPage(u, b), check: () => _source(g).listedPageUrl(g, i), source: g.source, by: c.codeId, stop: c.stop);
   }
 
   /// What a page is drawn, preloaded and measured from, all one decode: no bigger than the

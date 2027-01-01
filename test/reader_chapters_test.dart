@@ -14,7 +14,7 @@ import 'package:hon/ui/kit/kit.dart' show SidePanel, chordLabel;
 import 'package:hon/ui/reader_chapters.dart';
 import 'package:hon/ui/reader_page.dart' show ReaderPageImage;
 import 'package:hon/ui/reader_screen.dart';
-import 'package:hon/ui/widgets.dart' show AppImage, fileSizes;
+import 'package:hon/ui/widgets.dart' show AppImage, BoxImage, fileSizes;
 import 'package:material_ui/material_ui.dart';
 
 import 'library_screen_test.dart' as l;
@@ -26,6 +26,8 @@ class _Site extends ChapterSource {
   Object? fails;
   @override
   String get id => 'plain';
+  @override
+  String? codeId;
   @override
   Future<Gallery> chapter(Gallery series, String id, {Stop? stop}) async {
     asked.add(id);
@@ -106,6 +108,29 @@ void main() {
       expect(strip(t), was);
     });
   }
+
+  testWidgets("an extension updated while its chapter is read leaves the pages there; opened again, they're asked of the new code", (t) async {
+    String? shown() => switch (t.widget<ReaderPageImage>(find.byType(ReaderPageImage).first).provider) {
+          BoxImage(image: final AppImage page) => page.by,
+          final other => throw StateError('$other'),
+        };
+    await open(t, beside: false);
+    expect(shown(), isNull);
+    await t.pumpWidget(const SizedBox());
+    site.codeId = 'old';
+    final reader = MaterialApp(home: ReaderScreen(chapter(30), chapters: app.readingOn.find, ending: app.readingOn.ending));
+    await t.pumpWidget(reader);
+    await settle(t);
+    expect(shown(), 'old');
+    site.codeId = 'new';
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await settle(t);
+    expect(shown(), 'old');
+    await t.pumpWidget(const SizedBox());
+    await t.pumpWidget(reader);
+    await settle(t);
+    expect(shown(), 'new');
+  });
 
   testWidgets('a click on the page or Escape closes the list, and neither turns the page or leaves', (t) async {
     await open(t, beside: false, page: 2);

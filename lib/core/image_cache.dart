@@ -30,13 +30,14 @@ class ImageCacheDisk {
   /// The key of a gallery's page [i], counted from 0.
   static String pageKey(Gallery g, int i) => '${g.key}#$i';
 
-  /// The page as kept from reading it, already put together ([Source.fixPage]), if it came from [u].
-  Future<Uint8List?> readPage(Gallery g, int i, Uri u) async {
+  /// The page as kept from reading it, already put together ([Source.fixPage]), if it came from
+  /// [u] and the code [by] names fetched it (see [get]).
+  Future<Uint8List?> readPage(Gallery g, int i, Uri u, {String? by}) async {
     final f = _f(pageKey(g, i));
     try {
       if (!await f.exists()) return null;
       final kept = _Cached.read(await f.readAsBytes());
-      return kept.from == _name(u) ? kept.bytes : null;
+      return kept.from == _name(u) && kept.fetchedBy(by) ? kept.bytes : null;
     } on FileSystemException {
       return null;
     }
@@ -64,6 +65,10 @@ class ImageCacheDisk {
   /// doesn't stay. When [check] fails (offline) the cached file is used. [source], the source it
   /// is for, holds the request to that source's limits (see [SiteGate]).
   ///
+  /// [by] names the code that fetches it ([Source.codeId]). A file other code fetched is fetched
+  /// again: that code may have asked in a way the site answers with another picture. The file
+  /// stays, and is used, while that fails.
+  ///
   /// It tries as [tries] says, the first try being [attempt] (each asks [url] for the address
   /// again): a caller that tries again itself asks for one try at a time.
   Future<Uint8List> get(String key, Future<Uri> Function(int attempt) url,
@@ -71,6 +76,7 @@ class ImageCacheDisk {
       Stop? stop,
       Future<Uri?> Function()? check,
       String? source,
+      String? by,
       Retry tries = retries,
       int attempt = 0}) {
     if (_inflight[key] case final going? when !going.stop.stopped) {
@@ -79,35 +85,41 @@ class ImageCacheDisk {
     }
     final going = _Fetch()..join(stop);
     _inflight[key] = going;
-    going.bytes = _get(key, url, fix, going.stop, check, source, tries, attempt).whenComplete(() {
+    going.bytes = _get(key, url, fix, going.stop, check, source, by, tries, attempt).whenComplete(() {
       if (_inflight[key] == going) _inflight.remove(key);
     });
     return going.bytes;
   }
 
   Future<Uint8List> _get(String key, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
-      Stop stop, Future<Uri?> Function()? check, String? source, Retry tries, int attempt) async {
+      Stop stop, Future<Uri?> Function()? check, String? source, String? by, Retry tries, int attempt) async {
     final f = _f(key), disk = settings.i('net.cacheMb') > 0;
     _Cached? kept;
+    var otherCode = false;
     if (disk && await f.exists()) {
       kept = _Cached.read(await f.readAsBytes());
-      if (check == null) return kept.bytes;
+      otherCode = !kept.fetchedBy(by);
+      if (check == null && !otherCode) return kept.bytes;
       final Uri? now;
       try {
-        now = await check();
+        now = await check?.call();
       } on Exception {
         return kept.bytes;
       }
-      if (now == null || kept.from == _name(now)) return kept.bytes;
+      if (now == null || kept.from == _name(now)) {
+        if (!otherCode) return kept.bytes;
+      } else {
+        otherCode = false;
+      }
     }
     try {
-      return await _fetch(f, url, fix, stop, disk, source, tries, attempt);
+      return await _fetch(f, url, fix, stop, disk, source, by, otherCode ? const Retry(1) : tries, attempt);
     } on Stopped {
       rethrow;
     } on Exception catch (e) {
       // A file from before files said where they came from is kept when it can't be replaced;
       // one known to be from elsewhere isn't.
-      if (kept != null && kept.from == null) return kept.bytes;
+      if (kept != null && (otherCode || kept.from == null)) return kept.bytes;
       final before = _before(key);
       if (disk && e is NetException && await before.exists()) return _Cached.read(await before.readAsBytes()).bytes;
       rethrow;
@@ -119,7 +131,7 @@ class ImageCacheDisk {
   static bool _netFailed(Object e) => e is NetException && e is! AskedToWait && e is! NetworkRefused;
 
   Future<Uint8List> _fetch(File f, Future<Uri> Function(int) url, Future<Uint8List> Function(Uri, Uint8List)? fix,
-          Stop stop, bool disk, String? source, Retry tries, int first) =>
+          Stop stop, bool disk, String? source, String? by, Retry tries, int first) =>
       tries.run((n) async {
         final attempt = first + n;
         final u = await stop.step(url(attempt));
@@ -134,7 +146,7 @@ class ImageCacheDisk {
           final tmp = File('${f.path}.part');
           final out = await tmp.open(mode: FileMode.write);
           try {
-            await out.writeFrom(_Cached.head(_name(u)));
+            await out.writeFrom(_Cached.head(_name(u), by));
             await out.writeFrom(bytes);
           } finally {
             await out.close();
@@ -189,16 +201,19 @@ class ImageCacheDisk {
   }
 }
 
-/// A cached file: one line `HONIMG1 file-name` before the picture. Files from before have
-/// none, and no picture format starts that way.
+/// A cached file: one line `HONIMG1 file-name code` before the picture, `code` being what fetched
+/// it, where that's known. Files from before have no line, and no picture format starts that way.
 class _Cached {
   final Uint8List bytes;
-  final String? from;
-  const _Cached(this.bytes, this.from);
+  final String? from, by;
+  const _Cached(this.bytes, this.from, [this.by]);
+
+  /// Always, when nobody says which code would fetch it now.
+  bool fetchedBy(String? code) => code == null || code == by;
 
   static final _magic = Uint8List.fromList('HONIMG1 '.codeUnits);
 
-  static Uint8List head(String name) => Uint8List.fromList([..._magic, ...utf8.encode(name), 10]);
+  static Uint8List head(String name, String? by) => Uint8List.fromList([..._magic, ...utf8.encode(by == null ? name : '$name $by'), 10]);
 
   factory _Cached.read(Uint8List all) {
     if (all.length < _magic.length) return _Cached(all, null);
@@ -207,7 +222,9 @@ class _Cached {
     }
     final end = all.indexOf(10, _magic.length);
     if (end < 0) return _Cached(all, null);
-    return _Cached(Uint8List.sublistView(all, end + 1), utf8.decode(Uint8List.sublistView(all, _magic.length, end), allowMalformed: true));
+    // An address' path has no space: it's %20 there.
+    final line = utf8.decode(Uint8List.sublistView(all, _magic.length, end), allowMalformed: true).split(' ');
+    return _Cached(Uint8List.sublistView(all, end + 1), line.first, line.elementAtOrNull(1));
   }
 }
 

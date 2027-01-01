@@ -33,7 +33,10 @@ class ExtensionSource extends Source {
   final _pageLists = <String, List<PageRef>>{};
   Future<Set<String>>? _methods;
 
-  ExtensionSource(this.ext)
+  @override
+  final String? codeId;
+
+  ExtensionSource(this.ext, {this.codeId})
       : _links = LinkPatterns(ext.manifest),
         _caps = {for (final c in (ext.manifest['capabilities'] as List?) ?? const []) '$c'};
 

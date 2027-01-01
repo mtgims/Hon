@@ -149,6 +149,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- After an extension is fixed, chapters you opened before show the right pages too, and downloading them no longer saves the wrong ones.
 - In continuous reading, pages you already read are there at once when you scroll back, and long ones no longer load again when you scroll fast.
 - A very quick flick turns the page.
 - Until you've searched something, Search starts with all sources, not the first one in the list.

@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/image_cache.dart';
+import 'package:hon/core/models.dart';
 import 'package:hon/core/net.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/work.dart' as work;
@@ -110,5 +111,46 @@ void main() {
     await old.writeAsBytes(pages['/ch1/13.webp']!);
     final shown = await cache.get('chapter#0', (_) async => at('/gone.webp'), check: () async => at('/gone.webp'));
     expect(utf8.decode(shown), 'page thirteen');
+  });
+
+  group('a page fetched by other code of its extension', () {
+    Future<String> page(String? by, {String path = '/ch1/01.webp'}) async => utf8.decode(await cache.get('chapter#0', (_) async => at(path), check: () async => at(path), by: by));
+
+    test('is fetched again, once', () async {
+      await page('one');
+      pages['/ch1/01.webp'] = utf8.encode('the right page');
+      addTearDown(() => pages['/ch1/01.webp'] = utf8.encode('page one'));
+      expect(await page('one'), 'page one');
+      expect(await page('two'), 'the right page');
+      expect(await page('two'), 'the right page');
+      expect(hits, 2);
+    });
+
+    test('so is one from before pages said which code fetched them', () async {
+      await File(p.join(dir.path, sha1.convert('chapter#0'.codeUnits).toString())).writeAsBytes(utf8.encode('HONIMG1 01.webp\na notice'));
+      expect(await page('one'), 'page one');
+      expect(await page('one'), 'page one');
+      expect(hits, 1);
+    });
+
+    test('stays when the site has it no longer, after one try', () async {
+      await page('one');
+      final body = pages.remove('/ch1/01.webp')!;
+      addTearDown(() => pages['/ch1/01.webp'] = body);
+      expect(await page('two'), 'page one');
+      expect(hits, 2);
+    });
+
+    test('is not shown for a page that has another address now', () async {
+      await page('one', path: '/ch1/13.webp');
+      await expectLater(page('two', path: '/gone.webp'), throwsA(isA<NetException>()));
+    });
+
+    test('is not handed to a download', () async {
+      final g = Gallery(source: 's', id: '1', title: 'T', pages: 1);
+      await cache.get(ImageCacheDisk.pageKey(g, 0), (_) async => at('/ch1/01.webp'), by: 'one');
+      expect(await cache.readPage(g, 0, at('/ch1/01.webp'), by: 'one'), utf8.encode('page one'));
+      expect(await cache.readPage(g, 0, at('/ch1/01.webp'), by: 'two'), isNull);
+    });
   });
 }

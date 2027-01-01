@@ -192,6 +192,10 @@ abstract class Source {
   /// more than one call per chapter; null when it would be one request per page.
   Future<Uri?> listedPageUrl(Gallery g, int index) async => null;
 
+  /// Names the code that finds and fetches pages, so one kept from before it changed is fetched
+  /// again; null when that never changes by itself.
+  String? get codeId => null;
+
   /// Some sites scramble their pages; this undoes it.
   Future<Uint8List> fixPage(Uri url, Uint8List bytes) async => bytes;
 

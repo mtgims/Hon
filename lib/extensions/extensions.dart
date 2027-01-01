@@ -416,6 +416,9 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
     return false;
   }
 
+  /// Names [i]'s code, its theme's included.
+  String _codeId(Installed i) => sha256.convert(utf8.encode('${i.sha256} ${themes[i.theme]?.sha256 ?? ''}')).toString().substring(0, 16);
+
   /// What the extension's engine runs, read the first time it starts. A failure shows on its row
   /// and fails that call; the next call tries again.
   Future<ExtensionCode> _codeOf(Installed i) async {
@@ -681,7 +684,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       errors[i.id] = _missing;
       return;
     }
-    final src = sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings, load: () => _codeOf(i)))
+    final src = sources[i.id] = ExtensionSource(_build(i.id, i.manifest, package, i.settings, load: () => _codeOf(i)), codeId: _codeId(i))
       ..append = i.append
       ..defaultFilters = i.filters
       ..onBroken = () => unawaited(lookForFix(i.id));

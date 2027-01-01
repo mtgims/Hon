@@ -447,7 +447,7 @@ class App {
         shelf.wanted(key);
         a.readAhead.leave(key);
       })
-      ..readPage = images.readPage;
+      ..readPage = (g, i, from) => images.readPage(g, i, from, by: sources[g.source]?.codeId);
     extensions.onLetIn = downloads.tryAgain;
     downloads.chaptersToGet = (s) async {
       await a.openSeries(s.seriesKey);

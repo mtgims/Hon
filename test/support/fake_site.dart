@@ -84,6 +84,11 @@ class FakeSite {
   /// Whether the extension has a password setting, and a plain one beside it.
   bool signsIn = false;
 
+  /// Whether a page asked for without the site's Referer is sent on to a [notice], and whether the
+  /// extension gives its pages that Referer.
+  bool guardsPages = false, sendsReferer = false;
+  static const notice = 'notice';
+
   /// A chapter the extension says needs an account, by id, though its site has no sign-in.
   String? locked;
 
@@ -153,7 +158,8 @@ var extension = {
     return item;
   },
   async page(req) {${locked == null ? '' : "\n    if (req.chapter === '$locked') throw host.error('login', 'Fake Site keeps this chapter locked');"}
-    return BASE + '/img/' + req.id + '/' + req.chapter + '/' + (req.index + 1) + '.png';
+    var url = BASE + '/img/' + req.id + '/' + req.chapter + '/' + (req.index + 1) + '.png';
+    return ${sendsReferer ? "{ url: url, headers: { Referer: BASE + '/' } }" : 'url'};
   },
 };
 ''';
@@ -274,6 +280,11 @@ var extension = {
           res.add(_images['large-$id'] ??= img.encodePng(img.copyResize(_draw(int.parse(id), 0, cover: true), width: 900)));
         case ['img', final id, 'cover.png']:
           _png(res, 'cover-$id', () => _draw(id.hashCode, 0, cover: true));
+        case ['img', 'notice.png']:
+          _png(res, notice, () => _draw(99, 9));
+        case ['img', _, _, _] when guardsPages && r.headers.value('referer') != '$base/':
+          res.statusCode = HttpStatus.found;
+          res.headers.set('location', '$base/img/notice.png');
         case ['img', final id, final chapter, final file] when file.endsWith('.png'):
           final page = int.tryParse(file.substring(0, file.length - 4));
           final s = catalogue.where((s) => s.id == id).firstOrNull;
