@@ -10,6 +10,7 @@ import '../core/chapter_lists.dart';
 import '../core/l10n.dart';
 import 'dial_scale.dart';
 import 'kit/kit.dart';
+import 'navigation.dart';
 import 'tokens.dart';
 import 'widgets.dart' show Watch;
 
@@ -22,8 +23,14 @@ DialScale? dialScale(List<ChapterEntry> list, {required bool newestFirst}) {
   return scale.numberAt(scale.last) < 100 ? null : scale;
 }
 
+/// Sent up from a [ChapterDial] as it opens and folds, for what would be in its way.
+class DialOpened extends Notification {
+  const DialOpened(this.open);
+  final bool open;
+}
+
 /// A dial to turn through a long list of chapters with, like a camera's zoom, over the list in
-/// [child]. Folded, it's the chapter at the top between the first and the last.
+/// [child]. Folded, it's the number of the chapter at the top.
 class ChapterDial extends StatefulWidget {
   const ChapterDial({super.key, required this.child});
   final Widget child;
@@ -73,6 +80,23 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
   double? _held;
   bool _moved = false, _asked = false;
 
+  /// The shell's bar stays as it is while the dial is open, which would move with it.
+  bool _holds = false;
+
+  void _hold(bool on) {
+    if (on == _holds || on && BarRoom.of(context) == 0) return;
+    nav.bars.held = _holds = on;
+    final rows = _rows;
+    // The end of the list came in meanwhile.
+    if (!on && (rows == null || rows.left < BarRoom.of(context))) nav.showBars();
+  }
+
+  @override
+  void deactivate() {
+    if (_holds) nav.bars.held = _holds = false;
+    super.deactivate();
+  }
+
   @override
   void dispose() {
     _face.dispose();
@@ -110,8 +134,8 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
       setState(() {
         _builtFor = now;
         _inSight = sight;
-        if (!sight) _open = false;
       });
+      if (!sight) _show(false);
     }
     if (rows == null || scale == null) return;
     final pixels = rows.pixels, was = (_at, _zoom);
@@ -135,6 +159,8 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
   void _show(bool open) {
     if (open == _open) return;
     setState(() => _open = open);
+    _hold(open);
+    DialOpened(open).dispatch(context);
     if (open) _focus.requestFocus();
   }
 
@@ -278,12 +304,11 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
       _go(chapter.toDouble());
     }
 
-    Widget pill(String text, int to, Alignment side) => Expanded(
-          child: Align(alignment: side, child: FilledButton(
-            style: FilledButton.styleFrom(
+    Widget end(String text, int to, Alignment side) => Expanded(
+          child: Align(alignment: side, child: TextButton(
+            style: TextButton.styleFrom(
               minimumSize: Size.square(button),
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              backgroundColor: p.raised,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
               foregroundColor: p.s.onSurface,
             ),
             onPressed: () => goTo(to),
@@ -333,9 +358,19 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
       builder: (context, _) {
         final at = _at.round(), name = scale.name(at);
         final pill = FilledButton(
-          style: FilledButton.styleFrom(minimumSize: Size(84, button), padding: const EdgeInsets.symmetric(horizontal: 14)),
+          style: FilledButton.styleFrom(
+            minimumSize: Size(76, isDesktop(context) ? button : 40),
+            tapTargetSize: isDesktop(context) ? MaterialTapTargetSize.shrinkWrap : MaterialTapTargetSize.padded,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            backgroundColor: _open ? null : p.raised,
+            foregroundColor: _open ? null : p.s.onSurface,
+          ),
           onPressed: () => _show(!_open),
-          child: Text(name, maxLines: 1, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: p.s.onPrimary)),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.speed, size: 18),
+            const SizedBox(width: 6),
+            Text(name, maxLines: 1, style: Theme.of(context).textTheme.titleMedium?.copyWith(color: _open ? p.s.onPrimary : p.s.onSurface)),
+          ]),
         );
         // A tooltip's long press would take a finger that rests before it turns.
         return Semantics(
@@ -411,11 +446,11 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
                   top: buttonsAt,
                   height: button,
                   child: Row(children: [
-                    pill(tr('First'), 0, Alignment.centerLeft),
+                    _open ? end(tr('First'), 0, Alignment.centerLeft) : const Spacer(),
                     const SizedBox(width: Gaps.min),
                     now,
                     const SizedBox(width: Gaps.min),
-                    pill(tr('Last'), scale.last, Alignment.centerRight),
+                    _open ? end(tr('Last'), scale.last, Alignment.centerRight) : const Spacer(),
                   ]),
                 ),
               ]),
@@ -499,6 +534,9 @@ class _DialRowsState extends State<DialRows> {
   ScrollPosition get _scroll => Scrollable.of(context, axis: Axis.vertical).position;
   RenderProxySliver get _sliver => context.findRenderObject()! as RenderProxySliver;
   double get pixels => _scroll.pixels;
+
+  /// Still to scroll.
+  double get left => _scroll.maxScrollExtent - _scroll.pixels;
 
   /// The list is what's on screen, not what's over it.
   bool get inSight => _sliver.geometry != null && _sliver.constraints.precedingScrollExtent - pixels < _scroll.viewportDimension / 2;

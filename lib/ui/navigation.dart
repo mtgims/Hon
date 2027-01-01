@@ -129,6 +129,9 @@ class BarsState extends ChangeNotifier {
   /// Animating under a moving finger draws frames between touch events and the list stutters.
   bool animated = true;
 
+  /// Scrolling leaves the bars as they are: something over them is under the finger.
+  bool held = false;
+
   /// True only when the bars are fully shown.
   bool get value => _hidden == 0;
   set value(bool shown) => _set(shown ? 0 : 1, true);

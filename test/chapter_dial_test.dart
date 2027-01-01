@@ -45,13 +45,19 @@ Future<int> built(Future<void> Function() run) async {
   return n;
 }
 
-Finder pill(String name) => find.descendant(of: find.byType(ChapterDial), matching: find.widgetWithText(FilledButton, name)).hitTestable();
+/// Opens the dial when it's folded, and taps [name] on it.
+Future<void> goTo(WidgetTester t, String name) async {
+  if (open().evaluate().isEmpty) await t.tap(middle());
+  await t.pumpAndSettle();
+  await t.tap(find.descendant(of: find.byType(ChapterDial), matching: find.widgetWithText(TextButton, name)).hitTestable());
+  await t.pumpAndSettle();
+}
 Finder stopped() => find.widgetWithText(TextButton, 'Where you stopped').hitTestable();
 
 /// The number on the dial's middle button, between the first and the newest.
 Finder middle() => find.descendant(of: find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Go to a chapter'), matching: find.byType(FilledButton));
 Finder open() => find.byWidgetPredicate((w) => w is CustomPaint && '${w.painter.runtimeType}' == '_Face');
-String at(WidgetTester t) => (t.widget<FilledButton>(middle()).child! as Text).data!;
+String at(WidgetTester t) => t.widget<Text>(find.descendant(of: middle(), matching: find.byType(Text))).data!;
 
 ScrollPosition pageOf(WidgetTester t) => Scrollable.of(t.element(find.byType(DialRows, skipOffstage: false)), axis: Axis.vertical).position;
 
@@ -87,15 +93,13 @@ void main() {
       expect(t.getBottomLeft(middle()).dy, lessThan(size.height));
 
       final n = await built(() async {
-        await t.tap(pill('First'));
-        await t.pumpAndSettle();
+        await goTo(t, 'First');
       });
       expect(n, lessThan(60));
       expect(at(t), '1');
       expect(row(1).hitTestable(), findsOneWidget, reason: 'the last row is clear of the buttons');
 
-      await t.tap(pill('Last'));
-      await t.pumpAndSettle();
+      await goTo(t, 'Last');
       expect(at(t), '1050');
       expect(row(1050).hitTestable(), findsOneWidget);
 
@@ -121,6 +125,39 @@ void main() {
       page.jumpTo(page.pixels + 600);
       await t.pumpAndSettle();
       expect(int.parse(at(t)), lessThan(far));
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  for (final style in ['material', 'ios']) {
+    testWidgets("turned to the list's end, the dial stays where it is, and the bar comes back once it folds ($style)", (t) async {
+      await start(t, layout: 'touch', size: const Size(390, 844), style: style);
+      final s = long(1050);
+      app.sources['ch'] = _Source(s);
+      await t.pumpWidget(const ReaderApp());
+      await t.pumpAndSettle();
+      nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(s)));
+      await t.pumpAndSettle();
+      for (var i = 0; nav.bars.hidden < 1 && i < 10; i++) {
+        await t.drag(find.byType(DetailScreen), const Offset(0, -300));
+        await t.pumpAndSettle();
+      }
+      expect(nav.bars.hidden, 1);
+      final g = await t.startGesture(t.getCenter(middle())), before = t.getCenter(middle());
+      for (var i = 0; i < 40; i++) {
+        await turn(t, g, const Offset(12, 0), steps: 1);
+        expect(t.getCenter(middle()), before);
+      }
+      expect(at(t), '1');
+      await g.up();
+      await t.pumpAndSettle();
+      expect(t.getCenter(middle()), before);
+      expect(find.widgetWithIcon(FilledButton, Icons.menu_book).hitTestable(), findsNothing, reason: "the page's own buttons make room");
+      await t.tap(middle());
+      await t.pumpAndSettle();
+      expect(nav.bars.hidden, 0);
+      expect(open(), findsNothing);
+      expect(find.widgetWithIcon(FilledButton, Icons.menu_book).hitTestable(), findsOneWidget);
       await t.pumpWidget(const SizedBox());
     });
   }
@@ -191,8 +228,7 @@ void main() {
 
   testWidgets('a tap on the dial turns it there, and one on the list only folds it', (t) async {
     await reader(t, 400);
-    await t.tap(pill('First'));
-    await t.pumpAndSettle();
+    await goTo(t, 'First');
     await t.tap(middle());
     await t.pumpAndSettle();
     await t.tapAt(t.getCenter(find.text('200')));
@@ -209,8 +245,7 @@ void main() {
 
   testWidgets('the keys and the wheel turn the open dial', (t) async {
     await reader(t, 400);
-    await t.tap(pill('First'));
-    await t.pumpAndSettle();
+    await goTo(t, 'First');
     await t.tap(middle());
     await t.pumpAndSettle();
     await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
@@ -231,11 +266,9 @@ void main() {
 
   testWidgets("oldest first, the newest is the list's end", (t) async {
     await reader(t, 400, order: 'oldest');
-    await t.tap(pill('First'));
-    await t.pumpAndSettle();
+    await goTo(t, 'First');
     expect(pageOf(t).pixels, lessThan(60));
-    await t.tap(pill('Last'));
-    await t.pumpAndSettle();
+    await goTo(t, 'Last');
     expect(pageOf(t).pixels, pageOf(t).maxScrollExtent);
     expect(at(t), '400');
     await t.pumpWidget(const SizedBox());

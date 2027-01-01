@@ -97,7 +97,7 @@ bool barsFollowScroll(Notification n, double room) {
     ScrollMetricsNotification(:final context, :final metrics) => (context, metrics),
     _ => (null, null),
   };
-  if (m == null || room <= 0 || !onScreen(c) || m.axis != Axis.vertical || _inVerticalPage(c!) || !app.settings.b('ui.hideBars')) {
+  if (m == null || room <= 0 || nav.bars.held || !onScreen(c) || m.axis != Axis.vertical || _inVerticalPage(c!) || !app.settings.b('ui.hideBars')) {
     return false;
   }
   final most = ((m.maxScrollExtent - m.pixels) / room).clamp(0.0, 1.0);

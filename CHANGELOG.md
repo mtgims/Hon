@@ -105,7 +105,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Page look.** While reading, trim a scan's empty borders, or show its pages gray or inverted. Each title keeps its own. Dim pages and warm their colors for all of them.
 - **The next chapters always ready.** Hon can download the next 1 to 10 chapters while you read a title in your library, and delete them once you've read them. It's off until you pick a number in Settings › Downloads.
 - **Automatic downloads for one title.** The library button on a title's page can always or never download its new chapters, whatever its category does.
-- **A dial for long chapter lists.** From 100 chapters, turn it like a camera's zoom to go through the whole series in one swipe. Slide your finger up to go one by one. Settings › Title page can turn it off.
+- **A dial for long chapter lists.** From 100 chapters, turn the button over the list like a camera's zoom to go through the whole series in one swipe. Slide your finger up to go one by one. Settings › Title page can turn it off.
 
 ### Changed
 - **A faster mouse wheel.** On computers, lists scroll smoothly, and faster the faster you turn it. Change it in Settings › Appearance › Mouse wheel speed.

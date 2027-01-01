@@ -18,6 +18,7 @@ import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
+import 'chapter_dial.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
 import 'linked_ui.dart';
@@ -44,6 +45,9 @@ class _DetailScreenState extends State<DetailScreen> {
   /// Starts from the last page's, so the page isn't built twice on open just to learn it again.
   static double _lastBarHeight = 0;
   double _barHeight = _lastBarHeight;
+
+  /// The chapters' dial takes the place of the floating buttons while it's open.
+  final _dialOpen = ValueNotifier(false);
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
   String? error;
@@ -92,6 +96,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   void dispose() {
+    _dialOpen.dispose();
     _stop.stop();
     nav.refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
@@ -384,7 +389,13 @@ class _DetailScreenState extends State<DetailScreen> {
       bottomRoom: below ? _barHeight + room - BarRoom.of(context) : 0,
     );
     return CoverTheme(colors: _colorKey.isEmpty ? null : (_colorKey, art), child: Scaffold(
-      body: page,
+      body: NotificationListener<DialOpened>(
+        onNotification: (n) {
+          _dialOpen.value = n.open;
+          return true;
+        },
+        child: page,
+      ),
       // The buttons float over the page; a strip behind them cut the chapter list off.
       extendBody: below,
       bottomNavigationBar: !below
@@ -401,7 +412,20 @@ class _DetailScreenState extends State<DetailScreen> {
                       constraints: const BoxConstraints(maxWidth: 792),
                       child: Measured((h) {
                         if (h != _barHeight) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _barHeight = _lastBarHeight = h) : null);
-                      }, Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: buttons)),
+                      }, Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                        child: Watch(
+                          on: [_dialOpen, ...Motion.parts],
+                          builder: (_, buttons) => IgnorePointer(
+                            ignoring: _dialOpen.value,
+                            child: ExcludeFocus(
+                              excluding: _dialOpen.value,
+                              child: AnimatedOpacity(opacity: _dialOpen.value ? 0 : 1, duration: Motion.of(Motion.medium), child: buttons),
+                            ),
+                          ),
+                          child: buttons,
+                        ),
+                      )),
                     ),
                   ),
                 ),
