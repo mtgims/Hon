@@ -93,7 +93,8 @@ fn premultiply(p: &mut [u8]) {
     }
 }
 
-fn png(data: &[u8], size: (usize, usize), out: &Parts) -> i32 {
+/// Each row of a PNG of `size` in turn, as premultiplied RGBA, until `each` says no.
+pub fn png_rows(data: &[u8], size: (usize, usize), mut each: impl FnMut(&[u8]) -> bool) -> i32 {
     let mut d = png::Decoder::new(Cursor::new(data));
     d.set_transformations(Transformations::normalize_to_color8() | Transformations::ALPHA);
     d.set_ignore_text_chunk(true);
@@ -117,26 +118,37 @@ fn png(data: &[u8], size: (usize, usize), out: &Parts) -> i32 {
         ColorType::Rgba => false,
         _ => return UNUSUAL,
     };
-    let mut strip = vec![0u8; STRIP * out.line];
-    for y in (0..size.1).step_by(STRIP) {
-        let part = &mut strip[..STRIP.min(size.1 - y) * out.line];
-        for to in part.chunks_exact_mut(out.line) {
-            let Ok(Some(row)) = r.next_row() else { return BAD_PICTURE };
-            let from = row.data();
-            if gray {
-                for (a, b) in from.chunks_exact(2).zip(to.chunks_exact_mut(4)) {
-                    b.copy_from_slice(&[a[0], a[0], a[0], a[1]]);
-                }
-            } else {
-                to.copy_from_slice(from);
+    let mut to = vec![0u8; size.0 * 4];
+    for _ in 0..size.1 {
+        let Ok(Some(row)) = r.next_row() else { return BAD_PICTURE };
+        let from = row.data();
+        if gray {
+            for (a, b) in from.chunks_exact(2).zip(to.chunks_exact_mut(4)) {
+                b.copy_from_slice(&[a[0], a[0], a[0], a[1]]);
             }
-            to.chunks_exact_mut(4).for_each(premultiply);
+        } else {
+            to.copy_from_slice(from);
         }
-        if !out.put(y, part) {
+        to.chunks_exact_mut(4).for_each(premultiply);
+        if !each(&to) {
             return FAILED;
         }
     }
     OK
+}
+
+fn png(data: &[u8], size: (usize, usize), out: &Parts) -> i32 {
+    let (mut strip, mut y) = (Vec::with_capacity(STRIP * out.line), 0);
+    png_rows(data, size, |row| {
+        strip.extend_from_slice(row);
+        y += 1;
+        if y % STRIP != 0 && y < size.1 {
+            return true;
+        }
+        let put = out.put(y - strip.len() / out.line, &strip);
+        strip.clear();
+        put
+    })
 }
 
 fn webp(data: &[u8], size: (usize, usize), out: &Parts) -> i32 {

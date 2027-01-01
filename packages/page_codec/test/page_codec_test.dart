@@ -111,6 +111,13 @@ void main() {
     }
   });
 
+  test('a PNG is averaged down, and one that lies about its size refused', () {
+    // 4×2, gray: 0 100 10 20 over 200 100 30 40.
+    final png = base64.decode('iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAAAAABawyK/AAAAEklEQVR4nGNgSOESYTiRIqcBAAiYAfW/xWgRAAAAAElFTkSuQmCC');
+    expect(shrinkPng(png, 4, 2, 2, 1), [100, 100, 100, 255, 25, 25, 25, 255]);
+    expect(() => shrinkPng(png, 4, 3, 2, 1), throwsA(isA<PageCodecException>()));
+  });
+
   test('a saved page is whole, without an arrangement', () {
     final a = plan(64, 48, [[0, 0, 32, 24, 32, 24, 0], [32, 0, 32, 24, 0, 24, 0], [0, 24, 32, 24, 32, 0, 0], [32, 24, 32, 24, 0, 0, 0]]);
     final saved = saveArranged(arranged(picture('quarters'), a), a);

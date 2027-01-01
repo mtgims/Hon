@@ -261,6 +261,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Internal
 - On Android, covers are kept without the smaller versions Flutter makes of every picture (`lib/core/plain_picture.dart`), which nearly doubled the graphics memory each one took. Those that come in while a page scrolls are decoded at 256×384 at most (`BoxImage.light`), and those in sight in full once it rests (`CoverImage`).
+- PNG covers over two million pixels are shrunk while their rows are read (`shrinkPng` in `page_codec`) instead of by Flutter, which unpacks a PNG whole into graphics memory first: 100 MB and more for a 4300×6100 one, and a stutter.
 - On Android, a hidden page's renderer process ends with the page. WebView kept one for each browser check until the last was done, so a search with many checks could take most of a phone's memory.
 - Extensions' scripts are kept in UTF-8 between starts and go to QuickJS as they are (`JsWorker.spawnUtf8`): half the memory, and no text made and encoded again for each start.
 - Pages drawn taller than the graphics chip holds are decoded by `page_codec` (now also `zune-jpeg` and `png`) into pieces that are passed around as one picture, `PiecedImage`. One it can't read, or with a color profile of its own, is decoded by Flutter as before.

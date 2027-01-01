@@ -13,6 +13,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{ptr, slice, thread};
 
+mod small;
 mod tall;
 
 const OK: i32 = 0;
@@ -337,6 +338,17 @@ pub unsafe extern "C" fn hon_page_split(
         let rows = slice::from_raw_parts(rows, count * 2);
         let parts: Vec<_> = files.iter().zip(rows.chunks_exact(2)).map(|(file, r)| tall::Part { file, from: r[0] as usize, to: r[1] as usize }).collect();
         tall::split(slice::from_raw_parts(data, len), raw != 0, (width as usize, height as usize), &parts)
+    })
+}
+
+/// A PNG of `width`×`height` shrunk to `to_width`×`to_height`, as premultiplied RGBA into `out`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hon_page_small(
+    data: *const u8, len: usize, width: u32, height: u32, to_width: u32, to_height: u32, out: *mut u8, out_len: usize,
+) -> i32 {
+    guarded(|| unsafe {
+        let (data, out) = (slice::from_raw_parts(data, len), slice::from_raw_parts_mut(out, out_len));
+        small::small(data, (width as usize, height as usize), (to_width as usize, to_height as usize), out)
     })
 }
 

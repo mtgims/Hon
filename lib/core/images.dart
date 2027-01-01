@@ -25,6 +25,7 @@ Future<ui.ImmutableBuffer> imageBuffer(Uint8List bytes) async {
   if (avif || arrangement != null) _own[buffer] = bytes;
   final size = avif ? avifSize(bytes) : arrangement != null ? (arrangement.width, arrangement.height) : pictureSize(bytes);
   if (size != null && math.max(size.$1, size.$2) > _least) _long[buffer] = (bytes, size.$1, size.$2);
+  if (size != null && isPng(bytes) && size.$1 * size.$2 > _largePng) _large[buffer] = (bytes, size.$1, size.$2);
   return buffer;
 }
 
@@ -136,6 +137,35 @@ Future<ui.TargetImageSizeCallback> inShape(ui.ImmutableBuffer buffer, ui.TargetI
     final scale = math.min(1, most / math.max(w, h));
     return ui.TargetImageSize(width: math.max(1, (w * scale).floor()), height: math.max(1, (h * scale).floor()));
   };
+}
+
+/// More pixels than this make a PNG a large one.
+const _largePng = 1 << 21;
+
+final _large = Expando<(Uint8List, int, int)>('a large PNG');
+
+/// The picture in [buffer] shrunk while it's read, when it's a large PNG of which a quarter of the
+/// pixels or fewer are asked for: Flutter reads other formats at about the size they're drawn, but
+/// a PNG whole, into graphics memory too. Null for any other, and for one that can't be read
+/// here: [buffer] is then as it was.
+Future<ui.Codec?> decodeShrunk(ui.ImmutableBuffer buffer, ui.TargetImageSizeCallback getTargetSize) async {
+  final kept = _large[buffer];
+  if (kept == null) return null;
+  final (bytes, w, h) = kept;
+  final size = getTargetSize(w, h), width = size.width ?? w, height = size.height ?? h;
+  if (width * height * 4 > w * h || width > w || height > h) return null;
+  final pixels = await Telemetry.span('shrunk', () => handed(bytes, (b) => _shrink(b, w, h, width, height)), {'kb': bytes.length >> 10});
+  if (pixels == null) return null;
+  buffer.dispose();
+  return _codec(await ui.ImmutableBuffer.fromUint8List(pixels), width, height, null);
+}
+
+Uint8List? _shrink(Uint8List png, int width, int height, int toWidth, int toHeight) {
+  try {
+    return shrinkPng(png, width, height, toWidth, toHeight);
+  } on PageCodecException {
+    return null;
+  }
 }
 
 /// The picture in [buffer] in pieces, when it's drawn taller than [longest] at the size asked for.

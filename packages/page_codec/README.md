@@ -15,6 +15,8 @@ arrangement needs a second picture's worth of memory while it's put together.
 A page too tall for a graphics chip is decoded by `splitPage` into several open files, each with a
 part of its rows: JPEG and PNG a few rows at a time, WebP whole first. One with a color profile other
 than sRGB, a turn in its Exif, or frames is refused, for the system's decoder to read.
+A PNG far larger than it's drawn is averaged down by `shrinkPng` as its rows are read, for Flutter
+unpacks one whole first. It refuses the same files.
 `pictureSize` reads a file's size from its first bytes.
 
 Files and arrangements are untrusted: every piece is checked against the picture and the page, a

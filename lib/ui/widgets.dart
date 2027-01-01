@@ -677,7 +677,7 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) async {
       final inPieces = pieces ? await decodeInPieces(buffer, size) : null;
       if (inPieces != null) return inPieces;
-      final codec = await decode(buffer, getTargetSize: page ? size : await inShape(buffer, size));
+      final codec = (page ? null : await decodeShrunk(buffer, size)) ?? await decode(buffer, getTargetSize: page ? size : await inShape(buffer, size));
       return plainCovers && !page && !read ? withoutSmaller(codec) : codec;
     }
 

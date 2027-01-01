@@ -117,7 +117,7 @@ void decodeArrangedToFile(Uint8List file, Arrangement a, int to) => using((arena
 /// The width and height a JPEG, PNG or WebP says it has, from its first bytes; null for anything else.
 (int, int)? pictureSize(Uint8List b) {
   final d = ByteData.sublistView(b);
-  if (b.length >= 24 && d.getUint32(0) == 0x89504e47) return (d.getUint32(16), d.getUint32(20));
+  if (isPng(b)) return (d.getUint32(16), d.getUint32(20));
   if (b.length >= 30 && isWebp(b)) {
     int u24(int at) => d.getUint16(at, Endian.little) | b[at + 2] << 16;
     if (_tag(b, 12, 'VP8X')) return (u24(24) + 1, u24(27) + 1);
@@ -153,6 +153,16 @@ void splitPage(Uint8List file, int width, int height, List<int> files, List<(int
         ranges[i * 2 + 1] = rows[i].$2;
       }
       _check(honPageSplit(_copied(file, arena), file.length, raw ? 1 : 0, width, height, to, ranges, files.length));
+    }, malloc);
+
+bool isPng(Uint8List b) => b.length >= 24 && ByteData.sublistView(b).getUint32(0) == 0x89504e47;
+
+/// The PNG [file], [width]×[height], averaged down to [toWidth]×[toHeight] as its rows are read, so
+/// it's never whole in memory. Premultiplied RGBA.
+Uint8List shrinkPng(Uint8List file, int width, int height, int toWidth, int toHeight) => using((arena) {
+      final length = toWidth * toHeight * 4, out = arena<Uint8>(length);
+      _check(honPageSmall(_copied(file, arena), file.length, width, height, toWidth, toHeight, out, length));
+      return Uint8List.fromList(out.asTypedList(length));
     }, malloc);
 
 /// The page [file] holds as a WebP file that's whole for every reader.
