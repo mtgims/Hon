@@ -2,6 +2,7 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hon/core/app.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'reader_whole_page_test.dart' show load, open;
@@ -50,6 +51,25 @@ Future<void> toEdge(WidgetTester t, double by, {int drags = 2}) async {
 }
 
 void main() {
+  for (final mode in ['ltr', 'rtl', 'vertical']) {
+    testWidgets('a flick too quick to tell from a pan turns the page ($mode)', (t) async {
+      await open(t, [page, page, page]);
+      app.settings.set('reader.mode', mode);
+      app.settings.set('reader.modeStrip', mode);
+      await load(t);
+      final by = switch (mode) { 'ltr' => const Offset(-60, 0), 'rtl' => const Offset(60, 0), _ => const Offset(0, -60) };
+      // Its first move is already further than either needs.
+      final f = await t.startGesture(const Offset(187.5, 417) - by * 2);
+      for (var i = 1; i <= 4; i++) {
+        await f.moveBy(by, timeStamp: Duration(milliseconds: 8 * i));
+      }
+      await f.up(timeStamp: const Duration(milliseconds: 40));
+      await load(t);
+      await load(t);
+      expect(find.text('2 / 3'), findsOneWidget);
+    });
+  }
+
   testWidgets('a zoomed page turns by one more swipe at its edge, and the next one keeps the zoom', (t) async {
     await open(t, [page, page, page]);
     await zoomIn(t);

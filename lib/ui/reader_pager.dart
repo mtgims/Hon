@@ -207,7 +207,7 @@ mixin _PagerView on _ReaderBase {
       vertical: mode == 'vertical',
       fromEnd: fromEnd,
       opensAt: app.settings.b('reader.keepZoom') ? pageZoom.scale : 1,
-      pull: zoomed || _overflows ? _pullPage : null,
+      pull: _pullPage,
       picture: picture,
       content: content == null ? null : Size(math.max(content.width, viewW), math.max(content.height, viewH)),
       child: page,

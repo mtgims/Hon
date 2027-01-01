@@ -531,9 +531,10 @@ class PageZoom extends StatefulWidget {
   /// The zoom it opens at.
   final double opensAt;
 
-  /// Turns the page by a swipe that starts at its edge; null where the page view's own swipe does.
-  final PullPage? pull;
-  const PageZoom({super.key, this.active, this.content, this.picture, required this.view, this.rtl = false, this.vertical = false, this.fromEnd = false, this.opensAt = 1, this.pull, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
+  /// Turns the page by a swipe that starts at its edge. Also by one on a page that fits, when its
+  /// first move is so long that it's taken for a pan and never gets to the page view.
+  final PullPage pull;
+  const PageZoom({super.key, this.active, this.content, this.picture, required this.view, this.rtl = false, this.vertical = false, this.fromEnd = false, this.opensAt = 1, required this.pull, required this.child, required this.level, required this.wheel, required this.onZoom, required this.onTap});
   @override
   State<PageZoom> createState() => PageZoomState();
 }
@@ -653,7 +654,7 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
   Drag? _pull;
 
   void _dragStart(ScaleStartDetails d) {
-    _from = widget.pull != null && d.pointerCount == 1 ? d.localFocalPoint : null;
+    _from = d.pointerCount == 1 ? d.localFocalPoint : null;
     _startedAt = _now;
   }
 
@@ -669,7 +670,7 @@ class PageZoomState extends State<PageZoom> with SingleTickerProviderStateMixin 
     _from = null;
     final (by, aside) = widget.vertical ? (moved.dy, moved.dx) : (moved.dx, moved.dy);
     if (d.pointerCount != 1 || by.abs() <= aside.abs() || !_edge(by)) return;
-    final pull = widget.pull?.call(by, DragStartDetails(globalPosition: d.focalPoint), () => mounted ? setState(() => _pull = null) : null);
+    final pull = widget.pull(by, DragStartDetails(globalPosition: d.focalPoint), () => mounted ? setState(() => _pull = null) : null);
     if (pull != null) setState(() => _pull = pull);
   }
 
