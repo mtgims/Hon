@@ -161,7 +161,7 @@ object HiddenWeb {
                     main.removeCallbacks(letGo)
                     ask(WebService.APART, Bundle()) { b ->
                         closed()
-                        answer(b) { it.getBoolean("value") }
+                        answer(b) { it.getBoolean("apart") }
                     }
                 }
                 "close" -> {

@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/extensions/web_pages.dart';
@@ -19,6 +20,27 @@ Future<String?> _webProcess() async {
   final r = await Process.run('/system/bin/pidof', ['io.reader.hon.e2e:web']);
   final pid = '${r.stdout}'.trim();
   return pid.isEmpty ? null : pid;
+}
+
+/// How many renderers WebView has on the device. An app can't see them: tool/e2e.sh runs what is
+/// printed after "adb shell: ".
+Future<int> _renderers() async {
+  await Future<void>.delayed(const Duration(seconds: 2));
+  final answers = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+  debugPrint("adb shell: ps -A -o NAME | grep -c 'webview.*sandboxed' | nc 127.0.0.1 ${answers.port}");
+  final shell = await answers.first.timeout(const Duration(seconds: 10));
+  final count = await utf8.decodeStream(shell);
+  shell.destroy();
+  return int.parse(count.trim());
+}
+
+/// What [page] answers, once it has loaded.
+Future<String?> _asked(HiddenPage page, String js) async {
+  for (var i = 0; i < 50; i++) {
+    if (await page.eval('document.readyState == "complete" && location.href == "$_site" ? JSON.stringify($js) : null') case final v?) return v;
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  return null;
 }
 
 Future<String?> _run(String html, String expression, {Duration timeout = const Duration(seconds: 10), String cookie = '', String owner = ''}) =>
@@ -94,6 +116,52 @@ void main() {
 
     expect(await look('<script>document.cookie = "pass=1; path=/; secure"</script>'), ('"pass=1"', 'pass=1'));
     expect(await look('<p>'), ('""', ''));
+  });
+
+  testWidgets('pages right after one another, and beside one that closes, all work', (t) async {
+    for (final check in [true, false]) {
+      for (var i = 0; i < 5; i++) {
+        final page = hiddenPage(check: check, owner: 'site.one');
+        await page.open(_site, '<p>');
+        expect(await _asked(page, '1 + 1'), '2', reason: 'check: $check, page $i');
+        await page.close();
+      }
+      final one = hiddenPage(check: check, owner: 'site.one'), two = hiddenPage(check: check, owner: 'site.one');
+      await one.open(_site, '<p>');
+      await two.open(_site, '<p>');
+      expect(await _asked(two, 'window.kept = 3'), '3');
+      await one.close();
+      await Future<void>.delayed(const Duration(seconds: 1));
+      expect(await _asked(two, 'window.kept'), '3');
+      await two.close();
+    }
+  });
+
+  testWidgets("a closed check's renderer ends with it, where the WebView has profiles", (t) async {
+    if (await const MethodChannel('hon/hidden-web').invokeMethod<bool>('apart') != true) {
+      markTestSkipped('This WebView has no profiles: every hidden page shares one renderer');
+      return;
+    }
+    // Two at once and open a while, as a search runs them: otherwise WebView uses theirs again.
+    Future<void> checks() async {
+      final two = [for (var i = 0; i < 2; i++) hiddenPage(check: true)];
+      for (final page in two) {
+        await page.open(_site, '<p>');
+      }
+      await Future<void>.delayed(const Duration(seconds: 2));
+      for (final page in two) {
+        await page.close();
+      }
+    }
+
+    // Without what the tests before this one left.
+    if (await _webProcess() case final pid?) await Process.run('/system/bin/kill', ['-9', pid]);
+    final before = await _renderers();
+    for (var i = 0; i < 4; i++) {
+      await checks();
+    }
+    // WebView may hold one ready, and one may still be ending.
+    expect(await _renderers(), lessThanOrEqualTo(before + 2), reason: '$before before eight checks');
   });
 
   testWidgets('html and answers bigger than one message between processes go across whole', (t) async {

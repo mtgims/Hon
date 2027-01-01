@@ -259,6 +259,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
+- On Android, a hidden page's renderer process ends with the page. WebView kept one for each browser check until the last was done, so a search with many checks could take most of a phone's memory.
 - Pages drawn taller than the graphics chip holds are decoded by `page_codec` (now also `zune-jpeg` and `png`) into pieces that are passed around as one picture, `PiecedImage`. One it can't read, or with a color profile of its own, is decoded by Flutter as before.
 - Extensions: `host.browser.check` takes `person: true` for a check only a tap passes, and `plainBrowser` in the manifest leaves an app's marks out of its pages' User-Agent on Android. `__Host-` and `__Secure-` cookies now reach hidden pages there.
 - Extensions can give pages that are encrypted (`seal`), described at the end of their own file (`tail`), mirrored in pieces, or addressed right before the download (`later`). `packages/page_codec` (Rust, libwebp) opens them; WebP pages are put together while they're decoded.

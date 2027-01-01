@@ -75,6 +75,7 @@ class WebService : Service() {
     private val watches = HashMap<Int, Watch>()
     private val pages = HashMap<Int, WebView>()
     private val jars = HashMap<Int, CookieManager>()
+    private val alone = HashSet<Int>()
 
     // Each extension's pages get a WebView profile of their own (cookies, storage, cache), so one
     // extension's page never sees another's cookies, sign-ins included. A WebView too old for
@@ -143,7 +144,7 @@ class WebService : Service() {
                     watches.put(id, w)?.let { main.removeCallbacks(it) }
                     w.run()
                 }
-                APART -> reply { putBoolean("value", profiles) }
+                APART -> reply { putBoolean("apart", profiles) }
                 COOKIES -> reply { putString("value", (jars[data.getInt("id")] ?: jar(profile(data.getString("profile")))).getCookie(data.getString("url")) ?: "") }
                 AGENT -> reply { putString("value", pages[data.getInt("id")]?.settings?.userAgentString) }
                 CLOSE -> {
@@ -159,9 +160,17 @@ class WebService : Service() {
     private fun drop(id: Int) {
         watches.remove(id)?.let { main.removeCallbacks(it) }
         jars.remove(id)
+        val own = alone.remove(id)
         pages.remove(id)?.let { web ->
             (web.parent as? ViewGroup)?.removeView(web)
             web.stopLoading()
+            // WebView keeps a renderer per profile after its last page is destroyed,
+            // until this process ends. Only one no page can share is ended: the next page
+            // of its profile could start in it while it ends, and fail.
+            if (own && WebViewFeature.isFeatureSupported(WebViewFeature.GET_WEB_VIEW_RENDERER) &&
+                WebViewFeature.isFeatureSupported(WebViewFeature.WEB_VIEW_RENDERER_TERMINATE)) {
+                WebViewCompat.getWebViewRenderProcess(web)?.terminate()
+            }
             web.destroy()
         }
     }
@@ -206,6 +215,7 @@ class WebService : Service() {
         // Before it loads anything: a page's profile can't change after.
         own?.let { WebViewCompat.setProfile(web, it) }
         jars[id] = jar
+        if (check && profiles) alone += id
         // Its frame from challenges.cloudflare.com never finishes without its cookie.
         jar.setAcceptThirdPartyCookies(web, check)
         if (check) stage().addView(web, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
