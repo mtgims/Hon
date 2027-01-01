@@ -120,8 +120,13 @@ bool barsFollowScroll(Notification n, double room) {
       }
       nav.bars.follow(math.min(h, most));
     case ScrollMetricsNotification() when nav.bars.hidden > most:
-      // The page got shorter under a folded bar.
-      nav.showBars();
+      // The page got shorter under a folded bar. A moving one does so by a rounding error too, and
+      // sliding the bar up then would work against the scroll that folds it.
+      if (Scrollable.maybeOf(c)?.position.isScrollingNotifier.value ?? false) {
+        nav.bars.follow(most);
+      } else {
+        nav.showBars();
+      }
     default:
   }
   return false;

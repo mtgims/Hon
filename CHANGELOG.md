@@ -150,6 +150,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 ### Fixed
 - A very quick flick turns the page.
 - A very tall page used as a cover is no longer squashed.
+- The bar at the bottom no longer shakes as it comes back at the end of a page.
 - “Use it empty”, for a library whose folder is gone, could leave the library empty and still “Not connected”.
 - Waits and time limits no longer run over by seconds while many sources are answering.
 - Very tall pages stay sharp. Phones shrank a page too tall for their graphics chip, and blurred it.

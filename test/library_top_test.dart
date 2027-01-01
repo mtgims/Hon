@@ -194,6 +194,32 @@ void main() {
     });
   }
 
+  testWidgets('on a short page the bar folds once and comes back once, however fast the swipe', (t) async {
+    await open(t, 3, others: 1);
+    t.view.devicePixelRatio = 3.25;
+    t.view.physicalSize = const Size(1220, 2712);
+    t.view.padding = const FakeViewPadding(top: 130, bottom: 52);
+    t.view.viewPadding = const FakeViewPadding(top: 130, bottom: 52);
+    await t.pumpAndSettle();
+    final bar = find.descendant(of: find.byType(HidingBar), matching: find.byType(ClipRect)).first;
+    final pos = t.stateList<ScrollableState>(find.byType(Scrollable)).map((s) => s.position).firstWhere((p) => p.axis == Axis.vertical && p.maxScrollExtent > 0);
+    for (var speed = 1000.0; speed <= 6000; speed += 100) {
+      final heights = [t.getSize(bar).height];
+      await t.timedDragFrom(const Offset(180, 600), Offset(0, -speed * .06), const Duration(milliseconds: 60), frequency: 120);
+      for (var i = 0; i < 120; i++) {
+        await t.pump(const Duration(microseconds: 8333));
+        heights.add(t.getSize(bar).height);
+      }
+      final moves = [for (var i = 1; i < heights.length; i++) if (heights[i] != heights[i - 1]) heights[i] > heights[i - 1]];
+      final turns = [for (var i = 1; i < moves.length; i++) if (moves[i] != moves[i - 1]) moves[i]];
+      expect(turns.length, lessThanOrEqualTo(1), reason: '$speed px/s: $heights');
+      await t.pumpAndSettle();
+      expect(nav.bars.hidden, 0, reason: '$speed px/s');
+      pos.jumpTo(0);
+      await t.pumpAndSettle();
+    }
+  });
+
   testWidgets('a page with all its titles on screen still does not scroll', (t) async {
     await open(t, 1, others: 1);
     expect(list(t).maxScrollExtent, 0);
