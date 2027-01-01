@@ -324,7 +324,8 @@ class Reading extends ChangeNotifier {
     _within = within;
     c.session.turnTo(p);
     _looking = stays || jump && c.count > 1 && _readTo == c.count - 1;
-    _back = was - at == 1;
+    // A strip scrolled fast passes several pages at once; any other move that far is a jump.
+    _back = within != null ? at < was : was - at == 1;
     _record(quiet: true);
     _reach();
     notifyListeners();
@@ -520,17 +521,14 @@ class Reading extends ChangeNotifier {
     }
   }
 
-  /// The pages to hold ready, nearest first. Where pages turn: those shown, whole turns with [n]
-  /// pages or more the way the reader goes, and the one turn the other way. In continuous mode
-  /// the [n] after.
+  /// The pages to hold ready, nearest first: those being read, whole turns with [n] pages or more
+  /// the way the reader goes, and the one turn the other way. Those being read too: scrolled fast,
+  /// a strip comes to a page before it has built it.
   Iterable<(ReadChapter, int)> near(int n) sync* {
-    if (!_paged) {
-      yield* ahead(n);
-    } else if (n > 0) {
-      if (slots[at] case PageSlot(:final chapter, :final pages)) yield* [for (final p in pages) (chapter, p)];
-      yield* _turns(_back ? -1 : 1, n);
-      yield* _turns(_back ? 1 : -1, 1);
-    }
+    if (n == 0) return;
+    if (slots[at] case PageSlot(:final chapter, :final pages)) yield* [for (final p in pages) (chapter, p)];
+    yield* _turns(_back ? -1 : 1, n);
+    yield* _turns(_back ? 1 : -1, 1);
   }
 
   Iterable<(ReadChapter, int)> _turns(int d, int n) sync* {
@@ -542,19 +540,6 @@ class Reading extends ChangeNotifier {
         }
         left -= pages.length;
       }
-    }
-  }
-
-  /// The [n] pages after the one being read, into the next chapter when it is loaded.
-  Iterable<(ReadChapter, int)> ahead(int n) sync* {
-    var k = chapters.indexOf(_chapter), p = page;
-    for (var left = n; left > 0; left--) {
-      p++;
-      while (p >= chapters[k].count) {
-        if (++k >= chapters.length) return;
-        p = 0;
-      }
-      yield (chapters[k], p);
     }
   }
 

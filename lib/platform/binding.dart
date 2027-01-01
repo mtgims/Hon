@@ -1,3 +1,4 @@
+import 'dart:io' show Platform;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
@@ -43,7 +44,11 @@ class HonImageCache extends ImageCache {
     maximumSizeBytes = coverBytes;
   }
 
-  static const coverBytes = 48 << 20, pageBytes = 32 << 20;
+  /// While a computer's reader is open the pages it passed stay decoded: a wheel brings them back
+  /// faster than they decode, and a long one takes 50 MB.
+  set reading(bool on) => pages.maximumSizeBytes = on && (Platform.isLinux || Platform.isWindows || Platform.isMacOS) ? readBytes : pageBytes;
+
+  static const coverBytes = 48 << 20, pageBytes = 32 << 20, readBytes = 256 << 20;
   final pages = ImageCache()..maximumSizeBytes = pageBytes;
 
   static bool _page(Object key) => key is ImageShelf && key.page;

@@ -21,6 +21,7 @@ import '../core/reading_mode.dart';
 import '../core/settings.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
+import '../platform/binding.dart' show HonImageCache;
 import '../platform/save_file.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
@@ -357,6 +358,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     reading = _open();
     _cueLast = chapter;
     _live++;
+    _keepPages(true);
     _system();
     _flow = createTicker(_flowed);
     app.settings.addListener(_forgetMode);
@@ -376,6 +378,10 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
 
   /// Readers open now: a next chapter's starts before the last one's goes.
   static int _live = 0;
+
+  static void _keepPages(bool on) {
+    if (PaintingBinding.instance.imageCache case final HonImageCache cache) cache.reading = on;
+  }
   ModalRoute<Object?>? _route;
   ScaffoldMessengerState? _says;
   bool _leaving = false;
@@ -481,6 +487,7 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
     glows.dispose();
     // Not under the next chapter's reader, which has its own.
     final last = --_live == 0, says = _says;
+    if (last) _keepPages(false);
     if (last && _sysBars != true) SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     // After teardown, since listeners rebuild.
     final left = reading;

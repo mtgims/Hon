@@ -92,6 +92,18 @@ void main() {
     expect([for (final k in covers) cache.containsKey(k)], everyElement(isTrue));
   });
 
+  testWidgets("a computer's reader keeps the long pages it passed until it closes", (t) async {
+    final cache = HonImageCache()..reading = true;
+    final keys = [for (var i = 0; i < 4; i++) BoxImageKey('page $i', 1152, 1 << 20, BoxFit.contain, page: true)];
+    for (final k in keys) {
+      final image = (await t.runAsync(() => createTestImage(width: 1080, height: 10000, cache: false)))!;
+      cache.putIfAbsent(k, () => OneFrameImageStreamCompleter(SynchronousFuture(ImageInfo(image: image))));
+    }
+    expect([for (final k in keys) cache.containsKey(k)], everyElement(isTrue));
+    cache.reading = false;
+    expect([for (final k in keys) cache.containsKey(k)], everyElement(isFalse));
+  }, skip: Platform.isAndroid || Platform.isIOS);
+
   testWidgets('a cover shows a size of it already decoded while its new size decodes', (t) async {
     final pictures = _Pictures();
     final small = (await t.runAsync(() => createTestImage(width: 64, height: 96, cache: false)))!;

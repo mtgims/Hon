@@ -389,7 +389,22 @@ void main() {
     await idle();
     r.show(r.slotOf(r.chapter, 1));
     await idle();
-    expect([for (final (c, p) in r.ahead(3)) '${c.label}:$p'], ['Chapter 1:2', 'Chapter 2:0', 'Chapter 2:1']);
+    expect([for (final (c, p) in r.near(3)) '${c.label}:$p'], ['Chapter 1:1', 'Chapter 1:2', 'Chapter 2:0', 'Chapter 2:1', 'Chapter 1:0']);
+  });
+
+  test('a strip loads the way it is scrolled, and keeps the page it came from', () async {
+    final s = _Series(1, pages: 12), r = s.open(1, start: 6)..arrange(paged: false);
+    await idle();
+    List<int> near(int n) => [for (final (_, p) in r.near(n)) p];
+    expect(near(3), [6, 7, 8, 9, 5]);
+    r.show(r.at - 1, within: .9);
+    expect(near(3), [5, 4, 3, 2, 6]);
+    r.show(r.at - 3, within: .5);
+    expect(r.page, 2);
+    expect(near(3), [2, 1, 0, 3], reason: 'scrolled past several at once, not jumped');
+    r.show(r.at + 3, within: .1);
+    expect(near(3), [5, 6, 7, 8, 4]);
+    expect(near(0), isEmpty);
   });
 
   test('where pages turn, whole turns load the way the reader goes, and the one turned from stays', () async {

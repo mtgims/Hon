@@ -128,6 +128,40 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('scrolled back up a strip, each page already read is there as it comes in', (t) async {
+    t.view
+      ..physicalSize = const Size(400, 800)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    final files = await pages(t, [for (var i = 0; i < 8; i++) (400, 3000)]);
+    app.settings
+      ..set('reader.mode', 'webtoon')
+      ..set('reader.modeStrip', 'webtoon')
+      ..set('reader.maxWidth', 100.0);
+    await t.pumpWidget(MaterialApp(home: ReaderScreen(Gallery(source: 'local', id: 'x', title: 'X', pages: 8), pages: files)));
+    await load(t);
+    final strip = t.state<ScrollableState>(find.byType(Scrollable).first).position;
+    Rect page(int i) => t.getRect(find.byKey(ValueKey('local:x#$i-0'), skipOffstage: false));
+    /// The strip moved until 1000 px into page [i] is at the screen's top.
+    void to(int i, int from) => strip.jumpTo(strip.pixels + page(from).top + (i - from) * 3000 + 1000);
+    for (var i = 0; i < 5; i++) {
+      expect(page(i).height, 3000);
+      to(i + 1, i);
+      await load(t);
+    }
+    for (var i = 4; i >= 0; i--) {
+      // Only what the reader holds is left.
+      imageCache.clear();
+      to(i, i + 1);
+      await t.pump();
+      await t.pump();
+      expect(find.byType(Spinner), findsNothing, reason: 'at page ${i + 1}');
+      expect(find.byType(PagePicture), findsWidgets, reason: 'at page ${i + 1}');
+      await load(t);
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a page bigger than the screen decodes to it; zoomed in or at Original size, in full', (t) async {
     t.view
       ..physicalSize = const Size(400, 800)
