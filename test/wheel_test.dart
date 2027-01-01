@@ -52,7 +52,7 @@ void main() {
     final from = c.offset;
     await turn(t, notches: 10, every: 20);
     await t.pumpAndSettle();
-    expect(c.offset - from, greaterThan(slow * 2.5));
+    expect(c.offset - from, greaterThan(slow * 2));
   }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
 
   testWidgets('a long list is crossed in a few seconds of turning the wheel', (t) async {

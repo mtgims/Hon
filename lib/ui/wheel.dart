@@ -34,7 +34,7 @@ class HonScroll extends MaterialScrollBehavior {
 class WheelSpeed {
   /// A notch as the system sends it, in pixels.
   static final notch = Platform.isLinux ? 53.0 : 100.0;
-  static const _most = 10.0;
+  static const _most = 5.0;
 
   var _run = 0.0;
   Duration? _last;
@@ -48,8 +48,8 @@ class WheelSpeed {
     if (since > 400) _run = 0;
     if (fast) _run += notches;
     // macOS speeds the wheel up itself.
-    final more = fast && !Platform.isMacOS ? math.min(_most, 1 + _run * .35) : 1.0;
-    return sent * more * (Platform.isLinux ? 2 : 1) * (speed == 'fast' ? 1.75 : 1);
+    final more = fast && !Platform.isMacOS ? math.min(_most, 1 + _run * .3) : 1.0;
+    return sent * more * (Platform.isLinux ? 1.75 : 1) * (speed == 'fast' ? 1.75 : 1);
   }
 
   void reset() => _run = 0;
