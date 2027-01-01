@@ -346,6 +346,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
     // Short enough to leave the buttons in sight.
     final coverH = math.min(230 / widget.coverAspect, box.height * .4), coverW = math.min(leftW, coverH * widget.coverAspect);
     final backH = math.min(box.height, 680.0);
+    // Room beside the cover for its shadow, so the list doesn't cut it.
+    final shadow = math.min(edge, 56.0);
     final beside = [for (final (i, t) in widget.tabs.indexed) if (!t.aside) i];
     // With nothing to go beside the title, what would go under it does.
     final shown = beside.isEmpty ? [for (final (i, _) in widget.tabs.indexed) i] : beside;
@@ -381,17 +383,13 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             ),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.symmetric(horizontal: edge),
+                padding: EdgeInsets.only(left: edge - shadow, right: edge),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   SizedBox(
-                    width: leftW,
-                    // The cover's shadow goes past the column's sides; its top is under the bar.
-                    child: ClipRect(
-                      clipper: const _BelowTop(),
-                      child: TopFade(child: CustomScrollView(
+                    width: shadow + leftW,
+                    child: TopFade(child: CustomScrollView(
                       controller: _side,
-                      clipBehavior: Clip.none,
-                      slivers: [
+                      slivers: [SliverPadding(padding: EdgeInsets.only(left: shadow), sliver: SliverMainAxisGroup(slivers: [
                         SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(top: TopFade.height), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         if (look != CoverLook.none) ...[_coverBox(context, Size(coverW, coverW / widget.coverAspect)), const SizedBox(height: 20)],
                         _titleBlock(context, onImage: false),
@@ -402,8 +400,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                           for (final t in widget.tabs)
                             if (t.aside) ...t.slivers(context),
                         const SliverToBoxAdapter(child: SizedBox(height: 24)),
-                      ],
-                    ))),
+                      ]))],
+                    )),
                   ),
                   const SizedBox(width: 40),
                   Expanded(
@@ -465,15 +463,6 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
           ),
         if (widget.tags != null) Padding(padding: EdgeInsets.only(top: wide ? 18 : 16), child: widget.tags),
       ];
-}
-
-/// Cuts what goes over the top, and nothing at the other sides.
-class _BelowTop extends CustomClipper<Rect> {
-  const _BelowTop();
-  @override
-  Rect getClip(Size size) => Rect.fromLTRB(-size.width, 0, size.width * 2, size.height * 2);
-  @override
-  bool shouldReclip(_BelowTop old) => false;
 }
 
 /// The cover behind the page's top, scrolling with it: sharp across the top of a phone (more slowly

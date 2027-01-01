@@ -40,8 +40,8 @@ bool isRed(Color c) => HSLColor.fromColor(c).hue < 30 || HSLColor.fromColor(c).h
 /// A cover all one deep red.
 Uint8List redCover() => img.encodePng(img.Image(width: 40, height: 56)..clear(img.ColorRgb8(200, 30, 40)));
 
-Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Widget? tags, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')]}) => MaterialApp(
-      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark)),
+Widget page(Uint8List cover, {List<TitleTab>? tabs, ScrollController? scroll, Widget? tags, List<TitleFigure> figures = const [TitleFigure('40 chapters', bold: '40')], Brightness brightness = Brightness.dark}) => MaterialApp(
+      theme: ThemeData(colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: brightness)),
       home: CoverTheme(colors: ('red', MemoryImage(cover)), child: Scaffold(
         body: TitlePage(
           title: 'Moonlit Garden',
@@ -437,9 +437,10 @@ void main() {
 
   testWidgets('on a wide window, the cover scrolled up goes out below the bar, not over it, and is whole until then', (t) async {
     await start(t, layout: 'desktop', size: const Size(1400, 500));
+    debugDisableShadows = false;
     final cover = redCover(), key = GlobalKey();
     await t.pumpWidget(RepaintBoundary(
-        key: key, child: page(cover, tags: const SizedBox(height: 900), tabs: [TitleTab('Chapters', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 40))]), TitleTab('About', aside: true, (_) => const [])])));
+        key: key, child: page(cover, brightness: Brightness.light, tags: const SizedBox(height: 900), tabs: [TitleTab('Chapters', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 40))]), TitleTab('About', aside: true, (_) => const [])])));
     await colours(t);
     final at = t.getRect(find.byWidgetPredicate((w) => w is ClipRRect && w.borderRadius == BorderRadius.circular(Radii.md)).first);
     Future<List<int>> line(double y) async => (await t.runAsync(() async {
@@ -450,8 +451,14 @@ void main() {
     expect(await line(at.top + 1), everyElement(greaterThan(190)), reason: 'nothing of it is faded at rest');
     await t.sendEventToBinding(PointerScrollEvent(position: at.center, kind: PointerDeviceKind.mouse, scrollDelta: const Offset(0, 90)));
     await t.pumpAndSettle();
+    final beside = (await t.runAsync(() async {
+      final b = (await (await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage()).toByteData())!;
+      return [for (var y = kToolbarHeight.round() - 3; y < kToolbarHeight + 30; y++) b.getUint8((y * 1400 + at.left.round() - 4) * 4 + 2)];
+    }))!;
+    expect([for (var i = 1; i < beside.length; i++) (beside[i] - beside[i - 1]).abs()], everyElement(lessThan(6)), reason: 'its shadow fades out with it: $beside');
     expect(await line(kToolbarHeight / 2), before);
     expect(await line(kToolbarHeight + 40), everyElement(greaterThan(190)), reason: 'it did scroll');
+    debugDisableShadows = true;
     await t.pumpWidget(const SizedBox());
   });
 
