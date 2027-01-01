@@ -150,6 +150,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 - On Linux, Hon gives memory back once a search or a chapter is done.
+- On Linux, browser checks out of sight take about half as much memory.
 - After an extension is fixed, chapters you opened before show the right pages too, and downloading them no longer saves the wrong ones.
 - In continuous reading, pages you already read are there at once when you scroll back, and long ones no longer load again when you scroll fast.
 - A very quick flick turns the page.
@@ -262,6 +263,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Internal
 - On Linux, glibc's mmap threshold is fixed at 256 KB and `malloc_trim` runs once Hon is quiet after work (`linux/runner/memory.cc`).
+- On Linux, web pages' JavaScript engine is told the computer has 1 GB (`JSC_forceRAMSize`), so it cleans up sooner.
 - On Android, covers are kept without the smaller versions Flutter makes of every picture (`lib/core/plain_picture.dart`), which nearly doubled the graphics memory each one took. Those that come in while a page scrolls are decoded at 256×384 at most (`BoxImage.light`), and those in sight in full once it rests (`CoverImage`).
 - PNG covers over two million pixels are shrunk while their rows are read (`shrinkPng` in `page_codec`) instead of by Flutter, which unpacks a PNG whole into graphics memory first: 100 MB and more for a 4300×6100 one, and a stutter.
 - On Android, a hidden page's renderer process ends with the page. WebView kept one for each browser check until the last was done, so a search with many checks could take most of a phone's memory.

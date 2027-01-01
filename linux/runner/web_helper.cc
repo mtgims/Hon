@@ -171,6 +171,9 @@ Helper* start(GError** error) {
   g_autofree gchar* first = g_strdup_printf("%" G_GINT64_FORMAT, next_page);
   g_autoptr(GSubprocessLauncher) launcher = g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE);
   g_subprocess_launcher_take_fd(launcher, fds[1], 3);
+  // How much a page's scripts use before WebKit cleans up grows with the
+  // computer's memory: 1 GB, as far as it knows, halves what a browser check takes.
+  g_subprocess_launcher_setenv(launcher, "JSC_forceRAMSize", "1073741824", FALSE);
   GSubprocess* process = g_subprocess_launcher_spawn(launcher, error, self, "--hon-web-helper", "3", first, nullptr);
   if (process == nullptr) {
     close(fds[0]);

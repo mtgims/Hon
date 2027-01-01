@@ -77,6 +77,19 @@ void main() {
     expect(jsonDecode(got!), {'at': 'https://hon.test/reader/', 'n': 42});
   });
 
+  testWidgets("a page's scripts clean up as on a computer with 1 GB", (t) async {
+    final id = await ch.invokeMethod<int>('open', {'url': '$base', 'hidden': true});
+    addTearDown(() => ch.invokeMethod<void>('close', {'id': id}));
+    // Answered by the page's own process, which is there by then.
+    await ch.invokeMethod<String>('eval', {'id': id, 'js': '1'});
+    final given = [
+      for (final d in Directory('/proc').listSync())
+        if (File('${d.path}/comm') case final f when f.existsSync() && f.readAsStringSync().startsWith('WebKitWebProc'))
+          File('${d.path}/environ').readAsStringSync().split('\x00').where((v) => v.startsWith('JSC_forceRAMSize=')).firstOrNull,
+    ];
+    expect(given, contains('JSC_forceRAMSize=1073741824'));
+  }, skip: !Platform.isLinux);
+
   testWidgets('a hidden page loads the site, skips its images, and gives up in time', (t) async {
     images = 0;
     final got = await _checks.run((url: base, html: null, expression: 'window.answer', timeout: const Duration(seconds: 10)));
