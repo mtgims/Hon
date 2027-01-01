@@ -13,6 +13,7 @@ import '../core/reading_on.dart';
 import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import 'chapter_filter_sheet.dart';
+import 'chapter_jumps.dart';
 import 'kit/kit.dart';
 import 'detail_screen.dart';
 import 'gallery_card.dart';
@@ -176,8 +177,9 @@ class ChapterList extends StatelessWidget {
           }
           Widget item(BuildContext context, int i) {
               if (i == 0) {
+                final marks = chapterMarks(list);
                 final head = Padding(
-                  padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty ? 8 : 0),
+                  padding: EdgeInsets.fromLTRB(4, 0, 0, gaps.isEmpty && marks.isEmpty ? 8 : 0),
                   child: Row(children: [
                     Expanded(
                         child: Text(
@@ -204,19 +206,27 @@ class ChapterList extends StatelessWidget {
                       ),
                   ]),
                 );
-                if (gaps.isEmpty) return head;
+                if (gaps.isEmpty && marks.isEmpty) return head;
                 return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   head,
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 0, 8),
-                    child: Row(children: [
-                      Icon(Icons.warning_amber_rounded, size: 16, color: StatusColors.warn(context)),
-                      const SizedBox(width: 6),
-                      Expanded(
-                          child: Text(missingLabel(gaps),
-                              style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
-                    ]),
-                  ),
+                  if (gaps.isNotEmpty)
+                    Padding(
+                      padding: EdgeInsets.fromLTRB(4, 0, 0, marks.isEmpty ? 8 : 0),
+                      child: Row(children: [
+                        Icon(Icons.warning_amber_rounded, size: 16, color: StatusColors.warn(context)),
+                        const SizedBox(width: 6),
+                        Expanded(
+                            child: Text(missingLabel(gaps),
+                                style: RowText.help(context), maxLines: 2, overflow: TextOverflow.ellipsis)),
+                      ]),
+                    ),
+                  if (marks.isNotEmpty)
+                    ChapterJumps(
+                      stopped: _stoppedAt(series, list),
+                      marks: marks,
+                      rowHeight: PlainRows.of(context) ? _plainHeight(context) : null,
+                      rowOf: (k) => _rowOf(k, between),
+                    ),
                 ]);
               }
               if (i == rows + 1) return const SizedBox(height: 24);
@@ -239,7 +249,7 @@ class ChapterList extends StatelessWidget {
                       },
               );
           }
-          if (!PlainRows.of(context)) return SliverList.builder(itemCount: rows + 2, itemBuilder: item);
+          if (!PlainRows.of(context)) return JumpRows(count: rows + 2, builder: item);
           return SliverMainAxisGroup(slivers: [
             SliverToBoxAdapter(child: item(context, 0)),
             if (list.isEmpty)
@@ -260,8 +270,18 @@ double _plainHeight(BuildContext context) => math.max(_plainLeast(context), meas
 double chapterOffset(BuildContext context, Gallery series, ChapterEntry e) {
   final list = _inOrder(series), at = list.indexWhere((x) => x.gallery.key == e.gallery.key);
   final gaps = app.settings.b('chapters.gaps') ? app.chapters.gaps(series) : const <(int, int)>[];
-  final before = _gapsBetween(list, gaps).where((g) => g.$1 < at).length;
-  return _plainLeast(context) + (at + before) * _plainHeight(context);
+  final jumps = chapterMarks(list).isEmpty ? 0 : ChapterJumps.heightOf(context);
+  return _plainLeast(context) + jumps + _rowOf(at, _gapsBetween(list, gaps)) * _plainHeight(context);
+}
+
+/// The row of [list]'s chapter [k], with a row for each of the gaps [between] them.
+int _rowOf(int k, List<(int, List<(int, int)>)> between) => k + between.where((g) => g.$1 < k).length;
+
+int? _stoppedAt(Gallery series, List<ChapterEntry> list) {
+  final (:at, :started) = app.chapters.progress(series);
+  if (at == null || !started) return null;
+  final i = list.indexWhere((e) => e.gallery.key == at.entry.gallery.key);
+  return i < 0 ? null : i;
 }
 
 class UnreadDot extends StatelessWidget {

@@ -1999,7 +1999,7 @@ void main() {
       final built = find.textContaining(RegExp(r'^Chapter \d+$')).evaluate().length;
       expect(built, inInclusiveRange(1, 40), reason: 'rows off screen are not built');
       // Newest first: chapter 1 is the last row, with the rest of the page below it.
-      await t.scrollUntilVisible(find.text('Chapter 1'), 2000, scrollable: find.byType(Scrollable).last);
+      await t.scrollUntilVisible(find.text('Chapter 1'), 2000, scrollable: find.byWidgetPredicate((w) => w is Scrollable && w.axisDirection == AxisDirection.down).last);
       expect(find.textContaining(RegExp(r'^Chapter \d+$')).evaluate().length, inInclusiveRange(1, 40));
       await t.tap(find.text('About').hitTestable());
       await settle(t);

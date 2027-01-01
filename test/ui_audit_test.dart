@@ -35,6 +35,7 @@ import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
+import 'package:hon/ui/chapter_jumps.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
 import 'package:hon/ui/empty_library.dart';
@@ -117,6 +118,9 @@ class Site extends Source {
       chapters: [
         for (var i = 1; i <= 12; i++) Chapter(id: 'c$i', title: i == 2 ? 'The middle one' : '', number: i.toDouble(), pages: 18, posted: DateTime.utc(2026, i)),
       ]);
+  static final long = Gallery(source: 'site', id: 'long', title: 'A very long series', kind: 'series', chapters: [
+    for (var i = 1; i <= 1040; i++) Chapter(id: 'l$i', title: '', number: i.toDouble(), pages: 18),
+  ]);
   static final bare = Gallery(source: 'site', id: 'bare', title: 'Announced', kind: 'series');
   static Gallery single(int i) => Gallery(source: 'site', id: '$i', title: i == 2 ? "The Swordmaster's Youngest Son" : 'Title number $i', pages: 20 + i, tags: [Tag.parse('tag:comedy')]);
   @override
@@ -124,7 +128,7 @@ class Site extends Source {
   @override
   Future<ResultPage> favorites({String? cursor, String query = '', String folder = '', Stop? stop}) async => ResultPage([for (var i = 0; i < 4; i++) single(i)]);
   @override
-  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == bare.id ? bare : g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
+  Future<Gallery> detail(Gallery g, {Stop? stop}) async => g.id == bare.id ? bare : g.id == long.id ? long : g.id == 's' ? (g.chapter.isEmpty ? series : series.chapterOf(series.chapters.firstWhere((c) => c.id == g.chapter))) : single(int.parse(g.id));
   @override
   Future<Uri> pageUrl(Gallery g, int index, {int attempt = 0, bool original = false}) async => Uri.parse('http://127.0.0.1:9/$index');
   @override
@@ -1300,6 +1304,19 @@ Future<void> tourPages(Audit a) async {
   await a.check('Series page › no chapters');
   nav.keys['library']!.currentState!.pop();
   await settle(t);
+  app.history.record(Site.long.chapterOf(Site.long.chapters[611]), 4);
+  nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.long)));
+  await settle(t, 6);
+  final jumps = find.descendant(of: find.byType(ChapterJumps, skipOffstage: false), matching: find.text(tr('Where you stopped'), skipOffstage: false), skipOffstage: false).last;
+  await t.ensureVisible(jumps);
+  await settle(t, 2);
+  await a.check('Series page › places to jump to');
+  await t.tap(jumps.hitTestable());
+  await settle(t, 2);
+  expect(find.textContaining('612').hitTestable(), findsWidgets);
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
+  app.history.markUnread([Site.long.chapterOf(Site.long.chapters[611])]);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.series)));
   await settle(t, 6);
   await a.check('Series page');
