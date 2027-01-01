@@ -152,7 +152,7 @@ jobs:
         run: (cd native && cargo test --release) && dart pub get && dart test
       - name: Encrypted and shuffled pages (Rust, libwebp)
         working-directory: packages/page_codec
-        run: dart pub get && dart test
+        run: (cd native && cargo test --release) && dart pub get && dart test
 
   secrets:
     runs-on: ubuntu-24.04

@@ -129,4 +129,12 @@ void main() {
     expect(() => decodeAvifToFile(image('grad_10bit.avif'), maxPixels: 100), throwsA(isA<AvifException>()));
     expect(openFiles(), before);
   });
+
+  test('a picture says its size before it is decoded', () {
+    for (final name in ['tall_page', 'grad_10bit', 'alpha_lossless', 'red_lossless']) {
+      final file = File('test/images/$name.avif').readAsBytesSync(), image = decodeAvif(file);
+      expect(avifSize(file), (image.width, image.height), reason: name);
+    }
+    expect(avifSize(Uint8List(3)), isNull);
+  });
 }

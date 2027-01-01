@@ -12,12 +12,18 @@ in memory made by the avif package. A page that leaves Hon, such as a download, 
 Tiles of one size that only trade places are moved with room for a single tile; any other
 arrangement needs a second picture's worth of memory while it's put together.
 
+A page too tall for a graphics chip is decoded by `splitPage` into several open files, each with a
+part of its rows: JPEG and PNG a few rows at a time, WebP whole first. One with a color profile other
+than sRGB, a turn in its Exif, or frames is refused, for the system's decoder to read.
+`pictureSize` reads a file's size from its first bytes.
+
 Files and arrangements are untrusted: every piece is checked against the picture and the page, a
 page has at most 2^27 pixels, and every call from Dart catches panics.
 
 Built from `native/` by `hook/build.dart` with native_toolchain_rust, with the Rust version and
 targets pinned in `native/rust-toolchain.toml`. libwebp (BSD-3-Clause) comes with the `libwebp-sys`
-crate (MIT); `aes-gcm`, `hkdf` and `sha2` are RustCrypto's (MIT or Apache-2.0) and use the
+crate (MIT); `zune-jpeg` (MIT, Apache-2.0 or Zlib) and `png` (MIT or Apache-2.0) are Rust's own;
+`aes-gcm`, `hkdf` and `sha2` are RustCrypto's (MIT or Apache-2.0) and use the
 processor's AES where it has it.
 
 `test/images/` were made with ImageMagick from flat colours.

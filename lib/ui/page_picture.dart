@@ -1,6 +1,9 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/widgets.dart';
+
+import '../core/pieced_image.dart';
 
 /// A page's picture, or a part of it, filling the box it's given as [fit] says.
 class PagePicture extends LeafRenderObjectWidget {
@@ -97,13 +100,24 @@ class RenderPagePicture extends RenderBox {
     if (image == null || size.isEmpty) return;
     final w = image.width, h = image.height, from = Rect.fromLTRB(_part.left * w, _part.top * h, _part.right * w, _part.bottom * h);
     final fitted = applyBoxFit(_fit, from.size, size);
-    context.canvas.drawImageRect(
-      image,
-      _alignment.inscribe(fitted.source, from),
-      _alignment.inscribe(fitted.destination, offset & size),
-      Paint()
-        ..filterQuality = FilterQuality.medium
-        ..colorFilter = _colors,
-    );
+    final src = _alignment.inscribe(fitted.source, from), to = _alignment.inscribe(fitted.destination, offset & size);
+    final paint = Paint()
+      ..filterQuality = FilterQuality.medium
+      ..colorFilter = _colors;
+    if (image is! PiecedImage) return context.canvas.drawImageRect(image, src, to, paint);
+    final pieces = image.pieces, k = to.height / src.height;
+    for (final (i, p) in pieces.indexed) {
+      // A pixel of the screen or more goes under the next one, or what's behind the page shows between them.
+      final end = i + 1 < pieces.length ? math.min(p.to, pieces[i + 1].top + math.max(2, 2 / k)) : p.to;
+      final a = math.max(src.top, p.top), b = math.min(src.bottom, end);
+      if (a >= b) continue;
+      final sx = p.image.width / w, sy = p.image.height / (p.to - p.from);
+      context.canvas.drawImageRect(
+        p.image,
+        Rect.fromLTRB(src.left * sx, (a - p.from) * sy, src.right * sx, (b - p.from) * sy),
+        Rect.fromLTRB(to.left, to.top + (a - src.top) * k, to.right, to.top + (b - src.top) * k),
+        paint,
+      );
+    }
   }
 }

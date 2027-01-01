@@ -440,7 +440,10 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 
   /// A page the reader shows, kept apart from covers in the image cache.
   final bool page;
-  const BoxImage(this.image, {required this.width, required this.height, required this.fit, this.page = false});
+
+  /// One too tall for the graphics chip comes as a [PiecedImage], for [PagePicture] to draw.
+  final bool pieces;
+  const BoxImage(this.image, {required this.width, required this.height, required this.fit, this.page = false, this.pieces = false});
 
   /// Rounded up so resizing a window or grid doesn't decode again for every pixel.
   factory BoxImage.of(BuildContext c, ImageProvider image, Size box, BoxFit fit) {
@@ -451,9 +454,9 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 
   @override
   bool operator ==(Object other) =>
-      other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit && other.page == page;
+      other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces;
   @override
-  int get hashCode => Object.hash(image, width, height, fit, page);
+  int get hashCode => Object.hash(image, width, height, fit, page, pieces);
 
   @override
   Future<BoxImageKey> obtainKey(ImageConfiguration c) {
@@ -461,9 +464,9 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     if (inner is SynchronousFuture<Object>) {
       late Object k;
       inner.then((v) => k = v);
-      return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page));
+      return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page, pieces: pieces));
     }
-    return inner.then((k) => BoxImageKey(k, width, height, fit, page: page));
+    return inner.then((k) => BoxImageKey(k, width, height, fit, page: page, pieces: pieces));
   }
 
   @override
@@ -513,16 +516,22 @@ class BoxImage extends ImageProvider<BoxImageKey> {
   @override
   ImageStreamCompleter loadImage(BoxImageKey key, ImageDecoderCallback decode) {
     _asked();
-    Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) =>
-        decode(buffer, getTargetSize: (w, h) {
-          fileSizes[image] = Size(w.toDouble(), h.toDouble());
-          if (fileSizes.length > 4000) fileSizes.remove(fileSizes.keys.first);
-          final sx = width / w, sy = height / h;
-          final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
-          if (s >= 1) return ui.TargetImageSize();
-          return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
-        });
+    ui.TargetImageSize size(int w, int h) {
+      fileSizes[image] = Size(w.toDouble(), h.toDouble());
+      if (fileSizes.length > 4000) fileSizes.remove(fileSizes.keys.first);
+      final sx = width / w, sy = height / h;
+      final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
+      if (s >= 1) return ui.TargetImageSize();
+      return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
+    }
+
+    Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) async =>
+        (pieces ? await decodeInPieces(buffer, size) : null) ?? await decode(buffer, getTargetSize: size);
     if (image case final AppImage a) return a.loadAs(key, sized);
+    // Flutter reads the file where its bytes aren't seen.
+    if (image case FileImage(:final file) when pieces) {
+      return MultiFrameImageStreamCompleter(codec: file.readAsBytes().then(imageBuffer).then(sized), scale: 1, debugLabel: file.path);
+    }
     // ignore: invalid_use_of_protected_member
     return image.loadImage(key.inner, sized);
   }
@@ -564,12 +573,13 @@ class BoxImageKey implements ImageShelf {
   final BoxFit fit;
   @override
   final bool page;
-  const BoxImageKey(this.inner, this.width, this.height, this.fit, {this.page = false});
+  final bool pieces;
+  const BoxImageKey(this.inner, this.width, this.height, this.fit, {this.page = false, this.pieces = false});
   @override
   bool operator ==(Object other) =>
-      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit && other.page == page;
+      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces;
   @override
-  int get hashCode => Object.hash(inner, width, height, fit, page);
+  int get hashCode => Object.hash(inner, width, height, fit, page, pieces);
 }
 
 /// [undo] or [action] adds a button.

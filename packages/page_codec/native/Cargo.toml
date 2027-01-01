@@ -16,4 +16,6 @@ codegen-units = 1
 aes-gcm = "0.11.1"
 hkdf = "0.13.0"
 libwebp-sys = "0.14.5"
+png = "0.18.1"
 sha2 = "0.11.3"
+zune-jpeg = "0.5.19"

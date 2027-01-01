@@ -25,6 +25,19 @@ bool isAvif(Uint8List b) {
   return false;
 }
 
+/// The biggest size [b]'s first boxes say one of its pictures has: the page's, whose parts and
+/// thumbnail are smaller. Null when they say none.
+(int, int)? avifSize(Uint8List b) {
+  final d = ByteData.sublistView(b);
+  (int, int)? size;
+  for (var i = 4; i + 16 <= min(b.length, 1 << 14); i++) {
+    if (d.getUint32(i) != 0x69737065) continue; // ispe
+    final w = d.getUint32(i + 8), h = d.getUint32(i + 12);
+    if (size == null || w * h > size.$1 * size.$2) size = (w, h);
+  }
+  return size;
+}
+
 class AvifImage {
   final int width, height;
 
@@ -60,11 +73,14 @@ AvifImage decodeAvif(Uint8List bytes, {int maxPixels = 0, int threads = 0}) {
 /// Decoded pixels (as [AvifImage.pixels]) in a file that lives in memory, which [path] opens
 /// until [close]; on Windows it's deleted then.
 class AvifFile {
-  final int width, height, _file;
-  final String path;
-  const AvifFile._(this.width, this.height, this._file, this.path);
+  final int width, height;
 
-  void close() => honAvifClose(_file);
+  /// Its descriptor, or its HANDLE on Windows.
+  final int file;
+  final String path;
+  const AvifFile._(this.width, this.height, this.file, this.path);
+
+  void close() => honAvifClose(file);
 }
 
 /// Like [decodeAvif], into an [AvifFile]: Flutter copies a buffer made from a file on a worker
@@ -85,19 +101,26 @@ AvifFile? decodeAvifToFile(Uint8List bytes, {int maxPixels = 0, int threads = 0,
   });
 }
 
-/// Pixels another decoder makes, in an [AvifFile]: [write] puts width × height × 4 bytes in the file
-/// it's given (a descriptor, or a HANDLE on Windows). Null when no such file can be made here; what
-/// [write] throws passes on.
-AvifFile? pixelFile(int width, int height, void Function(int file) write, {String? dir}) => using((arena) {
+/// An empty [AvifFile] for width × height × 4 bytes of another decoder's. Null when no such file can
+/// be made here.
+AvifFile? emptyPixelFile(int width, int height, {String? dir}) => using((arena) {
       const pathSize = 1024;
       final file = arena<IntPtr>(), path = arena<Uint8>(pathSize).cast<Utf8>();
       if (honAvifFile((dir ?? Directory.systemTemp.path).toNativeUtf8(allocator: arena), file, path, pathSize) != 0) return null;
-      final made = AvifFile._(width, height, file.value, path.toDartString());
-      try {
-        write(file.value);
-      } catch (_) {
-        made.close();
-        rethrow;
-      }
-      return made;
+      return AvifFile._(width, height, file.value, path.toDartString());
     });
+
+/// Pixels another decoder makes, in an [AvifFile]: [write] puts them in the file it's given (a
+/// descriptor, or a HANDLE on Windows). Null when no such file can be made here; what [write] throws
+/// passes on.
+AvifFile? pixelFile(int width, int height, void Function(int file) write, {String? dir}) {
+  final made = emptyPixelFile(width, height, dir: dir);
+  if (made == null) return null;
+  try {
+    write(made.file);
+  } catch (_) {
+    made.close();
+    rethrow;
+  }
+  return made;
+}

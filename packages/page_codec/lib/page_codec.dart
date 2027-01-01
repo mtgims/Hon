@@ -25,9 +25,10 @@ void _check(int result) {
   if (result == 0) return;
   throw PageCodecException(switch (result) {
     1 => 'The page did not open with its key',
-    2 => 'The page is not a WebP picture',
+    2 => 'The page is not a picture that can be read here',
     3 => 'A piece is outside the page',
     4 => 'The page is too big',
+    6 => 'The page has colors or a turn of its own',
     _ => 'The page could not be put together',
   });
 }
@@ -111,6 +112,47 @@ void decodeArranged(Uint8List file, Arrangement a, Pointer<Uint8> out, int lengt
 /// HANDLE on Windows.
 void decodeArrangedToFile(Uint8List file, Arrangement a, int to) => using((arena) {
       _check(honPageDecodeFile(_copied(file, arena), file.length, _numbers(a, arena), a.pieces.length, a.width, a.height, to));
+    }, malloc);
+
+/// The width and height a JPEG, PNG or WebP says it has, from its first bytes; null for anything else.
+(int, int)? pictureSize(Uint8List b) {
+  final d = ByteData.sublistView(b);
+  if (b.length >= 24 && d.getUint32(0) == 0x89504e47) return (d.getUint32(16), d.getUint32(20));
+  if (b.length >= 30 && isWebp(b)) {
+    int u24(int at) => d.getUint16(at, Endian.little) | b[at + 2] << 16;
+    if (_tag(b, 12, 'VP8X')) return (u24(24) + 1, u24(27) + 1);
+    if (_tag(b, 12, 'VP8 ')) return (d.getUint16(26, Endian.little) & 0x3fff, d.getUint16(28, Endian.little) & 0x3fff);
+    if (!_tag(b, 12, 'VP8L')) return null;
+    final bits = d.getUint32(21, Endian.little);
+    return ((bits & 0x3fff) + 1, (bits >> 14 & 0x3fff) + 1);
+  }
+  if (b.length < 4 || d.getUint16(0) != 0xffd8) return null;
+  for (var at = 2; at + 9 <= b.length;) {
+    if (b[at] != 0xff) return null;
+    final marker = b[at + 1];
+    if (marker == 0xff) {
+      at++;
+      continue;
+    }
+    // The frame's header; C4, C8 and CC are other things.
+    if (marker >= 0xc0 && marker <= 0xcf && marker != 0xc4 && marker != 0xc8 && marker != 0xcc) return (d.getUint16(at + 7), d.getUint16(at + 5));
+    if (marker == 0xda || marker == 0xd9) return null;
+    at += 2 + d.getUint16(at + 2);
+  }
+  return null;
+}
+
+/// The page [file] holds, [width]×[height], as premultiplied RGBA in open files (descriptors, or
+/// HANDLEs on Windows): each one's [rows] begin and end where its pair says. With [raw], [file] is
+/// those pixels already.
+void splitPage(Uint8List file, int width, int height, List<int> files, List<(int, int)> rows, {bool raw = false}) => using((arena) {
+      final to = arena<IntPtr>(files.length), ranges = arena<Uint32>(files.length * 2);
+      for (var i = 0; i < files.length; i++) {
+        to[i] = files[i];
+        ranges[i * 2] = rows[i].$1;
+        ranges[i * 2 + 1] = rows[i].$2;
+      }
+      _check(honPageSplit(_copied(file, arena), file.length, raw ? 1 : 0, width, height, to, ranges, files.length));
     }, malloc);
 
 /// The page [file] holds as a WebP file that's whole for every reader.

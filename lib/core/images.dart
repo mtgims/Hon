@@ -1,4 +1,5 @@
 import 'dart:ffi' show AllocatorAlloc, Uint8, Uint8Pointer;
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:avif/avif.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:page_codec/page_codec.dart';
 
 import 'handed.dart';
+import 'pieced_image.dart';
 import 'telemetry.dart';
 
 // AVIF is decoded with libavif everywhere: Flutter on Linux and Windows has none (some sites
@@ -18,7 +20,11 @@ final _own = Expando<Uint8List>('decoded by Hon');
 
 Future<ui.ImmutableBuffer> imageBuffer(Uint8List bytes) async {
   final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);
-  if (avifBuilt && (isAvif(bytes) || arrangementOf(bytes) != null)) _own[buffer] = bytes;
+  if (!avifBuilt) return buffer;
+  final avif = isAvif(bytes), arrangement = arrangementOf(bytes);
+  if (avif || arrangement != null) _own[buffer] = bytes;
+  final size = avif ? avifSize(bytes) : arrangement != null ? (arrangement.width, arrangement.height) : pictureSize(bytes);
+  if (size != null && size.$2 > _least) _tall[buffer] = (bytes, size.$1, size.$2);
   return buffer;
 }
 
@@ -84,6 +90,106 @@ AvifFile? _decodeToFile(Uint8List bytes) {
   final a = arrangementOf(bytes);
   if (a == null) return decodeAvifToFile(bytes);
   return pixelFile(a.width, a.height, (file) => decodeArrangedToFile(bytes, a, file));
+}
+
+/// Graphics chips hold pictures at least this tall, and the best of them [_most].
+const _least = 4096, _most = 16384;
+
+/// The tallest picture the graphics chip holds: Flutter shrinks a taller one to that as it decodes
+/// it, and doesn't say what the limit is. Pieces take longer than one picture, so they're only for
+/// what's over it.
+@visibleForTesting
+Future<int>? tallest;
+
+Future<int> _findTallest() async {
+  try {
+    final codec = await _codec(await ui.ImmutableBuffer.fromUint8List(Uint8List(_most * 4)), 1, _most, null);
+    final image = (await codec.getNextFrame()).image, height = image.height;
+    image.dispose();
+    codec.dispose();
+    return height;
+  } on Exception {
+    return _most;
+  }
+}
+
+/// How tall a piece is drawn, and how much of the ones beside it it has too.
+const _piece = 2048, _shared = 16;
+
+/// How many pixels a page in pieces can have, in its file and as drawn; and how many rows, each
+/// piece being an open file.
+const _mostRead = 1 << 26, _mostDrawn = 1 << 25, _mostRows = 1 << 17;
+
+final _tall = Expando<(Uint8List, int, int)>('taller than a chip holds');
+
+/// The picture in [buffer] in pieces, when it's drawn taller than [tallest] at the size asked for.
+/// Null for any other, and for one that can't be read here: [buffer] is then as it was.
+Future<ui.Codec?> decodeInPieces(ui.ImmutableBuffer buffer, ui.TargetImageSizeCallback getTargetSize) async {
+  final kept = _tall[buffer];
+  if (kept == null || !avifViaFile) return null;
+  final (bytes, w, h) = kept;
+  final pixels = w * h;
+  if (pixels == 0 || pixels > _mostRead || h > _mostRows) return null;
+  final scale = math.min((getTargetSize(w, h).height ?? h) / h, math.sqrt(_mostDrawn / pixels));
+  if (h * scale <= _least || h * scale <= await (tallest ??= _findTallest())) return null;
+  final each = (_piece / scale).floor(), more = (_shared / scale).ceil();
+  final rows = [for (var y = 0; y < h; y += each) (math.max(0, y - more), math.min(h, y + each + more))];
+  final files = await Telemetry.span('tall', () => handed(bytes, (b) => _split(b, w, h, rows)), {'kb': bytes.length >> 10, 'rows': h});
+  if (files == null) return null;
+  final pieces = <ImagePiece>[], open = {...files};
+  int drawn(int file) => math.max(1, (file * scale).round());
+  try {
+    for (final (i, file) in files.indexed) {
+      final codec = await _codec(await ui.ImmutableBuffer.fromFilePath(avifFilePath(file)), file.width, file.height,
+          scale == 1 ? null : (w, h) => ui.TargetImageSize(width: drawn(w), height: drawn(h)));
+      file.close();
+      open.remove(file);
+      final image = (await codec.getNextFrame()).image;
+      codec.dispose();
+      final (from, to) = rows[i];
+      pieces.add(ImagePiece(image, from: from * scale, to: to * scale, top: i * each * scale));
+    }
+  } on Exception {
+    for (final p in pieces) {
+      p.image.dispose();
+    }
+    return null;
+  } finally {
+    for (final f in open) {
+      f.close();
+    }
+  }
+  buffer.dispose();
+  return PiecedCodec(PiecedImage(drawn(w), drawn(h), pieces));
+}
+
+/// Files with [rows] of the page each; null when it isn't one that can be read here, or they can't
+/// be made.
+List<AvifFile>? _split(Uint8List bytes, int width, int height, List<(int, int)> rows) {
+  final files = <AvifFile>[];
+  var done = false;
+  try {
+    for (final (from, to) in rows) {
+      final file = emptyPixelFile(width, to - from);
+      if (file == null) return null;
+      files.add(file);
+    }
+    final own = isAvif(bytes) || arrangementOf(bytes) != null, page = own ? _decode(bytes) : null;
+    if (page != null && (page.width != width || page.height != height)) return null;
+    splitPage(page?.pixels ?? bytes, width, height, [for (final f in files) f.file], rows, raw: own);
+    done = true;
+    return files;
+  } on PageCodecException {
+    return null;
+  } on AvifException {
+    return null;
+  } finally {
+    if (!done) {
+      for (final f in files) {
+        f.close();
+      }
+    }
+  }
 }
 
 /// An image cache key that may be a page the reader shows. Hon's image cache keeps pages apart

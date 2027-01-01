@@ -13,12 +13,15 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::{ptr, slice, thread};
 
+mod tall;
+
 const OK: i32 = 0;
 const BAD_SEAL: i32 = 1;
 const BAD_PICTURE: i32 = 2;
 const BAD_PIECES: i32 = 3;
 const TOO_BIG: i32 = 4;
 const FAILED: i32 = 5;
+const UNUSUAL: i32 = 6;
 
 const MAX_PIXELS: usize = 1 << 27;
 const TAG: usize = 16;
@@ -277,6 +280,15 @@ pub unsafe extern "C" fn hon_page_decode(
     })
 }
 
+/// An open file that stays the caller's: a descriptor, or a HANDLE on Windows.
+unsafe fn opened(file: isize) -> ManuallyDrop<File> {
+    #[cfg(unix)]
+    let file = unsafe { <File as std::os::fd::FromRawFd>::from_raw_fd(file as i32) };
+    #[cfg(windows)]
+    let file = unsafe { <File as std::os::windows::io::FromRawHandle>::from_raw_handle(file as _) };
+    ManuallyDrop::new(file)
+}
+
 /// As `hon_page_decode`, into an open file that stays the caller's: a descriptor, or a HANDLE on
 /// Windows.
 #[unsafe(no_mangle)]
@@ -285,10 +297,7 @@ pub unsafe extern "C" fn hon_page_decode_file(
 ) -> i32 {
     guarded(|| unsafe {
         let (data, raw) = (slice::from_raw_parts(data, len), slice::from_raw_parts(raw, raw_len));
-        #[cfg(unix)]
-        let file = ManuallyDrop::new(<File as std::os::fd::FromRawFd>::from_raw_fd(file as i32));
-        #[cfg(windows)]
-        let file = ManuallyDrop::new(<File as std::os::windows::io::FromRawHandle>::from_raw_handle(file as _));
+        let file = opened(file);
         page(data, raw, (width as usize, height as usize), WEBP_CSP_MODE::MODE_rgbA, Out::File(&file))
     })
 }
@@ -314,6 +323,20 @@ pub unsafe extern "C" fn hon_page_save(
         *file_len = saved.len();
         *file = Box::into_raw(saved).cast();
         OK
+    })
+}
+
+/// A JPEG, PNG or WebP of `width`×`height`, or its premultiplied RGBA when `raw` isn't 0, decoded
+/// into `count` open files. `rows`: where each one's rows begin and end.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hon_page_split(
+    data: *const u8, len: usize, raw: i32, width: u32, height: u32, files: *const isize, rows: *const u32, count: usize,
+) -> i32 {
+    guarded(|| unsafe {
+        let files: Vec<_> = slice::from_raw_parts(files, count).iter().map(|f| opened(*f)).collect();
+        let rows = slice::from_raw_parts(rows, count * 2);
+        let parts: Vec<_> = files.iter().zip(rows.chunks_exact(2)).map(|(file, r)| tall::Part { file, from: r[0] as usize, to: r[1] as usize }).collect();
+        tall::split(slice::from_raw_parts(data, len), raw != 0, (width as usize, height as usize), &parts)
     })
 }
 

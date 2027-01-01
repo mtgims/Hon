@@ -19,5 +19,8 @@ external int honPageDecodeFile(Pointer<Uint8> data, int len, Pointer<Int32> piec
 external int honPageSave(Pointer<Uint8> data, int len, Pointer<Int32> pieces, int piecesLen, int width, int height, double quality,
     Pointer<Pointer<Uint8>> file, Pointer<Size> fileLen);
 
+@Native<Int32 Function(Pointer<Uint8>, Size, Int32, Uint32, Uint32, Pointer<IntPtr>, Pointer<Uint32>, Size)>(symbol: 'hon_page_split')
+external int honPageSplit(Pointer<Uint8> data, int len, int raw, int width, int height, Pointer<IntPtr> files, Pointer<Uint32> rows, int count);
+
 @Native<Void Function(Pointer<Uint8>, Size)>(symbol: 'hon_page_free')
 external void honPageFree(Pointer<Uint8> file, int len);

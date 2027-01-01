@@ -335,13 +335,13 @@ class _ReaderScreenState extends _ReaderBase with _StripView, _PagerView, _Reade
   ImageProvider _decoded(ReadChapter c, int i, {bool full = false}) {
     final fit = this.fit;
     const any = 1 << 20;
-    if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true);
+    if (full || viewW == 0 || (!webtoon && fit == 'none')) return BoxImage(image(c, i), width: any, height: any, fit: BoxFit.contain, page: true, pieces: true);
     // In steps, so resizing a window doesn't decode again for every pixel.
     int px(double v) => (v * _dpr / 128).ceil() * 128;
     final w = webtoon ? stripWidth(c, i) : viewW, cut = c.session.cutOf(i);
     return BoxImage(image(c, i),
         width: !webtoon && fit == 'height' ? any : px(w / (1 - cut.left - cut.right)),
-        height: webtoon || fit == 'width' ? any : px(viewH / (1 - cut.top - cut.bottom)), fit: BoxFit.contain, page: true);
+        height: webtoon || fit == 'width' ? any : px(viewH / (1 - cut.top - cut.bottom)), fit: BoxFit.contain, page: true, pieces: true);
   }
 
   /// A page's size in the file, whatever it was decoded at.

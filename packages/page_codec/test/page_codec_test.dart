@@ -91,6 +91,26 @@ void main() {
     expect(arrangementOf(file.sublist(0, file.length - 4)), isNull);
   });
 
+  test('a picture says its size, whatever its format', () {
+    Uint8List bytes(List<int> b, int length) => Uint8List(length)..setAll(0, b);
+    expect(pictureSize(picture('quarters')), (64, 48));
+    expect(pictureSize(bytes([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, 0, 0, 3, 32, 0, 1, 0, 0], 40)), (800, 65536));
+    // WebP's extended header: one less than each side, in three bytes.
+    expect(pictureSize(bytes([...ascii.encode('RIFF'), 0, 0, 0, 0, ...ascii.encode('WEBPVP8X'), 10, 0, 0, 0, 0, 0, 0, 0, 0x1f, 3, 0, 0xff, 0x3f, 0], 40)), (800, 16384));
+    // Its lossless one: 14 bits each.
+    expect(pictureSize(bytes([...ascii.encode('RIFF'), 0, 0, 0, 0, ...ascii.encode('WEBPVP8L'), 9, 0, 0, 0, 0x2f, 0x1f, 0xc3, 0xff, 0x0f], 40)), (800, 16384));
+    // A JPEG's frame after a table, and a progressive one's.
+    for (final sof in [0xc0, 0xc2]) {
+      expect(pictureSize(bytes([0xff, 0xd8, 0xff, 0xc4, 0, 4, 9, 9, 0xff, sof, 0, 17, 8, 0x36, 0x65, 2, 0xd0], 40)), (720, 13925));
+    }
+    expect(pictureSize(bytes([0xff, 0xd8, 0xff, 0xda, 0, 4], 40)), isNull);
+    expect(pictureSize(bytes(ascii.encode('GIF89a'), 40)), isNull);
+    for (var n = 0; n < 30; n++) {
+      pictureSize(picture('quarters').sublist(0, n));
+      pictureSize(bytes([0xff, 0xd8, 0xff, 0xff, 0xff], 5).sublist(0, n.clamp(0, 5)));
+    }
+  });
+
   test('a saved page is whole, without an arrangement', () {
     final a = plan(64, 48, [[0, 0, 32, 24, 32, 24, 0], [32, 0, 32, 24, 0, 24, 0], [0, 24, 32, 24, 32, 0, 0], [32, 24, 32, 24, 0, 0, 0]]);
     final saved = saveArranged(arranged(picture('quarters'), a), a);
