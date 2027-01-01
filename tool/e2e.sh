@@ -10,7 +10,10 @@ export PATH=$HOME/.local/share/mise/installs/flutter/3.50.2/bin:$PATH
 android=0
 if [ "${1:-}" = --android ]; then android=1; shift; fi
 tests=("$@")
-[ ${#tests[@]} -gt 0 ] || tests=(integration_test/journey_test.dart)
+if [ ${#tests[@]} = 0 ]; then
+  tests=(integration_test/journey_test.dart)
+  [ $android = 1 ] || tests+=(integration_test/memory_linux_test.dart)
+fi
 
 if [ $android = 1 ]; then
   export JAVA_HOME=${JAVA_HOME:-$HOME/.local/share/mise/installs/java/temurin-21}

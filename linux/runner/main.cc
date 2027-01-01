@@ -3,6 +3,7 @@
 #include <string.h>
 #include <unistd.h>
 
+#include "memory.h"
 #include "my_application.h"
 #include "web_pages.h"
 
@@ -71,6 +72,7 @@ int main(int argc, char** argv) {
   // NVIDIA (seen with 2.54 on an RTX 3060, X11 and Wayland). Those pages are
   // light, so they always draw the older way. Set before any thread starts.
   g_setenv("WEBKIT_DISABLE_DMABUF_RENDERER", "1", FALSE);
+  give_memory_back();
   // Hon started this copy to hold its web pages (web_helper.cc): --hon-web-helper <fd> <first id>.
   if (argc == 4 && strcmp(argv[1], "--hon-web-helper") == 0) {
     g_set_prgname(APPLICATION_ID);
