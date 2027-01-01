@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/rendering.dart' show OffsetLayer, RenderFlow, RenderSliverPersistentHeader;
+import 'package:flutter/services.dart' show SystemChrome;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/blacklist.dart';
@@ -44,6 +45,22 @@ void main() {
       .where((e) => e.findAncestorWidgetOfExactType<GalleryCard>() == null)
       .map((e) => (e.widget as Text).data ?? '')
       .firstWhere((x) => x.startsWith('Book '), orElse: () => '');
+
+  testWidgets("the phone's clock and icons stand out on every section, with and without a cover behind", (t) async {
+    for (final n in [0, 3]) {
+      await open(t, n, others: 0);
+      for (final (mode, icons, page) in [('light', Brightness.dark, Brightness.light), ('dark', Brightness.light, Brightness.dark)]) {
+        app.settings.set('theme.mode', mode);
+        for (final section in ['library', 'updates', 'history', 'downloads', 'settings', 'library']) {
+          nav.go(section);
+          await t.pumpAndSettle();
+          final style = SystemChrome.latestStyle!;
+          expect((style.statusBarIconBrightness, style.statusBarBrightness), (icons, page), reason: '$section, $mode, $n read');
+        }
+      }
+      await t.pumpWidget(const SizedBox());
+    }
+  }, variant: const TargetPlatformVariant({TargetPlatform.android, TargetPlatform.iOS}));
 
   testWidgets('a window made narrower or wider keeps the big covers apart, on the same book', (t) async {
     await open(t, 5, size: const Size(1280, 800));

@@ -254,6 +254,8 @@ ThemeData _buildTheme(Brightness b, {required bool desktop, bool large = false, 
             backgroundColor: c.surface,
             scrolledUnderElevation: 0,
             surfaceTintColor: Colors.transparent,
+            // Flutter's own goes by the bar's color, and takes a clear bar for a black one.
+            systemOverlayStyle: _systemBars(b),
             titleTextStyle: TextStyle(fontFamily: font.isEmpty ? null : font, color: c.onSurface, fontSize: 20, fontWeight: FontWeight.w700),
           ),
     navigationBarTheme: desktop
@@ -589,25 +591,26 @@ final _tapOutside = <Type, Action<Intent>>{
   }),
 };
 
-/// Transparent system bars, icons matching the theme, under every page: MaterialApp asks for a
-/// black navigation bar each time it builds, and the style found at the screen's bottom after a
-/// frame wins. Android 14 and older draw behind the bars from MainActivity.onCreate.
+/// Transparent system bars, their icons standing out on a page of [page]'s brightness.
+SystemUiOverlayStyle _systemBars(Brightness page) {
+  final icons = page == Brightness.dark ? Brightness.light : Brightness.dark;
+  return SystemUiOverlayStyle(
+    statusBarColor: Colors.transparent,
+    statusBarBrightness: page, // iOS's way to say it
+    statusBarIconBrightness: icons,
+    systemNavigationBarColor: Colors.transparent,
+    systemNavigationBarDividerColor: Colors.transparent,
+    systemNavigationBarIconBrightness: icons,
+    systemNavigationBarContrastEnforced: false,
+  );
+}
+
+/// [_systemBars] under every page: MaterialApp asks for a black navigation bar each time it
+/// builds, and the style found at the screen's bottom after a frame wins. Android 14 and older
+/// draw behind the bars from MainActivity.onCreate.
 class _SystemBars extends StatelessWidget {
   final Widget child;
   const _SystemBars({required this.child});
   @override
-  Widget build(BuildContext context) {
-    final icons = Theme.of(context).brightness == Brightness.dark ? Brightness.light : Brightness.dark;
-    return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle(
-        statusBarColor: Colors.transparent,
-        statusBarIconBrightness: icons,
-        systemNavigationBarColor: Colors.transparent,
-        systemNavigationBarDividerColor: Colors.transparent,
-        systemNavigationBarIconBrightness: icons,
-        systemNavigationBarContrastEnforced: false,
-      ),
-      child: child,
-    );
-  }
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(value: _systemBars(Theme.of(context).brightness), child: child);
 }
