@@ -425,7 +425,7 @@ class _DetailScreenState extends State<DetailScreen> {
           final kept = app.shelf.contains(g);
           final read = FilledButton.icon(
             icon: const Icon(Icons.menu_book, size: 20),
-            label: ReadLabel(_readLabel(progress, short: true)),
+            label: TurnedLabel(link: _ruler, child: ReadLabel(_readLabel(progress, short: true))),
             onPressed: readable ? _read : null,
           );
           return TitleButtons(

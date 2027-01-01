@@ -129,26 +129,8 @@ class BarsState extends ChangeNotifier {
   /// Animating under a moving finger draws frames between touch events and the list stutters.
   bool animated = true;
 
-  /// What the bottom bar gave its place to. Scrolling leaves the bars as they are meanwhile.
-  final lent = ValueNotifier<Widget?>(null);
-  Object? _to;
-
-  void lend(Object to, Widget shown) {
-    value = true;
-    _to = to;
-    lent.value = shown;
-  }
-
-  /// Safe to call during build; it waits a frame.
-  void release(Object from) {
-    if (_to != from) return;
-    _to = null;
-    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _to == null ? lent.value = null : null);
-    } else {
-      lent.value = null;
-    }
-  }
+  /// Scrolling leaves the bars as they are: something over them is under the finger.
+  bool held = false;
 
   /// True only when the bars are fully shown.
   bool get value => _hidden == 0;

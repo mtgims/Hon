@@ -826,7 +826,7 @@ Future<bool> confirm(BuildContext c, String title, String body, {required String
     false;
 
 Future<String?> promptText(BuildContext c, String title,
-    {String initial = '', String help = '', int lines = 1, bool obscure = false, String? ok}) {
+    {String initial = '', String help = '', String hint = '', int lines = 1, bool obscure = false, bool number = false, String? ok}) {
   final save = ok ?? tr('Save');
   final t = TextEditingController(text: initial);
   Widget field(BuildContext c) => TextField(
@@ -835,7 +835,8 @@ Future<String?> promptText(BuildContext c, String title,
         obscureText: obscure,
         minLines: lines,
         maxLines: obscure ? 1 : lines,
-        decoration: InputDecoration(helperText: help.isEmpty ? null : help, helperMaxLines: 5),
+        keyboardType: number ? const TextInputType.numberWithOptions(decimal: true) : null,
+        decoration: InputDecoration(hintText: hint.isEmpty ? null : hint, helperText: help.isEmpty ? null : help, helperMaxLines: 5),
         onSubmitted: lines == 1 ? (v) => Navigator.pop(c, v) : null,
       );
   return showDialog<String>(

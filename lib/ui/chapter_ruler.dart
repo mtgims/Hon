@@ -12,7 +12,7 @@ import 'kit/kit.dart';
 import 'navigation.dart';
 import 'ruler_scale.dart';
 import 'tokens.dart';
-import 'widgets.dart' show Watch;
+import 'widgets.dart' show Watch, promptText;
 
 final _scales = Expando<RulerScale>();
 
@@ -31,15 +31,18 @@ class RulerLink {
   /// How far the marks on the button moved, in pixels.
   final _moved = ValueNotifier(0.0);
 
+  /// On the button in place of its own label: the chapter it's at, or how it's used.
+  final _says = ValueNotifier<String?>(null);
+
   void dispose() {
     _ready.dispose();
     _moved.dispose();
+    _says.dispose();
   }
 }
 
-/// A long list of chapters in [child], turned through with a ruler like a camera's zoom. With a
-/// [link], the ruler takes the place of the shell's bar while a button is dragged; otherwise, or
-/// where there's no such bar, it's a strip under the list.
+/// A long list of chapters in [child], turned through like a camera's zoom: by the button with the
+/// same [link], or without one by a ruler under the list.
 class ChapterRuler extends StatefulWidget {
   const ChapterRuler({super.key, this.link, required this.child});
   final RulerLink? link;
@@ -48,7 +51,7 @@ class ChapterRuler extends StatefulWidget {
   /// What a list under it needs below its last row to scroll clear of it.
   static double roomIn(BuildContext context) {
     final ruler = _Ruled.of(context);
-    return ruler == null || ruler._usesBar(context) ? 0 : _Ruler.heightOf(context) + Gaps.min;
+    return ruler == null || ruler.widget.link != null ? 0 : _Ruler.heightOf(context) + Gaps.min;
   }
 
   @override
@@ -72,17 +75,15 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
   late final AnimationController _spin;
   double _spinFrom = 0, _spinTo = 0;
 
-  /// Gives the bar back once nobody touches the ruler, or has the mouse over it.
-  Timer? _alone;
-  bool _touched = false, _hovered = false;
   final _focus = FocusNode(debugLabel: 'chapter ruler');
 
   _RulerRowsState? _rows;
   RulerScale? get _scale => _rows?.widget.scale;
   bool _inSight = false, _turning = false;
 
-  /// The ruler is in the bar's place, and there to say how it's turned.
-  bool _open = false, _hint = false, _hinted = false;
+  /// The button says how it's used until this runs out.
+  Timer? _hint;
+  bool _hinted = false;
 
   /// What was last built for.
   (RulerScale?, int?, bool)? _builtFor;
@@ -100,8 +101,6 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
   double? _held;
   double _pixels = 0;
   bool _moved = false, _asked = false;
-
-  bool _usesBar(BuildContext context) => widget.link != null && BarRoom.of(context) > 0;
 
   @override
   void initState() {
@@ -121,10 +120,7 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
 
   @override
   void deactivate() {
-    if (_open) {
-      _open = false;
-      nav.bars.release(this);
-    }
+    if (_turning) nav.bars.held = _turning = false;
     super.deactivate();
   }
 
@@ -134,7 +130,7 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     _face.dispose();
     _back.dispose();
     _spin.dispose();
-    _alone?.cancel();
+    _hint?.cancel();
     _focus.dispose();
     super.dispose();
   }
@@ -169,8 +165,7 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
         _builtFor = now;
         _inSight = sight;
       });
-      if (widget.link case final link? when link._ruler == this) link._ready.value = sight && _usesBar(context);
-      if (!sight) _show(false);
+      if (widget.link case final link? when link._ruler == this) link._ready.value = sight;
       _face.value++;
     }
     if (rows == null || scale == null) return;
@@ -187,10 +182,12 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     _at = _at.clamp(0, scale.last.toDouble());
     if (!_turning && !_back.isAnimating) _zoom = scale.whole;
     if ((_at, _zoom) != was) _face.value++;
-    if (sight && !_open && !_hinted && !rows.scrolling && app.settings.rulerHints < 3 && _usesBar(context)) {
+    final link = widget.link;
+    if (link != null && sight && !_turning && !_hinted && !rows.scrolling && app.settings.rulerHints < 3) {
       _hinted = true;
       app.settings.rulerHints++;
-      _show(true, hint: true);
+      link._says.value = tr('Drag to browse chapters');
+      _hint = Timer(Delays.rulerHint, () => link._says.value = null);
     }
   }
 
@@ -204,45 +201,12 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     return false;
   }
 
-  void _leave() {
-    _alone?.cancel();
-    if (!mounted) return;
-    // Too short to find the way around it by ear.
-    if (!_open || _touched || _hovered || _spin.isAnimating || !_hint && MediaQuery.accessibleNavigationOf(context)) return;
-    _alone = Timer(_hint ? Delays.rulerHint : Delays.ruler, () => _show(false));
-  }
-
-  void _show(bool open, {bool hint = false}) {
-    if (open && !_usesBar(context)) return;
-    if (open == _open && hint == _hint) return;
-    final was = _open;
-    _open = open;
-    _hint = hint;
-    _face.value++;
-    if (open && !was) nav.bars.lend(this, InheritedTheme.captureAll(context, _Ruler(this)));
-    if (!open) nav.bars.release(this);
-    _leave();
-    if (open && !hint) _focus.requestFocus();
-  }
-
-  void _touch(bool down) {
-    _touched = down;
-    _leave();
-  }
-
-  void _hover(bool over) {
-    _hovered = over;
-    _leave();
-  }
-
   Future<void> _turnTo(double to) async {
     _spinFrom = _at;
     _spinTo = to;
-    _alone?.cancel();
     _spin.duration = Motion.of(Motion.slow);
     // Given up when a finger stops it on the way.
     await _spin.forward(from: 0).orCancel.catchError((Object _) {}, test: (e) => e is TickerCanceled);
-    _leave();
   }
 
   void _spun() {
@@ -268,11 +232,14 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     _back.stop();
     _spin.stop();
     _turning = true;
-    _touched = true;
     _up = 0;
-    app.settings.rulerHints = 3;
-    _show(true);
-    _leave();
+    if (widget.link != null) {
+      _hint?.cancel();
+      app.settings.rulerHints = 3;
+      // The end of the list would bring the bar back, and lift the button under the finger.
+      nav.bars.held = true;
+      _say();
+    }
   }
 
   void _turn(Offset by) {
@@ -282,17 +249,31 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     _zoom = scale.zoomAt(_up);
     _slide(by.dx);
     _go(_at - by.dx * _zoom);
+    _say();
   }
+
+  void _say() => widget.link?._says.value = tr('Chapter {n}', {'n': _scale!.name(_at.round())});
 
   void _turnEnd() {
     if (!_turning) return;
-    _turning = _touched = false;
+    _turning = false;
     _at = _at.roundToDouble();
     _from = _zoom;
     _back.duration = Motion.of(Motion.slow);
     unawaited(_back.forward(from: 0));
     _face.value++;
-    _leave();
+    if (widget.link case final link?) {
+      link._says.value = null;
+      nav.bars.held = false;
+      if ((_rows?.left ?? 0) < BarRoom.of(context)) nav.showBars();
+    }
+  }
+
+  /// To a chapter whose number is asked for.
+  Future<void> _ask() async {
+    final said = await promptText(context, tr('Go to a chapter'), hint: _scale?.name(_at.round()) ?? '', number: true, ok: tr('Go'));
+    final scale = _scale, n = double.tryParse(said?.trim().replaceAll(',', '.') ?? '');
+    if (mounted && scale != null && n != null) unawaited(_turnTo(scale.from(n).toDouble()));
   }
 
   void _zoomBack() {
@@ -306,7 +287,6 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
   void _tap(double x) {
     final scale = _scale;
     if (scale == null) return;
-    if (_hint) _show(true);
     final to = _at + x * _zoom, stopped = _rows?.widget.stopped;
     unawaited(_turnTo((stopped != null && (to - stopped).abs() < 16 * _zoom ? stopped.toDouble() : to.roundToDouble()).clamp(0, scale.last.toDouble())));
   }
@@ -326,10 +306,6 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     if (scale == null || e is KeyUpEvent || HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isAltPressed || HardwareKeyboard.instance.isMetaPressed) {
       return KeyEventResult.ignored;
     }
-    if (_open && e.logicalKey == LogicalKeyboardKey.escape) {
-      _show(false);
-      return KeyEventResult.handled;
-    }
     final to = switch (e.logicalKey) {
       LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowUp => _at + 1,
       LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.arrowDown => _at - 1,
@@ -342,19 +318,15 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
     if (to == null) return KeyEventResult.ignored;
     _spin.stop();
     _go(to);
-    _leave();
     return KeyEventResult.handled;
   }
 
   @override
   Widget build(BuildContext context) => Stack(children: [
         Positioned.fill(
-          child: Listener(
-            onPointerDown: (_) => _hint ? null : _show(false),
-            child: NotificationListener<Notification>(onNotification: _scrolled, child: _Ruled(this, child: widget.child)),
-          ),
+          child: NotificationListener<Notification>(onNotification: _scrolled, child: _Ruled(this, child: widget.child)),
         ),
-        if (!_usesBar(context))
+        if (widget.link == null)
           Positioned.fill(
             child: Watch(
               on: Motion.parts,
@@ -381,14 +353,14 @@ class _ChapterRulerState extends State<ChapterRuler> with TickerProviderStateMix
   }
 }
 
-/// The ruler itself, as large as it's let be.
+/// The ruler itself.
 class _Ruler extends StatelessWidget {
   const _Ruler(this.state);
   final _ChapterRulerState state;
 
   static const _top = 8.0, _mark = 14.0;
 
-  // No larger than the labels of the bar whose place it takes.
+  // No larger than a bar's labels.
   static TextScaler _scaler(BuildContext context) => MediaQuery.textScalerOf(context).clamp(maxScaleFactor: 1.3);
   static TextStyle _style(BuildContext context) => Theme.of(context).textTheme.labelMedium!;
 
@@ -409,19 +381,16 @@ class _Ruler extends StatelessWidget {
     final at = state._at, zoom = state._zoom, now = at.round(), half = size.width / 2, stopped = rows.widget.stopped;
     final label = measureText(context, scale.name(scale.last), bold, textScaler: scaler);
     final marks = scale.marks(at, zoom, reach: half, apart: label.width + 14);
-    final sag = (size.height - heightOf(context)).clamp(0.0, 12.0);
     double x(num chapter) => (chapter - at) / zoom;
-    double y(double x) => _top + sag * (x / half) * (x / half);
 
     Widget text(String name, double x, TextStyle style) => Positioned(
           left: half + x,
-          top: y(x) + _mark + 4,
+          top: _top + _mark + 4,
           child: FractionalTranslation(translation: const Offset(-.5, 0), child: Text(name, style: style, textScaler: scaler, maxLines: 1)),
         );
 
     final face = CustomPaint(
       painter: _Marks(
-        y: y,
         tick: p.muted,
         big: p.s.onSurface,
         accent: p.s.primary,
@@ -430,21 +399,9 @@ class _Ruler extends StatelessWidget {
       ),
       child: Stack(clipBehavior: Clip.none, children: [
         const Positioned.fill(child: SizedBox.expand()),
-        if (state._hint)
-          Positioned(
-            left: 16,
-            right: 16,
-            top: _top + _mark + 4,
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(tr('Drag the large button to move through the chapters'), style: style.copyWith(color: p.s.onSurface), textScaler: scaler, maxLines: 1),
-            ),
-          )
-        else ...[
           for (final m in marks)
             if (m.name case final name? when x(m.at).abs() > label.width + 8 && x(m.at).abs() < half - label.width / 2 - 2) text(name, x(m.at), style),
           text(scale.name(now), 0, bold),
-        ],
       ]),
     );
 
@@ -453,12 +410,7 @@ class _Ruler extends StatelessWidget {
       onKeyEvent: state._key,
       child: MouseRegion(
         cursor: SystemMouseCursors.resizeLeftRight,
-        onEnter: (_) => state._hover(true),
-        onExit: (_) => state._hover(false),
         child: Listener(
-          onPointerDown: (_) => state._touch(true),
-          onPointerUp: (_) => state._touch(false),
-          onPointerCancel: (_) => state._touch(false),
           onPointerSignal: state._wheel,
           child: Semantics(
             container: true,
@@ -504,8 +456,7 @@ GestureRecognizerFactory _pan(_ChapterRulerState? of, double slop) => GestureRec
     );
 
 class _Marks extends CustomPainter {
-  const _Marks({required this.y, required this.tick, required this.big, required this.accent, required this.marks, required this.stopped});
-  final double Function(double x) y;
+  const _Marks({required this.tick, required this.big, required this.accent, required this.marks, required this.stopped});
   final Color tick, big, accent;
 
   /// From the middle, and whether it has a name.
@@ -516,8 +467,8 @@ class _Marks extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final middle = size.width / 2;
     void line(double x, double long, Color color, double width) => canvas.drawLine(
-        Offset(middle + x, y(x)),
-        Offset(middle + x, y(x) + long),
+        Offset(middle + x, _Ruler._top),
+        Offset(middle + x, _Ruler._top + long),
         Paint()
           ..color = color
           ..strokeWidth = width
@@ -540,8 +491,9 @@ class _Marks extends CustomPainter {
   bool shouldRepaint(_Marks old) => true;
 }
 
-/// Dragging [child], a button, turns through the chapters of the [ChapterRuler] with the same [link].
-/// While they're in sight it has a ruler's marks, which move with the list.
+/// Dragging [child], a button, turns through the chapters of the [ChapterRuler] with the same [link],
+/// and holding it asks for one's number. While they're in sight it has a ruler's marks, which move
+/// with the list.
 class TurnsChapters extends StatelessWidget {
   const TurnsChapters({super.key, required this.link, required this.child});
   final RulerLink link;
@@ -554,9 +506,8 @@ class TurnsChapters extends StatelessWidget {
         on: [link._ready, ...Motion.parts],
         builder: (context, button) {
           final ready = link._ready.value;
-          var held = Offset.zero;
           return Semantics(
-            customSemanticsActions: ready ? {CustomSemanticsAction(label: tr('Go to a chapter')): () => link._ruler?._show(true)} : null,
+            customSemanticsActions: ready ? {CustomSemanticsAction(label: tr('Go to a chapter')): () => link._ruler?._ask()} : null,
             child: RawGestureDetector(
               excludeFromSemantics: true,
               gestures: {
@@ -565,21 +516,14 @@ class TurnsChapters extends StatelessWidget {
                   LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
                     LongPressGestureRecognizer.new,
                     (r) => r
-                      ..onLongPressStart = (_) {
+                      ..onLongPress = () {
                         haptic();
-                        held = Offset.zero;
-                        link._ruler?._turnStart();
-                      }
-                      ..onLongPressMoveUpdate = (d) {
-                        link._ruler?._turn(d.localOffsetFromOrigin - held);
-                        held = d.localOffsetFromOrigin;
-                      }
-                      ..onLongPressEnd = ((_) => link._ruler?._turnEnd())
-                      ..onLongPressCancel = () => link._ruler?._turnEnd(),
+                        link._ruler?._ask();
+                      },
                   ),
                   TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
                     TapGestureRecognizer.new,
-                    (r) => r.onSecondaryTap = () => link._ruler?._show(true),
+                    (r) => r.onSecondaryTap = () => link._ruler?._ask(),
                   ),
                 },
               },
@@ -602,6 +546,20 @@ class TurnsChapters extends StatelessWidget {
             ),
           );
         },
+        child: child,
+      );
+}
+
+/// The label of a button in [TurnsChapters]: [child], or the chapter it's at.
+class TurnedLabel extends StatelessWidget {
+  const TurnedLabel({super.key, required this.link, required this.child});
+  final RulerLink link;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+        valueListenable: link._says,
+        builder: (context, says, own) => says == null ? own! : Text(says, maxLines: 2, overflow: TextOverflow.ellipsis),
         child: child,
       );
 }
@@ -662,6 +620,8 @@ class _RulerRowsState extends State<RulerRows> {
   RenderProxySliver get _sliver => context.findRenderObject()! as RenderProxySliver;
   double get pixels => _scroll.pixels;
 
+  /// Still to scroll.
+  double get left => _scroll.maxScrollExtent - _scroll.pixels;
   bool get scrolling => _scroll.isScrollingNotifier.value;
 
   /// The list is what's on screen, not what's over it.

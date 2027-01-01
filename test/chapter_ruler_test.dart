@@ -1,5 +1,5 @@
 // The ruler for a long list of chapters.
-import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent, kSecondaryButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent, kPrimaryButton, kSecondaryButton;
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +51,7 @@ String at(WidgetTester t) => t.widget<Semantics>(ruler()).properties.value!;
 
 /// Continue.
 Finder button() => find.byType(TurnsChapters);
+String says(WidgetTester t) => t.widget<RichText>(find.descendant(of: find.descendant(of: button(), matching: find.byType(TurnedLabel)), matching: find.byType(RichText))).text.toPlainText();
 
 /// Turns the ruler with a key, once a tap on its middle gave it the focus.
 Future<void> key(WidgetTester t, LogicalKeyboardKey k) async {
@@ -81,83 +82,77 @@ void main() {
   }
 
   for (final style in ['material', 'ios']) {
-    testWidgets("Continue turns through the title's chapters, with the ruler in the bar's place ($style)", (t) async {
+    testWidgets("Continue turns through the title's chapters, and says which one it's at ($style)", (t) async {
       await title(t, style: style);
       for (var i = 0; nav.bars.hidden < 1 && i < 10; i++) {
         await t.drag(find.byType(DetailScreen), const Offset(0, -300));
         await t.pumpAndSettle();
       }
       expect(nav.bars.hidden, 1);
-      expect(ruler(), findsNothing);
+      final own = says(t), before = t.getCenter(button());
 
-      final g = await t.startGesture(t.getCenter(button()));
+      final g = await t.startGesture(before);
       await turn(t, g, const Offset(12, 0), steps: 2);
-      await t.pumpAndSettle();
-      expect(nav.bars.hidden, 0);
-      expect(t.getTopLeft(ruler()).dy, greaterThanOrEqualTo(t.getBottomLeft(button()).dy), reason: 'under the button, over nothing');
-      expect(t.getBottomLeft(ruler()).dy, lessThanOrEqualTo(844));
-      final before = t.getCenter(button());
-
-      // To the right is towards the first, and only the rows on the way are built.
+      // To the right is towards the first, and only the rows there are built.
       final n = await built(() => turn(t, g, const Offset(130, 0), steps: 1));
       expect(n, lessThan(60));
-      final far = int.parse(at(t));
+      final far = int.parse(RegExp(r'^Chapter (\d+)$').firstMatch(says(t))!.group(1)!);
       expect(far, inInclusiveRange(450, 700));
-      expect(row(far).hitTestable(), findsOneWidget);
+      expect(find.descendant(of: find.byType(RulerRows), matching: row(far)).hitTestable(), findsOneWidget);
 
       // At the end of the list nothing moves under the finger.
       for (var i = 0; i < 30; i++) {
         await turn(t, g, const Offset(12, 0), steps: 1);
         expect(t.getCenter(button()), before);
       }
-      expect(at(t), '1');
+      expect(says(t), 'Chapter 1');
+      await g.up();
+      await t.pumpAndSettle();
+      expect(says(t), own);
       expect(row(1).hitTestable(), findsOneWidget);
       expect(find.byType(DetailScreen), findsOneWidget, reason: "it wasn't tapped");
-      await g.up();
-      await t.pump(const Duration(milliseconds: 900));
-      expect(ruler(), findsOneWidget);
-      await t.pump(const Duration(milliseconds: 200));
-      await t.pumpAndSettle();
-      expect(ruler(), findsNothing);
-      expect(nav.bars.hidden, 0);
-      expect(t.getCenter(button()), before);
+      expect(nav.bars.hidden, 0, reason: 'the end of the list brings the bar back');
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
   }
 
-  testWidgets('holding Continue, or a right-click on it, brings the ruler too', (t) async {
-    await title(t);
-    await t.drag(find.byType(DetailScreen), const Offset(0, -900));
-    await t.pumpAndSettle();
-    final g = await t.startGesture(t.getCenter(button()));
-    await t.pump(const Duration(milliseconds: 600));
-    expect(ruler(), findsOneWidget);
-    final from = int.parse(at(t));
-    await turn(t, g, const Offset(60, 0));
-    expect(int.parse(at(t)), lessThan(from - 100));
-    await g.up();
-    await t.pump(const Duration(milliseconds: 1100));
-    await t.pumpAndSettle();
-    expect(ruler(), findsNothing);
-    await t.tap(button(), buttons: kSecondaryButton);
-    await t.pumpAndSettle();
-    expect(ruler(), findsOneWidget);
-    await t.pumpWidget(const SizedBox());
-  });
+  for (final (how, buttons) in const [('holding', kPrimaryButton), ('right-clicking', kSecondaryButton)]) {
+    testWidgets("$how Continue asks for a chapter's number", (t) async {
+      await title(t);
+      await t.drag(find.byType(DetailScreen), const Offset(0, -900));
+      await t.pumpAndSettle();
+      Future<void> ask(String number) async {
+        buttons == kPrimaryButton ? await t.longPress(button()) : await t.tap(button(), buttons: buttons);
+        await t.pumpAndSettle();
+        await t.enterText(find.byType(TextField).last, number);
+        await t.tap(find.widgetWithText(FilledButton, 'Go'));
+        await t.pumpAndSettle();
+      }
+
+      await ask('500');
+      expect(row(500).hitTestable(), findsOneWidget);
+      // Past the last is the last, and something else nowhere.
+      await ask('9999');
+      expect(row(1050).hitTestable(), findsOneWidget);
+      await ask('x');
+      expect(row(1050).hitTestable(), findsOneWidget);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('above the chapters Continue is only a button', (t) async {
     await title(t, size: const Size(390, 560));
     await t.drag(button(), const Offset(150, 0));
     await t.pumpAndSettle();
-    expect(ruler(), findsNothing);
     expect(mainList(t)!.pixels, 0);
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('the bar says how Continue is dragged, until it was or three times', (t) async {
+  testWidgets("Continue says how it's dragged, until it was or three times", (t) async {
     await title(t, size: const Size(390, 560), hint: true);
-    Finder hint() => find.text('Drag the large button to move through the chapters');
+    Finder hint() => find.text('Drag to browse chapters');
     expect(hint(), findsNothing);
     await t.drag(find.byType(DetailScreen), const Offset(0, -900));
     await t.pumpAndSettle();
@@ -176,7 +171,7 @@ void main() {
   });
 
   for (final (layout, size) in const [('touch', Size(844, 390)), ('desktop', Size(1400, 860)), ('desktop', Size(640, 700))]) {
-    testWidgets("where the title's page has no bar, the ruler is under its chapters ($layout ${size.width.toInt()}x${size.height.toInt()})", (t) async {
+    testWidgets("where the title's page has no button over it, the ruler is under its chapters ($layout ${size.width.toInt()}x${size.height.toInt()})", (t) async {
       await title(t, layout: layout, size: size, style: 'auto');
       for (var i = 0; ruler().hitTestable().evaluate().isEmpty && i < 60; i++) {
         final list = find.byType(RulerRows, skipOffstage: false).evaluate().isEmpty ? mainList(t)! : pageOf(t);
@@ -299,21 +294,6 @@ void main() {
     await t.pumpAndSettle();
     expect(at(t), '399');
     handle.dispose();
-    await t.pumpWidget(const SizedBox());
-  });
-
-  testWidgets('with a screen reader the ruler stays in the bar until the list is touched', (t) async {
-    await title(t);
-    t.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(accessibleNavigation: true);
-    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await t.drag(find.byType(DetailScreen), const Offset(0, -900));
-    await t.pumpAndSettle();
-    await t.tap(button(), buttons: kSecondaryButton);
-    await t.pump(const Duration(seconds: 3));
-    expect(ruler(), findsOneWidget);
-    await t.tapAt(const Offset(5, 400));
-    await t.pumpAndSettle();
-    expect(ruler(), findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 

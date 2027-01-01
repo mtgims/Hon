@@ -33,7 +33,7 @@ class RulerScale {
   double zoomAt(double up) => whole * math.pow(_nearest / whole, ((up - 24) / 120).clamp(0, 1));
 
   /// The first chapter numbered [number] or more.
-  int _from(double number) {
+  int from(double number) {
     var low = 0, high = last;
     while (low < high) {
       final mid = (low + high) >> 1;
@@ -65,7 +65,7 @@ class RulerScale {
     end(0);
     var n = (_numbers[math.max(0, low.ceil())] / small).ceil() * small;
     for (; n <= _numbers[last]; n += small) {
-      final i = _from(n.toDouble());
+      final i = from(n.toDouble());
       if (i > high) break;
       if (i <= 0 || i >= last || i < low) continue;
       if (before != null && (i - before) / zoom < least) continue;

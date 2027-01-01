@@ -1311,25 +1311,34 @@ Future<void> tourPages(Audit a) async {
   app.settings.rulerHints = 0;
   await Scrollable.ensureVisible(t.element(find.byType(RulerRows, skipOffstage: false).last));
   await settle(t, 2);
-  await a.check('Series page › how the chapter ruler is used');
+  await a.check('Series page › how chapters are browsed');
   await t.pump(const Duration(seconds: 5));
   await settle(t, 2);
   await a.check('Series page › chapters');
   final turns = find.byType(TurnsChapters).hitTestable();
   if (turns.evaluate().isNotEmpty) {
-    await t.tap(turns, buttons: kSecondaryButton);
+    final g = await t.startGesture(t.getCenter(turns));
+    await g.moveBy(const Offset(20, 0));
+    await g.moveBy(const Offset(60, 0));
     await settle(t, 2);
-  }
-  await a.check('Series page › chapter ruler');
-  await t.tap(ruler().last);
-  await settle(t, 2);
-  // Just past where the user stopped.
-  await t.sendKeyEvent(LogicalKeyboardKey.home);
-  for (var n = 0; n < 6; n++) {
-    await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
-  }
-  for (var n = 0; n < 12; n++) {
-    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await a.check('Series page › browsing chapters');
+    await g.up();
+    await settle(t, 2);
+    await t.longPress(turns);
+    await settle(t, 2);
+    await a.check('Series page › go to a chapter');
+    await t.enterText(find.byType(TextField).last, '613');
+    await t.tap(find.text(tr('Go')).last);
+  } else {
+    await t.tap(ruler().last);
+    await settle(t, 2);
+    await t.sendKeyEvent(LogicalKeyboardKey.home);
+    for (var n = 0; n < 6; n++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    }
+    for (var n = 0; n < 12; n++) {
+      await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    }
   }
   await settle(t, 2);
   expect(find.textContaining('612').hitTestable(), findsWidgets);

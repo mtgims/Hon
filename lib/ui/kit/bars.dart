@@ -97,7 +97,7 @@ bool barsFollowScroll(Notification n, double room) {
     ScrollMetricsNotification(:final context, :final metrics) => (context, metrics),
     _ => (null, null),
   };
-  if (m == null || room <= 0 || nav.bars.lent.value != null || !onScreen(c) || m.axis != Axis.vertical || _inVerticalPage(c!) || !app.settings.b('ui.hideBars')) {
+  if (m == null || room <= 0 || nav.bars.held || !onScreen(c) || m.axis != Axis.vertical || _inVerticalPage(c!) || !app.settings.b('ui.hideBars')) {
     return false;
   }
   final most = ((m.maxScrollExtent - m.pixels) / room).clamp(0.0, 1.0);
@@ -158,53 +158,6 @@ class HidingBar extends StatelessWidget {
             child: child,
           ),
         ),
-        child: _LentBar(child: child),
-      );
-}
-
-/// The bar, or what it gave its place to.
-class _LentBar extends StatelessWidget {
-  const _LentBar({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => Watch(
-        on: [nav.bars.lent, for (final k in const ['ui.style', 'ui.layout', 'nav.frosted']) app.settings.part(k), ...Motion.parts],
-        builder: (context, bar) {
-          final lent = nav.bars.lent.value, away = lent != null, inset = MediaQuery.paddingOf(context).bottom;
-          return Stack(children: [
-            IgnorePointer(
-              ignoring: away,
-              child: ExcludeFocus(
-                excluding: away,
-                child: ExcludeSemantics(
-                  excluding: away,
-                  child: AnimatedOpacity(opacity: away ? 0 : 1, duration: Motion.of(Motion.medium), child: bar),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: AnimatedSwitcher(
-                duration: Motion.of(Motion.medium),
-                transitionBuilder: (child, shown) => FadeTransition(
-                  opacity: shown,
-                  child: SlideTransition(position: Tween(begin: const Offset(0, .3), end: Offset.zero).animate(CurvedAnimation(parent: shown, curve: Curves.easeOut)), child: child),
-                ),
-                child: lent == null
-                    ? const SizedBox.shrink()
-                    : iosStyle(context)
-                        ? Padding(
-                            padding: EdgeInsets.fromLTRB(14, 6, 14, math.max(8, inset)),
-                            child: glass(context, const StadiumBorder(), child: Material(type: MaterialType.transparency, child: lent)),
-                          )
-                        : Material(
-                            color: NavigationBarTheme.of(context).backgroundColor ?? Theme.of(context).colorScheme.surfaceContainer,
-                            child: Padding(padding: EdgeInsets.only(top: 8, bottom: inset), child: lent),
-                          ),
-              ),
-            ),
-          ]);
-        },
         child: child,
       );
 }
