@@ -1384,7 +1384,7 @@ const es419 = <String, Object>{
   'Show chapter count and language on read series': 'Mostrar número de capítulos e idioma en series leídas',
   'Mark titles in your library': 'Marcar los títulos de tu biblioteca',
   'Only another than most of the library': 'Solo si no es el habitual de la biblioteca',
-  'Outside the Library': 'Fuera de la biblioteca',
+  'Not in Library': 'Fuera de la biblioteca',
   'Mark downloaded titles': 'Marcar los títulos descargados',
   'Hide already downloaded while browsing': 'Ocultar lo ya descargado al explorar',
   'Cover': 'Portada',

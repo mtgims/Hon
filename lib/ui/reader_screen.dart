@@ -195,10 +195,12 @@ abstract class _ReaderBase extends State<ReaderScreen> with TickerProviderStateM
   static String _coverOf(Gallery g) => coverKey(g, _savedOf(g));
 
   /// Bars and panels in the color of the title's cover; the page stays out of it.
-  Widget accented(WidgetBuilder builder) {
-    final bars = Builder(builder: builder), g = chapter.gallery;
-    return app.settings.b('reader.accent') ? CoverAccent(g, item: _savedOf(g), child: bars) : bars;
-  }
+  Widget accented(WidgetBuilder builder) => ListenableBuilder(
+      listenable: app.settings,
+      builder: (_, _) {
+        final bars = Builder(builder: builder), g = chapter.gallery;
+        return app.settings.b('reader.accent') ? CoverAccent(g, item: _savedOf(g), child: bars) : bars;
+      });
 
   ImageProvider image(ReadChapter c, int i);
 

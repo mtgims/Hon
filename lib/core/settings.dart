@@ -127,7 +127,7 @@ const options = <Opt>[
   Opt('grid.badgeDone', 'Cover grid', 'Show chapter count and language on read series', SType.toggle, false),
   Opt('grid.badgeLibrary', 'Cover grid', 'Mark titles in your library', SType.toggle, true, main: true),
   Opt('grid.saved', 'Cover grid', 'Mark downloaded titles', SType.choice, 'outside',
-      choices: {'outside': 'Outside the Library', 'always': 'Always', 'never': 'Never'}),
+      choices: {'outside': 'Not in Library', 'always': 'Always', 'never': 'Never'}),
   Opt('grid.hideSaved', 'Cover grid', 'Hide already downloaded while browsing', SType.toggle, false, main: true),
   Opt('detail.cover', 'Title page', 'Cover', SType.choice, 'large', main: true, ui: 'touch',
       choices: {'large': 'Large, behind the title', 'side': 'Beside the title', 'none': 'Hidden'}),
