@@ -526,10 +526,10 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     }
 
     Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) async =>
-        (pieces ? await decodeInPieces(buffer, size) : null) ?? await decode(buffer, getTargetSize: size);
+        (pieces ? await decodeInPieces(buffer, size) : null) ?? await decode(buffer, getTargetSize: page ? size : await inShape(buffer, size));
     if (image case final AppImage a) return a.loadAs(key, sized);
     // Flutter reads the file where its bytes aren't seen.
-    if (image case FileImage(:final file) when pieces) {
+    if (image case FileImage(:final file)) {
       return MultiFrameImageStreamCompleter(codec: file.readAsBytes().then(imageBuffer).then(sized), scale: 1, debugLabel: file.path);
     }
     // ignore: invalid_use_of_protected_member

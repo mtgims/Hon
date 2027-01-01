@@ -24,7 +24,7 @@ Future<ui.ImmutableBuffer> imageBuffer(Uint8List bytes) async {
   final avif = isAvif(bytes), arrangement = arrangementOf(bytes);
   if (avif || arrangement != null) _own[buffer] = bytes;
   final size = avif ? avifSize(bytes) : arrangement != null ? (arrangement.width, arrangement.height) : pictureSize(bytes);
-  if (size != null && size.$2 > _least) _tall[buffer] = (bytes, size.$1, size.$2);
+  if (size != null && math.max(size.$1, size.$2) > _least) _long[buffer] = (bytes, size.$1, size.$2);
   return buffer;
 }
 
@@ -92,16 +92,16 @@ AvifFile? _decodeToFile(Uint8List bytes) {
   return pixelFile(a.width, a.height, (file) => decodeArrangedToFile(bytes, a, file));
 }
 
-/// Graphics chips hold pictures at least this tall, and the best of them [_most].
+/// Graphics chips hold pictures at least this long, and the best of them [_most].
 const _least = 4096, _most = 16384;
 
-/// The tallest picture the graphics chip holds: Flutter shrinks a taller one to that as it decodes
-/// it, and doesn't say what the limit is. Pieces take longer than one picture, so they're only for
-/// what's over it.
+/// How long a side the graphics chip holds: Flutter shrinks a longer one to that as it decodes it,
+/// and only that side, so the picture is squashed. It doesn't say what the limit is. Pieces take
+/// longer than one picture, so they're only for what's over it.
 @visibleForTesting
-Future<int>? tallest;
+Future<int>? longest;
 
-Future<int> _findTallest() async {
+Future<int> _findLongest() async {
   try {
     final codec = await _codec(await ui.ImmutableBuffer.fromUint8List(Uint8List(_most * 4)), 1, _most, null);
     final image = (await codec.getNextFrame()).image, height = image.height;
@@ -120,18 +120,34 @@ const _piece = 2048, _shared = 16;
 /// piece being an open file.
 const _mostRead = 1 << 26, _mostDrawn = 1 << 25, _mostRows = 1 << 17;
 
-final _tall = Expando<(Uint8List, int, int)>('taller than a chip holds');
+final _long = Expando<(Uint8List, int, int)>('longer than a chip may hold');
 
-/// The picture in [buffer] in pieces, when it's drawn taller than [tallest] at the size asked for.
+/// [getTargetSize] for the picture in [buffer], from [imageBuffer]: no longer than the graphics
+/// chip holds, and then still in its shape.
+Future<ui.TargetImageSizeCallback> inShape(ui.ImmutableBuffer buffer, ui.TargetImageSizeCallback getTargetSize) async {
+  final kept = _long[buffer];
+  if (kept == null) return getTargetSize;
+  (int, int) asked(int w, int h) => switch (getTargetSize(w, h)) { final s => (s.width ?? w, s.height ?? h) };
+  final (w, h) = asked(kept.$2, kept.$3);
+  if (math.max(w, h) <= _least) return getTargetSize;
+  final most = await (longest ??= _findLongest());
+  return (width, height) {
+    final (w, h) = asked(width, height);
+    final scale = math.min(1, most / math.max(w, h));
+    return ui.TargetImageSize(width: math.max(1, (w * scale).floor()), height: math.max(1, (h * scale).floor()));
+  };
+}
+
+/// The picture in [buffer] in pieces, when it's drawn taller than [longest] at the size asked for.
 /// Null for any other, and for one that can't be read here: [buffer] is then as it was.
 Future<ui.Codec?> decodeInPieces(ui.ImmutableBuffer buffer, ui.TargetImageSizeCallback getTargetSize) async {
-  final kept = _tall[buffer];
+  final kept = _long[buffer];
   if (kept == null || !avifViaFile) return null;
   final (bytes, w, h) = kept;
   final pixels = w * h;
   if (pixels == 0 || pixels > _mostRead || h > _mostRows) return null;
   final scale = math.min((getTargetSize(w, h).height ?? h) / h, math.sqrt(_mostDrawn / pixels));
-  if (h * scale <= _least || h * scale <= await (tallest ??= _findTallest())) return null;
+  if (h * scale <= _least || h * scale <= await (longest ??= _findLongest())) return null;
   final each = (_piece / scale).floor(), more = (_shared / scale).ceil();
   final rows = [for (var y = 0; y < h; y += each) (math.max(0, y - more), math.min(h, y + each + more))];
   final files = await Telemetry.span('tall', () => handed(bytes, (b) => _split(b, w, h, rows)), {'kb': bytes.length >> 10, 'rows': h});

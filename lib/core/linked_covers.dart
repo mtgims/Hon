@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -60,8 +61,9 @@ class LinkedCovers {
   }
 
   static Future<Uint8List> _small(Uint8List bytes) async {
-    final codec = await decodeImageBuffer(await imageBuffer(bytes),
-        getTargetSize: (w, h) => w <= width ? ui.TargetImageSize(width: w, height: h) : ui.TargetImageSize(width: width, height: (h * width / w).round().clamp(1, 1 << 14)));
+    final buffer = await imageBuffer(bytes);
+    final codec = await decodeImageBuffer(buffer,
+        getTargetSize: await inShape(buffer, (w, h) => w <= width ? ui.TargetImageSize(width: w, height: h) : ui.TargetImageSize(width: width, height: math.max(1, (h * width / w).round()))));
     final image = (await codec.getNextFrame()).image;
     codec.dispose();
     try {

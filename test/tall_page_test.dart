@@ -1,12 +1,15 @@
 // Pages taller than a graphics chip holds, decoded and drawn in pieces.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:archive/archive.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
 import 'package:hon/core/images.dart';
+import 'package:hon/core/linked_covers.dart';
 import 'package:hon/core/local_pages.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/pieced_image.dart';
@@ -63,16 +66,16 @@ Future<ByteData> painted(Widget Function() draw, WidgetTester t, int width, int 
 }
 
 void main() {
-  setUp(() => tallest = Future.value(8192));
-  tearDown(() => tallest = null);
+  setUp(() => longest = Future.value(8192));
+  tearDown(() => longest = null);
 
   testWidgets('a page the chip holds is one picture, and one over its limit is in pieces', (t) async {
     await t.runAsync(() async {
       // Nothing here holds more than 16,384.
-      tallest = null;
+      longest = null;
       expect(await pieced(img.encodePng(ladder(4, 16384))), isNull);
       expect((await pieced(img.encodePng(ladder(4, 16500))))!.height, 16500);
-      tallest = Future.value(4096);
+      longest = Future.value(4096);
       expect((await pieced(img.encodePng(ladder(4, 5000))))!.pieces, hasLength(3));
     });
   });
@@ -165,6 +168,44 @@ void main() {
     }
     await t.pumpWidget(const SizedBox());
     image.dispose();
+  });
+
+  testWidgets('a cover longer than the chip holds keeps its shape, however it is read', (t) async {
+    await t.runAsync(() async {
+      longest = Future.value(16384);
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.deleteSync(recursive: true));
+      Future<(int, int)> cover(ImageProvider image, Size box) async {
+        final done = Completer<(int, int)>();
+        BoxImage(image, width: box.width.toInt(), height: box.height.toInt(), fit: BoxFit.cover).resolve(ImageConfiguration.empty).addListener(
+            ImageStreamListener((i, _) => done.complete((i.image.width, i.image.height)), onError: (Object e, _) => done.completeError(e)));
+        return done.future;
+      }
+
+      for (final (w, h, box, shown) in [
+        (64, 32768, const Size(64, 96), (32, 16384)),
+        (32768, 64, const Size(96, 64), (16384, 32)),
+        (64, 32768, const Size(16, 24), (16, 8192)),
+        (64, 9000, const Size(64, 96), (64, 9000)),
+      ]) {
+        final bytes = img.encodePng(img.Image(width: w, height: h));
+        final file = await File('${d.path}/$w-$h.png').writeAsBytes(bytes);
+        final zip = File('${d.path}/$w-$h.cbz')..writeAsBytesSync(ZipEncoder().encodeBytes(Archive()..add(ArchiveFile.bytes('1.png', bytes))));
+        expect(await cover(FileImage(file), box), shown, reason: 'a file of $w×$h');
+        expect(await cover(pageImage(archivePages(zip.path).single), box), shown, reason: '$w×$h in an archive');
+      }
+    });
+  });
+
+  testWidgets('the small copy of a linked cover keeps its shape', (t) async {
+    await t.runAsync(() async {
+      longest = Future.value(16384);
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.deleteSync(recursive: true));
+      final page = FilePage(await File('${d.path}/1.png').writeAsBytes(img.encodePng(img.Image(width: 960, height: 65536))));
+      final small = (await LinkedCovers(Directory('${d.path}/covers')).of('a', () async => page))! as FilePage;
+      expect(pictureSize(await small.read()), (240, 480), reason: 'its top, as wide as all of it comes');
+    });
   });
 
   testWidgets('the reader shows a tall page in pieces, at the size in its file, and others as before', (t) async {
