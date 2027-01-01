@@ -1,9 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:extension_engine/extension_engine.dart';
+import 'package:extension_engine/src/net.dart' show NetHost;
+import 'package:qjs/qjs.dart' show JsHere;
 import 'package:test/test.dart';
 
 import 'support/apart.dart';
@@ -668,6 +671,22 @@ void extensions(Future<ExtensionHome?> Function() home) {
     expect(reads, 2, reason: 'once for the failed call, once for the engine that started; a restart reuses it');
   });
 
+  test('a started extension keeps its script in UTF-8, and a restart runs all of it', () async {
+    final sent = <Object?>[];
+    final wide = Extension(
+        home: () async => _Watched(sent),
+        code: 'globalThis.extension = {manifest: {id: "site.wide"}, says: () => "夜 ñ 🌙"};',
+        manifest: {...e.manifest, 'id': 'site.wide'},
+        cache: cache);
+    addTearDown(wide.dispose);
+    for (var i = 0; i < 2; i++) {
+      expect(await wide.call('says', const []), '夜 ñ 🌙');
+      await wide.shutdown();
+    }
+    expect(sent, [isA<Uint8List>(), isA<Uint8List>()]);
+    expect(identical(sent[0], sent[1]), isTrue, reason: 'not made again for each start');
+  });
+
   test('a big listing parses in the worker', () async {
     final sw = Stopwatch()..start();
     final r = await e.call('list', [base, 2400]) as Map;
@@ -687,3 +706,21 @@ Future<List<int>> startGaps(Extension x, int n, [String path = '/limited']) asyn
 }
 
 /// Stands in for Cronet: answers every HTTPS request with the time it reached the transport.
+
+/// Starts engines beside the test, noting the extension's script as it was sent.
+class _Watched implements ExtensionHome {
+  final List<Object?> sent;
+  _Watched(this.sent);
+
+  @override
+  bool get lost => false;
+
+  @override
+  Future<void> start(List<Object?> boot, SendPort exit) {
+    sent.add(((boot[1] as List).last as List)[1]);
+    return JsHere(NetHost.from(null)).start(boot, exit);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation i) => super.noSuchMethod(i);
+}

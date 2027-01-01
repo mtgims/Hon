@@ -221,7 +221,9 @@ typedef ExtensionCode = ({String code, Map<String, Uint8List> files});
 
 class Extension {
   final Future<ExtensionCode> Function() _load;
-  ExtensionCode? _code;
+
+  /// Kept for the next starts, a search has hundreds: in UTF-8, half a string's size.
+  ({Uint8List code, Map<String, Uint8List> files})? _code;
   final Map<String, Object?> manifest;
   final ExtensionCache cache;
   final NetConfig net;
@@ -411,7 +413,7 @@ class Extension {
     this.onChallenge,
     Map<String, String> agents = const {},
   })  : assert((code == null) != (load == null), 'code or load, not both'),
-        _code = code == null ? null : (code: code, files: files),
+        _code = code == null ? null : (code: utf8.encode(code), files: files),
         _load = load ?? (() => throw StateError('no code')),
         idleEngines = idleEngines ?? IdleEngines.shared,
         _agents = {...agents},
@@ -672,7 +674,7 @@ class Extension {
     final starting = _starting;
     if (starting != null) return starting;
     final gen = ++_gen;
-    return _starting = (_code != null ? Future.value(_code!) : _load().then((c) => _code = c)).then((c) async => _spawnWith(c, gen, await home?.call())).then((w) {
+    return _starting = (_code != null ? Future.value(_code!) : _load().then((c) => _code = (code: utf8.encode(c.code), files: c.files))).then((c) async => _spawnWith(c, gen, await home?.call())).then((w) {
       _worker = w;
       _starting = null;
       return w;
@@ -682,7 +684,7 @@ class Extension {
     });
   }
 
-  Future<JsWorker> _spawnWith(ExtensionCode c, int gen, ExtensionHome? home) {
+  Future<JsWorker> _spawnWith(({Uint8List code, Map<String, Uint8List> files}) c, int gen, ExtensionHome? home) {
     if (_disposed) throw StateError('Extension disposed');
     _dropWorkerSteps();
     final creds = _credentials();
@@ -858,10 +860,10 @@ class Extension {
     idleEngines._rest(this);
   }
 
-  static Future<JsWorker> _spawn(String code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
+  static Future<JsWorker> _spawn(Uint8List code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
       JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, ExtensionHome? home}) async {
     final config = net.toMessage();
-    Future<JsWorker> at(JsHome home) => JsWorker.spawn(code,
+    Future<JsWorker> at(JsHome home) => JsWorker.spawnUtf8(code,
         name: '${manifest['id'] ?? 'extension'}.js',
         setup: [('<host>', _hostJs), ('<settings>', 'host.settings = ${jsonEncode(settings)};')],
         limits: limits,
@@ -891,7 +893,7 @@ class Extension {
   static Future<Object?> _evalIn(String code, String expression, String what) async {
     JsWorker? w;
     try {
-      w = await _spawn(code, const {}, const {}, NetSetup(const NetConfig(), const [], Credentials(nonce: '')),
+      w = await _spawn(utf8.encode(code), const {}, const {}, NetSetup(const NetConfig(), const [], Credentials(nonce: '')),
           const JsLimits(slice: Duration(seconds: 2)), null, null);
       return await w.eval(expression);
     } on JsException catch (e) {

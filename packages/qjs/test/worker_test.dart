@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
@@ -318,6 +319,15 @@ void workers(Future<JsHome> Function() open) {
         true,
       ]);
     }
+  });
+
+  test('code given in UTF-8 runs whole, also after a restart', () async {
+    final u = await JsWorker.spawnUtf8(utf8.encode('globalThis.says = () => "夜 ñ 🌙"; globalThis.hang = () => { for (;;) {} };'),
+        home: home, limits: const JsLimits(slice: Duration(milliseconds: 100)));
+    addTearDown(u.dispose);
+    expect(await u.call('says'), '夜 ñ 🌙');
+    await expectLater(u.call('hang'), fails(JsStatus.timeout));
+    expect(await u.call('says'), '夜 ñ 🌙');
   });
 
   test('a script that fails to load', () async {

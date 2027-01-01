@@ -71,8 +71,11 @@ class JsEngine {
   set slice(Duration d) => qjsSetBudget(_live, d.inMilliseconds);
 
   /// Returns the completion value, decoded from JSON.
-  Object? eval(String code, {String name = '<eval>'}) {
-    final src = _cString(code), file = name.toNativeUtf8();
+  Object? eval(String code, {String name = '<eval>'}) => evalUtf8(utf8.encode(code), name: name);
+
+  /// As [eval], for code already in UTF-8.
+  Object? evalUtf8(Uint8List code, {String name = '<eval>'}) {
+    final src = _cBytes(code), file = name.toNativeUtf8();
     try {
       return _result(qjsEval(_live, src.$1, src.$2, file, _out, _outLen));
     } finally {
@@ -180,8 +183,9 @@ class JsEngine {
   }
 
   /// QuickJS needs the terminating zero even when given the length.
-  static (Pointer<Utf8>, int) _cString(String s) {
-    final bytes = utf8.encode(s);
+  static (Pointer<Utf8>, int) _cString(String s) => _cBytes(utf8.encode(s));
+
+  static (Pointer<Utf8>, int) _cBytes(Uint8List bytes) {
     final p = calloc<Uint8>(bytes.length + 1);
     p.asTypedList(bytes.length).setAll(0, bytes);
     p[bytes.length] = 0;

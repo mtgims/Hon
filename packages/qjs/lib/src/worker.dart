@@ -263,6 +263,20 @@ class JsWorker {
   /// every restart. [localConfig] goes to the [home]'s [JsLocalHost]: plain values, as in
   /// [JsHome.start].
   static Future<JsWorker> spawn(String code,
+          {String name = 'script.js',
+          List<(String, String)> setup = const [],
+          JsLimits limits = const JsLimits(),
+          JsHostHandler? host,
+          JsHome home = const JsHere(),
+          Object? localConfig,
+          void Function(Object? message)? onLocalMessage,
+          void Function(String line)? onLog}) =>
+      spawnUtf8(utf8.encode(code),
+          name: name, setup: setup, limits: limits, host: host, home: home, localConfig: localConfig, onLocalMessage: onLocalMessage, onLog: onLog);
+
+  /// As [spawn], for code already in UTF-8: half the memory of a string that isn't all Latin-1,
+  /// here and in the worker, which keeps it for restarts.
+  static Future<JsWorker> spawnUtf8(Uint8List code,
       {String name = 'script.js',
       List<(String, String)> setup = const [],
       JsLimits limits = const JsLimits(),
@@ -301,7 +315,8 @@ class JsWorker {
       await home.start([
         from.sendPort,
         [
-          for (final (name, code) in [('<prelude>', _prelude), ...setup, (name, code)]) [name, code],
+          for (final (name, code) in [('<prelude>', _prelude), ...setup]) [name, code],
+          [name, code],
         ],
         limits.memory,
         limits.stack,
@@ -468,8 +483,8 @@ void _main((List<Object?>, JsLocalHostFactory?, bool) start) {
   void load() {
     js = JsEngine(limits: limits, background: background);
     for (final s in scripts) {
-      final [name as String, code as String] = s as List;
-      js.eval(code, name: name);
+      final [name as String, code as Object] = s as List;
+      code is Uint8List ? js.evalUtf8(code, name: name) : js.eval(code as String, name: name);
     }
     js.watchStops(stop, handled: stopsHandled);
   }
