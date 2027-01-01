@@ -46,7 +46,7 @@ void main() {
           res.write('<title>Just a moment...</title><div class="cf-turnstile"></div>');
         case '/asks':
           res.headers.contentType = ContentType.html;
-          res.write('<title>Just a moment...</title><div class="cf-turnstile"></div><script>'
+          res.write('<title>Just a moment...</title><img src="/img.png"><div class="cf-turnstile"></div><script>'
               'setTimeout(() => postMessage({source: "cloudflare-challenge", event: "init"}, "*"), 1000);'
               'setTimeout(() => postMessage({source: "cloudflare-challenge", event: "interactiveBegin"}, "*"), 2000)</script>');
         case '/open':
@@ -114,9 +114,11 @@ void main() {
     expect(await _checks.hidden(base.resolve('/stuck'), timeout: const Duration(seconds: 3)), isNull);
     expect(DateTime.now().difference(started), lessThan(const Duration(seconds: 6)));
 
+    images = 0;
     final asked = DateTime.now();
     expect(await _checks.hidden(base.resolve('/asks'), timeout: const Duration(seconds: 25)), isNull);
     expect(DateTime.now().difference(asked), lessThan(const Duration(seconds: 12)), reason: 'it said it wants a person');
+    if (Platform.isLinux) expect(images, 1, reason: 'checks wait for a page whose images load');
   });
 
   testWidgets('a window: its progress, its cookies (HttpOnly too), its User-Agent, and closing it', (t) async {

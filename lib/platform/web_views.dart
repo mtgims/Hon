@@ -13,7 +13,7 @@ import '../extensions/web_pages.dart';
 HiddenPage hiddenPage({bool check = false, String cookie = '', String owner = '', bool plain = false}) => Platform.isAndroid
     ? _AndroidHidden(check: check, cookie: cookie, owner: owner, plain: plain)
     : DesktopWeb.here
-        ? _DesktopHidden(cookie)
+        ? _DesktopHidden(cookie, images: check)
         : _AppleHidden();
 
 /// Why this device opens no web pages, or null.
@@ -145,11 +145,11 @@ class DesktopWeb {
 
   static final _listeners = <int, void Function(String method, Object? value)>{};
 
-  static Future<int> open(Uri url, {String? html, bool hidden = false, String? title,
+  static Future<int> open(Uri url, {String? html, bool hidden = false, bool images = true, String? title,
       List<Map<String, String>> cookies = const [], void Function(String method, Object? value)? listen}) async {
     _handle();
     try {
-      final id = (await ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'hidden': hidden, 'title': title, 'cookies': cookies, 'dir': dir}))!;
+      final id = (await ch.invokeMethod<int>('open', {'url': '$url', 'html': html, 'hidden': hidden, 'images': images, 'title': title, 'cookies': cookies, 'dir': dir}))!;
       if (listen != null) _listeners[id] = listen;
       return id;
     } on PlatformException catch (e) {
@@ -176,11 +176,12 @@ class DesktopWeb {
 
 class _DesktopHidden implements HiddenPage {
   final String cookie;
+  final bool images;
   int? _id;
-  _DesktopHidden(this.cookie);
+  _DesktopHidden(this.cookie, {required this.images});
 
   @override
-  Future<void> open(Uri url, String? html) async => _id = await DesktopWeb.open(url, html: html, hidden: true, cookies: [
+  Future<void> open(Uri url, String? html) async => _id = await DesktopWeb.open(url, html: html, hidden: true, images: images, cookies: [
         for (final part in cookie.split(';'))
           if (part.contains('='))
             {'name': part.substring(0, part.indexOf('=')).trim(), 'value': part.substring(part.indexOf('=') + 1).trim(), 'domain': url.host, 'path': '/'},

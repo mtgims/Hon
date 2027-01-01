@@ -345,7 +345,7 @@ const char* map_string(FlValue* map, const char* key) {
   return v && fl_value_get_type(v) == FL_VALUE_TYPE_STRING ? fl_value_get_string(v) : nullptr;
 }
 
-int64_t open_page(const char* url, const char* html, bool hidden, const char* title, FlValue* cookies) {
+int64_t open_page(const char* url, const char* html, bool hidden, bool images, const char* title, FlValue* cookies) {
   int64_t id = next_id++;
   // Each page gets its own profile in memory, gone when the page closes.
   GObject* context = wk.context_new_ephemeral();
@@ -355,8 +355,9 @@ int64_t open_page(const char* url, const char* html, bool hidden, const char* ti
   GObject* settings = wk.get_settings(view);
   set_bool(settings, "enable-javascript", TRUE);
   set_bool(settings, "enable-html5-local-storage", TRUE);
+  // A hidden page for a browser check has them: without, Cloudflare's waits some 10 s before it goes on.
+  set_bool(settings, "auto-load-images", !hidden || images);
   // A hidden page only needs the site's scripts.
-  set_bool(settings, "auto-load-images", !hidden);
   set_bool(settings, "enable-media", !hidden);
   set_bool(settings, "enable-webaudio", !hidden);
   set_bool(settings, "enable-webgl", !hidden);
@@ -544,7 +545,7 @@ void on_call(Call call, const gchar* name, FlValue* args) {
     const char* url = string_arg(args, "url");
     if (url == nullptr) return fail(call, "args", "no url");
     FlValue* cookies = fl_value_get_type(args) == FL_VALUE_TYPE_MAP ? fl_value_lookup_string(args, "cookies") : nullptr;
-    return ok(call, fl_value_new_int(open_page(url, string_arg(args, "html"), bool_arg(args, "hidden"),
+    return ok(call, fl_value_new_int(open_page(url, string_arg(args, "html"), bool_arg(args, "hidden"), bool_arg(args, "images"),
                                                string_arg(args, "title"), cookies)));
   }
   if (g_strcmp0(name, "close") == 0) {
