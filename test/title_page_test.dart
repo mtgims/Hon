@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -433,6 +434,26 @@ void main() {
       expect(shown, 1, reason: 'the name is in the bar by then');
     });
   }
+
+  testWidgets('on a wide window, the cover scrolled up goes out below the bar, not over it, and is whole until then', (t) async {
+    await start(t, layout: 'desktop', size: const Size(1400, 500));
+    final cover = redCover(), key = GlobalKey();
+    await t.pumpWidget(RepaintBoundary(
+        key: key, child: page(cover, tags: const SizedBox(height: 900), tabs: [TitleTab('Chapters', (_) => const [SliverToBoxAdapter(child: SizedBox(height: 40))]), TitleTab('About', aside: true, (_) => const [])])));
+    await colours(t);
+    final at = t.getRect(find.byWidgetPredicate((w) => w is ClipRRect && w.borderRadius == BorderRadius.circular(Radii.md)).first);
+    Future<List<int>> line(double y) async => (await t.runAsync(() async {
+          final b = (await (await (key.currentContext!.findRenderObject()! as RenderRepaintBoundary).toImage()).toByteData())!;
+          return [for (var x = at.left.round() + 20; x < at.right - 20; x += 10) b.getUint8((y.round() * 1400 + x) * 4)];
+        }))!;
+    final before = await line(kToolbarHeight / 2);
+    expect(await line(at.top + 1), everyElement(greaterThan(190)), reason: 'nothing of it is faded at rest');
+    await t.sendEventToBinding(PointerScrollEvent(position: at.center, kind: PointerDeviceKind.mouse, scrollDelta: const Offset(0, 90)));
+    await t.pumpAndSettle();
+    expect(await line(kToolbarHeight / 2), before);
+    expect(await line(kToolbarHeight + 40), everyElement(greaterThan(190)), reason: 'it did scroll');
+    await t.pumpWidget(const SizedBox());
+  });
 
   testWidgets('in the iOS style the page fades out under its buttons and tabs, with no edge and no jump', (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'ios');
