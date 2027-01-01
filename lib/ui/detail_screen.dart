@@ -18,7 +18,7 @@ import '../core/telemetry.dart';
 import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
-import 'chapter_dial.dart';
+import 'chapter_ruler.dart';
 import 'chapters.dart';
 import 'kit/kit.dart';
 import 'linked_ui.dart';
@@ -46,8 +46,8 @@ class _DetailScreenState extends State<DetailScreen> {
   static double _lastBarHeight = 0;
   double _barHeight = _lastBarHeight;
 
-  /// The chapters' dial takes the place of the floating buttons while it's open.
-  final _dialOpen = ValueNotifier(false);
+  /// Turns the chapters by the floating main button.
+  final _ruler = RulerLink();
   late Gallery g = widget.gallery;
   late LibraryItem? _given = widget.item;
   String? error;
@@ -96,7 +96,7 @@ class _DetailScreenState extends State<DetailScreen> {
 
   @override
   void dispose() {
-    _dialOpen.dispose();
+    _ruler.dispose();
     _stop.stop();
     nav.refreshSignal.removeListener(_onRefresh);
     _scroll.dispose();
@@ -384,18 +384,13 @@ class _DetailScreenState extends State<DetailScreen> {
       onCoverTap: readable ? _read : null,
       controller: _scroll,
       wrapScroll: _selecting,
+      ruler: below ? _ruler : null,
       // Fixed rather than following the shell bar's fold, which would lay a long list out again
       // every frame.
       bottomRoom: below ? _barHeight + room - BarRoom.of(context) : 0,
     );
     return CoverTheme(colors: _colorKey.isEmpty ? null : (_colorKey, art), child: Scaffold(
-      body: NotificationListener<DialOpened>(
-        onNotification: (n) {
-          _dialOpen.value = n.open;
-          return true;
-        },
-        child: page,
-      ),
+      body: page,
       // The buttons float over the page; a strip behind them cut the chapter list off.
       extendBody: below,
       bottomNavigationBar: !below
@@ -412,20 +407,7 @@ class _DetailScreenState extends State<DetailScreen> {
                       constraints: const BoxConstraints(maxWidth: 792),
                       child: Measured((h) {
                         if (h != _barHeight) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? setState(() => _barHeight = _lastBarHeight = h) : null);
-                      }, Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-                        child: Watch(
-                          on: [_dialOpen, ...Motion.parts],
-                          builder: (_, buttons) => IgnorePointer(
-                            ignoring: _dialOpen.value,
-                            child: ExcludeFocus(
-                              excluding: _dialOpen.value,
-                              child: AnimatedOpacity(opacity: _dialOpen.value ? 0 : 1, duration: Motion.of(Motion.medium), child: buttons),
-                            ),
-                          ),
-                          child: buttons,
-                        ),
-                      )),
+                      }, Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 8), child: buttons)),
                     ),
                   ),
                 ),
@@ -441,15 +423,18 @@ class _DetailScreenState extends State<DetailScreen> {
           final busy = t != null && t.status != DlStatus.failed && t.status != DlStatus.done;
           final total = t?.gallery.pages ?? 0;
           final kept = app.shelf.contains(g);
+          final read = FilledButton.icon(
+            icon: const Icon(Icons.menu_book, size: 20),
+            label: ReadLabel(_readLabel(progress, short: true)),
+            onPressed: readable ? _read : null,
+          );
           return TitleButtons(
             floating: floating,
             main: !readable && app.sources.isNotEmpty && (kept || _movedOn != null)
                 ? FilledButton.icon(icon: const Icon(Icons.travel_explore, size: 20), label: ReadLabel(tr('Find a source')), onPressed: _findSource)
-                : FilledButton.icon(
-                    icon: const Icon(Icons.menu_book, size: 20),
-                    label: ReadLabel(_readLabel(progress, short: true)),
-                    onPressed: readable ? _read : null,
-                  ),
+                : floating && g.isSeries
+                    ? TurnsChapters(link: _ruler, child: read)
+                    : read,
             side: [
               if (it != null && g.isSeries && src != null && !busy && !_allThere)
                 TitleButton(const Icon(Icons.download), _downloadLabel, (_) => queueDownloads(context, [g])),

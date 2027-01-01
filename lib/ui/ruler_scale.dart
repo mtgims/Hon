@@ -1,9 +1,9 @@
 import 'dart:math' as math;
 
-/// Where a list's chapters are on a dial, each as far from the next as any other. Chapters are
+/// Where a list's chapters are on a ruler, each as far from the next as any other. Chapters are
 /// counted from the first, whatever their numbers.
-class DialScale {
-  DialScale(List<double?> numbers) : _named = numbers, _numbers = List.filled(numbers.length, 0) {
+class RulerScale {
+  RulerScale(List<double?> numbers) : _named = numbers, _numbers = List.filled(numbers.length, 0) {
     // One without a number, or out of order, counts as the one before it.
     var highest = 0.0;
     for (final (i, n) in numbers.indexed) {
@@ -15,7 +15,8 @@ class DialScale {
   final List<double?> _named;
   final List<double> _numbers;
 
-  static const _nearest = .9;
+  /// Chapters in a pixel, one by one.
+  static const _nearest = .125;
 
   int get last => _numbers.length - 1;
   double numberAt(int i) => _numbers[i];
@@ -25,11 +26,11 @@ class DialScale {
     return n == n.roundToDouble() ? '${n.toInt()}' : '$n';
   }
 
-  /// Chapters in a degree when one swipe goes through all of them.
-  late final double whole = math.max(_nearest, _numbers.length / 75);
+  /// Chapters in a pixel when one swipe goes through all of them.
+  late final double whole = math.max(_nearest, _numbers.length / 300);
 
-  /// Chapters in a degree with the finger [over] the dial's top: one by one from 110 up.
-  double zoomAt(double over) => whole * math.pow(_nearest / whole, ((over + 10) / 120).clamp(0, 1));
+  /// Chapters in a pixel with the finger [up] from where it started: one by one from 144 on.
+  double zoomAt(double up) => whole * math.pow(_nearest / whole, ((up - 24) / 120).clamp(0, 1));
 
   /// The first chapter numbered [number] or more.
   int _from(double number) {
@@ -49,12 +50,12 @@ class DialScale {
     }
   }
 
-  /// What's marked with [at] on top and [zoom] chapters in a degree: round numbers, those [apart]
-  /// degrees from each other with their name, and both ends.
-  List<({int at, String? name})> marks(double at, double zoom, {required double apart}) {
-    const reach = 52, least = 1.0;
+  /// What's marked [reach] pixels either way of [at] with [zoom] chapters in one: round numbers,
+  /// those [apart] pixels from each other with their name, and both ends.
+  List<({int at, String? name})> marks(double at, double zoom, {required double reach, required double apart}) {
+    const least = 5.0;
     final each = (_numbers[last] - _numbers[0]) / math.max(1, last) * zoom;
-    final small = _round(1.1 * each);
+    final small = _round(least * 1.1 * each);
     var big = _round(apart * each);
     if (big % small != 0) big = small * (big / small).ceil();
     final found = <({int at, String? name})>[];

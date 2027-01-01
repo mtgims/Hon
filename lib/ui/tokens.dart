@@ -140,8 +140,8 @@ abstract final class Delays {
   static const chapterName = Duration(milliseconds: 2800);
   static const coverTooltip = Duration(milliseconds: 600);
 
-  /// The chapters' dial, open and left alone.
-  static const dial = Duration(seconds: 1);
+  /// The chapters' ruler in the bar's place, left alone, and when it's there to say how it's used.
+  static const ruler = Duration(seconds: 1), rulerHint = Duration(seconds: 4);
 }
 
 /// Fixed sizes: text that sits on pictures or follows a platform's own spec.

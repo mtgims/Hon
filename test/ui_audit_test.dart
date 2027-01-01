@@ -35,7 +35,7 @@ import 'package:hon/ui/tokens.dart';
 import 'package:hon/ui/widgets.dart' show confirm;
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/gallery_card.dart';
-import 'package:hon/ui/chapter_dial.dart';
+import 'package:hon/ui/chapter_ruler.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/extensions/extensions.dart' show Installed, NeedsOk, PreviousVersion;
 import 'package:hon/ui/empty_library.dart';
@@ -1307,14 +1307,30 @@ Future<void> tourPages(Audit a) async {
   app.history.record(Site.long.chapterOf(Site.long.chapters[611]), 4);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.long)));
   await settle(t, 6);
-  Finder dial() => find.descendant(of: find.byType(ChapterDial), matching: find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tr('Go to a chapter'))).hitTestable();
-  await Scrollable.ensureVisible(t.element(find.byType(DialRows, skipOffstage: false).last));
+  Finder ruler() => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tr('Go to a chapter')).hitTestable();
+  app.settings.rulerHints = 0;
+  await Scrollable.ensureVisible(t.element(find.byType(RulerRows, skipOffstage: false).last));
   await settle(t, 2);
-  await a.check('Series page › chapter dial, folded');
-  await t.tap(dial().last);
+  await a.check('Series page › how the chapter ruler is used');
+  await t.pump(const Duration(seconds: 5));
   await settle(t, 2);
-  await a.check('Series page › chapter dial');
-  await t.tap(find.text(tr('Where you stopped')).hitTestable().last);
+  await a.check('Series page › chapters');
+  final turns = find.byType(TurnsChapters).hitTestable();
+  if (turns.evaluate().isNotEmpty) {
+    await t.tap(turns, buttons: kSecondaryButton);
+    await settle(t, 2);
+  }
+  await a.check('Series page › chapter ruler');
+  await t.tap(ruler().last);
+  await settle(t, 2);
+  // Just past where the user stopped.
+  await t.sendKeyEvent(LogicalKeyboardKey.home);
+  for (var n = 0; n < 6; n++) {
+    await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
+  }
+  for (var n = 0; n < 12; n++) {
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+  }
   await settle(t, 2);
   expect(find.textContaining('612').hitTestable(), findsWidgets);
   await a.check('Series page › deep in the chapters');
