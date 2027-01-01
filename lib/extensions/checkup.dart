@@ -12,6 +12,7 @@ import '../core/models.dart';
 import '../core/query.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
+import 'checkup_look.dart';
 import 'extension_source.dart';
 
 /// The same checks for every extension: lists, covers, search, a series, its link, pages that
@@ -52,6 +53,10 @@ class Checkup {
 
   /// Picks the sampled titles and chapters; the same seed picks the same ones again (replays).
   final int seed;
+
+  /// What it saw, when asked to look ([checkSource]'s `known`); left out of [toJson], as it holds
+  /// the site's pictures.
+  Look? look;
   Checkup(this.source, this.name, this.version, {required this.seed});
 
   bool get needsSignIn => steps.any((s) => s.code == 'login');
@@ -69,6 +74,9 @@ class Checkup {
   }
 
   static const _rank = {CheckStatus.pass: 0, CheckStatus.warn: 1, CheckStatus.blocked: 2, CheckStatus.fail: 3, CheckStatus.skipped: -1};
+
+  /// With what it saw ([look]), for a person to judge on their own device.
+  Map<String, Object?> lookJson() => {'checkup': toJson(), ...?look?.toJson()};
 
   Map<String, Object?> toJson() => {
         'source': source,
@@ -174,13 +182,28 @@ bool _ending(SourceException e) => _ends(e.code) != null;
 /// [samples] titles from the listing get one chapter each opened, picked by [seed] (random
 /// when not given). [quick]: whether the site answers and its pages show, for comparing
 /// networks or builds: no sampled chapters, and one feed and one filter.
+/// [known]: also look closely at two titles and keep what was seen ([Checkup.look]). The known
+/// answers for this extension are opened again and compared; with none yet, two of the listed
+/// titles that opened are looked at.
 Future<Checkup> checkSource(ExtensionSource s,
-    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled, int? seed, int samples = 4, bool quick = false}) async {
+    {required ImageFetch fetch, void Function(Checkup)? onChange, bool Function()? cancelled, int? seed, int samples = 4, bool quick = false, List<SeenTitle>? known}) async {
   if (quick) samples = 0;
   final c = Checkup(s.id, s.name, '${s.ext.manifest['version'] ?? ''}', seed: seed ?? Random().nextInt(1 << 31));
   final clock = Stopwatch()..start();
   final trouble = {...s.ext.netTrouble};
   String? ended;
+  final look = known == null ? null : c.look = Look();
+  final opened = <({Gallery title, Gallery chapter})>[];
+  final misnamed = <String>[];
+  var named = 0;
+
+  /// Whether the title opened is the one the list showed.
+  void checkName(Gallery listed, Gallery g) {
+    named++;
+    if (!sameTitle(listed.title, g.title, [g.titleAlt, listed.titleAlt, for (final n in g.names) n.title])) {
+      misnamed.add('“${listed.title}” opens “${g.title}”');
+    }
+  }
 
   // A server that gave one image and then the block page turned that request away, not the network.
   final served = <String>{};
@@ -238,6 +261,16 @@ Future<Checkup> checkSource(ExtensionSource s,
     final p1 = await s.search(SearchQuery());
     if (p1.items.isEmpty) throw Exception('the first page is empty');
     st.detail = '${p1.items.length} on the first page';
+    look?.listing.addAll([for (final g in p1.items.take(12)) (title: g.title, cover: null)]);
+    // Different ids under one name: what a site shows a visitor it takes for a bot.
+    final names = <String, Set<String>>{};
+    for (final g in p1.items) {
+      (names[g.title] ??= {}).add(g.id);
+    }
+    final most = names.entries.reduce((a, b) => b.value.length > a.value.length ? b : a);
+    if (most.value.length >= 3 && most.value.length * 2 > p1.items.length) {
+      throw Exception('${most.value.length} of ${p1.items.length} titles are called “${most.key}”');
+    }
     if (p1.next != null) {
       final p2 = await s.search(SearchQuery(), cursor: p1.next);
       if (p2.items.isEmpty) {
@@ -280,7 +313,10 @@ Future<Checkup> checkSource(ExtensionSource s,
     var walled = 0;
     for (final g in withCover) {
       try {
-        await _decodes(await image(Uri.parse(g.thumb)), 'cover');
+        final bytes = await image(Uri.parse(g.thumb));
+        await _decodes(bytes, 'cover');
+        final at = look?.listing.indexWhere((l) => l.title == g.title) ?? -1;
+        if (at >= 0) look!.listing[at] = (title: g.title, cover: await SeenPicture.of(-1, bytes));
       } catch (e) {
         if (e is SourceException && _ending(e)) rethrow;
         if (e is NetworkBlocked) walled++;
@@ -344,6 +380,7 @@ Future<Checkup> checkSource(ExtensionSource s,
       break;
     }
     if (listed == null) throw Exception(empty.join('; '));
+    checkName(listed, g);
     if (empty.isNotEmpty) st.warn('${g.title}: ${g.isSeries ? '${g.chapters.length} chapters' : '${g.pages} pages'}; ${empty.join('; ')}');
     if (g.isSeries) {
       st.detail = '${g.title}: ${g.chapters.length} chapters';
@@ -403,6 +440,7 @@ Future<Checkup> checkSource(ExtensionSource s,
           await _decodes(await image(await s.pageUrl(g, i)), 'page ${i + 1}');
         }
         st.detail = '${g.pages} pages, first and last decoded';
+        opened.add((title: series, chapter: g));
         if (explained.isNotEmpty) st.warn('${st.detail}; ${explained.join('; ')}');
         return;
       } on SourceException catch (e) {
@@ -424,13 +462,14 @@ Future<Checkup> checkSource(ExtensionSource s,
     final titles = first.skip(1).toList()..shuffle(random);
     if (titles.isEmpty) throw _Skip('only one title listed');
     final broken = <String>[], empty = <String>[], explained = <String>[];
-    var opened = 0, walled = 0;
+    var good = 0, walled = 0;
     for (var i = 0; i < titles.length && i < samples + broken.length + empty.length && broken.length < 2 && empty.length <= samples; i++) {
       if (cancelled?.call() ?? false) break;
       final item = titles[i];
       var what = item.title;
       try {
         final g = await s.detail(item);
+        checkName(item, g);
         var chapter = g;
         if (g.isSeries) {
           if (g.chapters.isEmpty) {
@@ -443,7 +482,8 @@ Future<Checkup> checkSource(ExtensionSource s,
         }
         if (chapter.pages <= 0) throw Exception('no pages');
         await _decodes(await image(await s.pageUrl(chapter, 0)), 'page 1');
-        opened++;
+        opened.add((title: g, chapter: chapter));
+        good++;
       } on SourceException catch (e) {
         if (_ending(e)) rethrow;
         // The extension knew and said why (a site's lost upload): the reader shows that.
@@ -454,12 +494,102 @@ Future<Checkup> checkSource(ExtensionSource s,
       }
     }
     final wrong = [...broken, ...empty, ...explained];
-    if (broken.length > 1 || (opened == 0 && (broken.isNotEmpty || (empty.isNotEmpty && explained.isEmpty)))) {
+    if (broken.length > 1 || (good == 0 && (broken.isNotEmpty || (empty.isNotEmpty && explained.isEmpty)))) {
       throw walled > 0 && walled == broken.length + empty.length ? NetworkBlocked(wrong.join('; ')) : Exception(wrong.join('; '));
     }
-    st.detail = '$opened of ${opened + wrong.length} opened, first page decoded';
+    st.detail = '$good of ${good + wrong.length} opened, first page decoded';
     if (wrong.isNotEmpty) st.warn('${st.detail}; ${wrong.join('; ')}');
   });
+
+  await step('Names', (st) async {
+    if (named == 0) throw _Skip('no title opened');
+    if (misnamed.length * 2 > named) throw Exception(misnamed.join('; '));
+    st.detail = '$named opened under the name listed';
+    if (misnamed.isNotEmpty) st.warn(misnamed.join('; '));
+  });
+
+  /// The title as it is now, with its cover and three pages of [chapter].
+  Future<SeenTitle> see(Gallery g, Gallery chapter, {List<int>? at}) async {
+    SeenPicture? cover;
+    if (g.thumb.isNotEmpty) {
+      try {
+        cover = await SeenPicture.of(-1, await image(Uri.parse(g.thumb)));
+      } catch (e) {
+        // Covers that don't load are the steps' above.
+        if (e is SourceException && _ending(e)) rethrow;
+      }
+    }
+    final pictures = <SeenPicture>[];
+    for (final i in {...?at?.where((i) => i < chapter.pages), if (at == null && chapter.pages > 0) ...[0, chapter.pages ~/ 2, chapter.pages - 1]}) {
+      final bytes = await image(await s.pageUrl(chapter, i));
+      await _decodes(bytes, '${g.title}, page ${i + 1}');
+      pictures.add(await SeenPicture.of(i, bytes));
+    }
+    return SeenTitle(
+      id: g.id,
+      title: g.title,
+      url: '${s.webUrl(g)}',
+      series: g.isSeries,
+      chapters: g.chapters.length,
+      numbers: [for (final ch in g.chapters) ?ch.number],
+      cover: cover,
+      chapter: chapter.chapter,
+      chapterLabel: chapter.chapterTitle,
+      chapterNumber: chapter.chapterNumber,
+      pages: chapter.pages,
+      pictures: pictures,
+    );
+  }
+
+  if (look != null) {
+    await step('Known titles', (st) async {
+      final wrong = <String>[], changed = <String>[];
+      if (known!.isEmpty) {
+        // The longest list is the one a site cuts short, so it says most.
+        final picked = {for (final o in opened) o.title.id: o}.values.toList()
+          ..sort((a, b) => b.title.chapters.length.compareTo(a.title.chapters.length));
+        if (picked.isEmpty) throw _Skip('no title opened');
+        for (final o in picked.take(2)) {
+          look.titles.add(await see(o.title, o.chapter));
+        }
+      }
+      var gone = 0;
+      for (final k in known) {
+        if (cancelled?.call() ?? false) break;
+        final Gallery g;
+        try {
+          g = await s.detail(Gallery(source: s.id, id: k.id, title: k.title, kind: k.series ? 'series' : 'gallery'));
+        } on SourceException catch (e) {
+          if (e.code != 'notFound') rethrow;
+          gone++;
+          changed.add('${k.title}: ${e.message}');
+          continue;
+        }
+        final ch = k.series ? k.chapterIn(g) : null;
+        final chapter = ch != null ? await s.chapter(g, ch.id) : g;
+        final now = await see(g, chapter, at: chapter.pages == k.pages ? [for (final p in k.pictures) p.page] : null);
+        look.titles.add(now);
+        final d = k.compare(now);
+        wrong.addAll([for (final x in d.wrong) '${k.title}: $x']);
+        changed.addAll([for (final x in d.changed) '${k.title}: $x']);
+      }
+      if (known.isNotEmpty && gone == known.length) wrong.add('none of the known titles is there any more');
+      for (final t in look.titles) {
+        final p = t.pictures;
+        if (p.length > 2 && !p.first.print.blank && p.skip(1).every((x) => x.print.same(p.first.print))) {
+          wrong.add('${t.title}: the same picture on pages ${[for (final x in p) x.page + 1].join(', ')}');
+        }
+      }
+      // First and last pages are often a group's credits; the middle one is the title's own.
+      if (look.titles case [final a, final b] when a.pictures.length > 2 && b.pictures.length > 2) {
+        final x = a.pictures[1].print, y = b.pictures[1].print;
+        if (!x.blank && x.same(y)) wrong.add('${a.title} and ${b.title} have the same page');
+      }
+      if (wrong.isNotEmpty) throw Exception([...wrong, ...changed].join('; '));
+      st.detail = known.isEmpty ? 'none yet: looked at ${look.titles.length}' : '${known.length} as known';
+      if (changed.isNotEmpty) st.warn(changed.join('; '));
+    });
+  }
 
   await step('Suggestions', (st) async {
     final tag = series?.tags.where((t) => t.name.length >= 3).firstOrNull;
@@ -486,7 +616,8 @@ Future<Checkup> checkSource(ExtensionSource s,
   await step('Filters', (st) async {
     final fs = s.filters.take(quick ? 1 : 12).toList();
     if (fs.isEmpty) throw _Skip('none');
-    final bad = <String>[];
+    final bad = <String>[], idle = <String>[];
+    bool plain(ResultPage r) => first != null && first.length >= 10 && listEquals([for (final x in r.items) x.id], [for (final x in first) x.id]);
     for (final f in fs) {
       if (cancelled?.call() ?? false) break;
       final v = switch (f.type) {
@@ -497,7 +628,16 @@ Future<Checkup> checkSource(ExtensionSource s,
       };
       if (v == null) continue;
       try {
-        await s.search(SearchQuery(filters: {f.key: v}));
+        final r = await s.search(SearchQuery(filters: {f.key: v}));
+        // One option can fit a whole page ("Ongoing" and the latest updates), three hardly.
+        if (look == null || !plain(r) || !const {'select', 'multiselect'}.contains(f.type)) continue;
+        final others = [for (final o in f.options) if (o.value != f.fallback && o.value != v && !(v is List && v.contains(o.value))) o.value];
+        if (others.length < 2) continue;
+        var changes = false;
+        for (final o in [others.last, others[(others.length - 1) ~/ 2]]) {
+          changes = changes || !plain(await s.search(SearchQuery(filters: {f.key: f.type == 'select' ? o : [o]})));
+        }
+        if (!changes) idle.add(f.label);
       } on SourceException catch (e) {
         if (_ending(e)) rethrow;
         bad.add('${f.label}: ${e.message}');
@@ -505,6 +645,7 @@ Future<Checkup> checkSource(ExtensionSource s,
     }
     if (bad.isNotEmpty) throw Exception(bad.join('; '));
     st.detail = '${fs.length} tried';
+    if (idle.isNotEmpty) st.warn('${st.detail}; the list stays the same whatever is picked in ${idle.join(', ')}');
   });
 
   await step('Self-tests', (st) async {

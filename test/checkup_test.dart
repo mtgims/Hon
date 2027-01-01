@@ -171,6 +171,7 @@ void main() {
       'Link': 'pass',
       'Pages': 'pass',
       'Chapters': 'pass',
+      'Names': 'pass',
       'Suggestions': 'pass',
       'Updated titles': 'pass',
       'Filters': 'pass',
@@ -390,7 +391,7 @@ void main() {
     final c = await checkSource(await source(code(at: at)), fetch: pictures);
     expect(statuses(c), {
       'Listing': 'fail', 'Feeds': 'skipped', 'Covers': 'skipped', 'Search': 'skipped', 'Title page': 'skipped', 'Link': 'skipped',
-      'Pages': 'skipped', 'Chapters': 'skipped', 'Suggestions': 'skipped', 'Updated titles': 'skipped', 'Filters': 'skipped',
+      'Pages': 'skipped', 'Chapters': 'skipped', 'Names': 'skipped', 'Suggestions': 'skipped', 'Updated titles': 'skipped', 'Filters': 'skipped',
       'Self-tests': 'skipped',
     });
     expect(c.steps.firstWhere((x) => x.name == 'Filters').detail, 'the site did not answer');

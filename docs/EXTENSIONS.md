@@ -364,7 +364,8 @@ extension's page): the first two pages of the plain listing, each feed, covers, 
 listed title, its title page with chapters in reading order, its link read back, the first and
 last page of its first chapter decoded on this device, tag suggestions, the first page of
 `updates` (dated, newest first), a search with each filter set, then the extension's own
-`tests`. Each step is timed. A browser check that wasn't
+`tests`. A list that gives one name to most of its titles fails, and so do titles that open
+under another name than the one listed: some sites show that to visitors they take for bots. Each step is timed. A browser check that wasn't
 passed counts as blocked, not failed, and so does a site that refuses the network Hon is on
 (Cloudflare's "you have been blocked", common with VPNs) or asks to slow down (`host.error('limit', …)`,
 or a 429 for an image); the checkup ends there. With `support` set, a failed checkup offers to report it

@@ -12,6 +12,7 @@ import '../core/net.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
 import 'checkup.dart';
+import 'checkup_look.dart';
 import 'extension_source.dart';
 import 'extensions.dart';
 
@@ -54,7 +55,10 @@ class CheckupRun extends ChangeNotifier {
   final int jobs;
   /// [checkSource]'s quick checkup.
   final bool quick;
-  CheckupRun(this.sources, {required this.fetch, this.before, this.after, this.jobs = 4, this.quick = false});
+  /// By extension, what a person found right; when given, each checkup also looks ([checkSource]'s
+  /// `known`).
+  final Map<String, List<SeenTitle>>? known;
+  CheckupRun(this.sources, {required this.fetch, this.before, this.after, this.jobs = 4, this.quick = false, this.known});
 
   Future<void> start({Iterable<String>? only}) async {
     if (running) return;
@@ -84,7 +88,7 @@ class CheckupRun extends ChangeNotifier {
       otherWork.value = _notice = tr('Checking {at} of {n}', {'at': ++started, 'n': list.length});
       final seed = Random().nextInt(1 << 31);
       await before?.call(s, seed);
-      await checkSource(s, fetch: (u) => fetch(s, u), seed: seed, quick: quick, cancelled: () => stop.stopped, onChange: (c) {
+      await checkSource(s, fetch: (u) => fetch(s, u), seed: seed, quick: quick, known: known == null ? null : known![s.id] ?? const [], cancelled: () => stop.stopped, onChange: (c) {
         results[s.id] = c;
         _changed();
       });
@@ -119,7 +123,9 @@ class CheckupRun extends ChangeNotifier {
 
 /// `checkup-request.json` in the folder Hon looks in for automated runs: every installed
 /// extension, or the `.js`/`.honx` files it lists beside it (tried without installing them).
-/// Writes `checkup-report.json` and `.txt` there, then removes the request. [hon]: Hon's version.
+/// Writes `checkup-report.json` and `.txt` there, then removes the request. With `known` (titles by
+/// extension, as `looks/` has them), what each extension showed goes in `looks/<id>.json`, pictures
+/// included. [hon]: Hon's version.
 Future<void> runCheckupRequest(Directory dir, {required Extensions extensions, required Net net, required String hon}) async {
   final req = File('${dir.path}/checkup-request.json');
   if (_requested || !await req.exists()) return;
@@ -130,6 +136,14 @@ Future<void> runCheckupRequest(Directory dir, {required Extensions extensions, r
     _requested = false;
   }
 }
+
+/// Titles by extension from JSON; null when [j] isn't that.
+Map<String, List<SeenTitle>>? knownAnswers(Object? j) => j is! Map
+    ? null
+    : {
+        for (final MapEntry(:key, :value) in j.entries)
+          if (value is List) '$key': [for (final t in value) ?SeenTitle.parse(t)],
+      };
 
 bool _requested = false;
 
@@ -170,7 +184,7 @@ Future<void> _runRequest(Directory dir, File req, Extensions ext, Net net, Strin
   try {
     // A recording proxy tells one extension's answers from another's by when they came: one at a time.
     final jobs = rec != null ? 1 : (body is Map && body['jobs'] is int ? body['jobs'] as int : 4);
-    await _runFiles(dir, files, problems, rec, ext, net, hon, jobs: jobs, quick: body is Map && body['quick'] == true);
+    await _runFiles(dir, files, problems, rec, ext, net, hon, jobs: jobs, quick: body is Map && body['quick'] == true, known: body is Map ? knownAnswers(body['known']) : null);
   } finally {
     ext
       ..trustedCertificates = null
@@ -182,7 +196,7 @@ Future<void> _runRequest(Directory dir, File req, Extensions ext, Net net, Strin
 }
 
 Future<void> _runFiles(Directory dir, List<String> files, List<String> problems, _Recording? rec, Extensions ext, Net net, String hon,
-    {required int jobs, required bool quick}) async {
+    {required int jobs, required bool quick, Map<String, List<SeenTitle>>? known}) async {
   final trials = <ExtensionSource>[];
   for (final f in files) {
     try {
@@ -203,9 +217,18 @@ Future<void> _runFiles(Directory dir, List<String> files, List<String> problems,
   run = CheckupRun(files.isEmpty ? ext.running.toList() : trials,
       jobs: jobs,
       quick: quick,
+      known: known,
       fetch: rec?.fetch ?? netFetch(net),
       before: rec == null ? null : (s, seed) => rec.tell('start', {'id': s.id, 'version': '${s.ext.manifest['version'] ?? ''}', 'seed': seed}),
-      after: () => write('checkup-partial'));
+      after: () async {
+        for (final c in run.results.values) {
+          if (!c.done || c.look == null) continue;
+          await Directory('${dir.path}/looks').create();
+          await File('${dir.path}/looks/${c.source}.json').writeAsString(jsonEncode(c.lookJson()), flush: true);
+          c.look = null;
+        }
+        await write('checkup-partial');
+      });
   try {
     await run.start();
     await write('checkup-report');

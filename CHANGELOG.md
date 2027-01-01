@@ -264,6 +264,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
+- A checkup also fails when most of a list has one name, or when titles open under another name than the one listed. An automated one can look closer (`known` in its request): it keeps small pictures of two titles and compares chapters, page counts and pages with what a person found right (`lib/extensions/checkup_look.dart`).
 - On Linux, hidden pages for browser checks load images, as `WebPages.hidden` says they do: without them Cloudflare's check waited some 10 s. `BrowserChecks.personFor` is how long a site that asked for a person isn't tried out of sight.
 - On Linux, glibc's mmap threshold is fixed at 256 KB and `malloc_trim` runs once Hon is quiet after work (`linux/runner/memory.cc`).
 - On Linux, web pages' JavaScript engine is told the computer has 1 GB (`JSC_forceRAMSize`), so it cleans up sooner.
