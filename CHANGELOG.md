@@ -108,7 +108,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Jump in a long chapter list.** From 100 chapters, a line that stays over the list goes to the top, to where you stopped, or to chapter 100, 200 and so on. It's on the title's page, beside the Library and in the reader.
 
 ### Changed
-- On computers, the mouse wheel moves lists and continuous chapters further, and much further when turned fast, gliding instead of jumping. Settings › Appearance › Mouse wheel speed changes it.
+- **A faster mouse wheel.** On computers, lists scroll smoothly, and faster the faster you turn it. Change it in Settings › Appearance › Mouse wheel speed.
 - **Quieter covers.** The language shows only where it isn't the one most of your library is in, and downloaded titles are marked only outside the Library. Settings › Cover grid can show them everywhere.
 - **Calmer bottom bar.** The section you're in is marked in gray. Settings › Appearance › Accent color on the bottom bar brings the color back.
 - **The reader takes the color of the cover.** Its bars and panels match the title's page. Turn it off in Settings › Reader › Bars in the color of the cover.
