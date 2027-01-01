@@ -119,6 +119,7 @@ void main() {
     await first.of('local:b', all(asked, 'file', (200, 30, 40)));
     await first.of('https://grey', all(asked, 'grey', (128, 128, 128)));
     await first.flush();
+    expect(file.readAsStringSync(), isNot(anyOf(contains('https'), contains('local:b'))), reason: 'which covers were seen stays out of it');
 
     final next = CoverColors(file: file, rest: const Duration(milliseconds: 10));
     await next.loaded;

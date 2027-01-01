@@ -5,6 +5,8 @@ import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 /// The colour a cover is drawn around: the most prominent shade of its most prominent colour, or
 /// null when it has none worth taking (a grey or black-and-white cover), so the page keeps the
 /// theme's accent. All shades of a colour count together, each by how much of the cover it is and
@@ -104,6 +106,10 @@ class CoverColors {
   Timer? _saving;
   Future<void> _written = Future.value();
 
+  /// What a cover is kept under: the file doesn't say which covers were seen.
+  static String _id(String key) => '${key.startsWith(_local) ? _local : ''}${sha1.convert(utf8.encode(key))}';
+  static const _local = 'local:';
+
   /// Covers from the library's files, known from another run: the file may have changed since.
   final _old = <String>{};
 
@@ -123,7 +129,7 @@ class CoverColors {
       for (final MapEntry(:key, :value) in all.entries) {
         if (key is! String || value is! int? || _seeds.containsKey(key)) continue;
         _seeds[key] = value;
-        if (key.startsWith('local:')) _old.add(key);
+        if (key.startsWith(_local)) _old.add(key);
       }
     } on FileSystemException {
       // None kept yet, or the cache was emptied.
@@ -156,19 +162,26 @@ class CoverColors {
   }
 
   /// Whether [key]'s colour is known, and which (null: none, the theme's).
-  (bool, int?) known(String key) => _seeds.containsKey(key) ? (true, _seeds[key]) : (false, null);
+  (bool, int?) known(String key) {
+    final id = _id(key);
+    return _seeds.containsKey(id) ? (true, _seeds[id]) : (false, null);
+  }
+
+  /// Known, and not to be looked at again.
+  bool _sure(String id) => _seeds.containsKey(id) && !_old.contains(id);
 
   /// [key]'s colour, from the pixels [pixels] gives (null when the picture couldn't be had).
   Future<int?> of(String key, Future<CoverPixels?> Function() pixels) {
-    if (_seeds.containsKey(key) && !_old.contains(key)) return Future.value(_seeds[key]);
+    final id = _id(key);
+    if (_sure(id)) return Future.value(_seeds[id]);
     return _asked[key] ??= () async {
       try {
         final px = await pixels();
         // A picture that couldn't be had is asked for again next time.
         if (px == null) return null;
         final seed = await _seedOf(px);
-        _old.remove(key);
-        _seeds[key] = seed;
+        _old.remove(id);
+        _seeds[id] = seed;
         _save();
         if (_seeds.length > keep) _seeds.remove(_seeds.keys.first);
         return seed;
@@ -192,7 +205,7 @@ class CoverColors {
   /// [of] ahead of its page, one cover at a time. Gives how to take it back, once the cover is
   /// off the screen.
   void Function() soon(String key, Future<CoverPixels?> Function() pixels) {
-    if (_seeds.containsKey(key) && !_old.contains(key)) return () {};
+    if (_sure(_id(key))) return () {};
     final job = (key, pixels);
     _soon.add(job);
     _wait();
