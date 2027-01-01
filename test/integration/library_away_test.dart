@@ -125,6 +125,18 @@ void main() {
     });
   }
 
+  test('used empty while the folder is still being looked for, it is not away', () async {
+    unplug(leavesPlace: true);
+    await app.library.look();
+    expect(app.library.away, Away.empty);
+    final answer = Completer<void>();
+    final looked = IOOverrides.runZoned(app.library.look, createDirectory: (path) => _Slow(path, answer.future));
+    await app.library.startEmpty();
+    answer.complete();
+    expect(await looked, isTrue);
+    expect([app.library.items, app.library.away], [isEmpty, null]);
+  });
+
   test('a title that was deleted is gone, and one that cannot be read stays', () async {
     app.downloads.add((await src.search(SearchQuery(text: 'Lanterns'))).items.single);
     await settled(app.downloads);
@@ -215,4 +227,14 @@ void main() {
     await app.library.look();
     expect((app.library.items.length, app.library.away), (1, null));
   });
+}
+
+/// An empty folder on a drive that answers once [ready].
+class _Slow extends Fake implements Directory {
+  _Slow(this.path, this.ready);
+  @override
+  final String path;
+  final Future<void> ready;
+  @override
+  Stream<FileSystemEntity> list({bool recursive = false, bool followLinks = true}) => Stream.fromFuture(ready).where((_) => false).cast();
 }

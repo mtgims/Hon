@@ -205,14 +205,15 @@ class Library extends ChangeNotifier with Store {
   /// Looks whether [root] is there; what changed while it was away is read once it's back.
   Future<bool> look() async {
     final r = root();
-    final Away? now;
+    Away? now;
+    bool holds() => _known.any((i) => p.isWithin(r, i.path));
     if (!(await mayOpen?.call(r) ?? true)) {
       now = Away.closed;
-    } else if (!_known.any((i) => p.isWithin(r, i.path))) {
-      now = null;
-    } else {
+    } else if (holds()) {
       // A drive that has to wake up takes several seconds; a share that's gone may never answer.
       now = Away.of(await Awake.within(folderAway(r), const Duration(seconds: 30), onTimeout: () => FolderAway.drive));
+      // Its titles may have gone meanwhile, as the folder is used empty.
+      if (!holds()) now = null;
     }
     if (r != root()) return look();
     _looks++;

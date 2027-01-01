@@ -148,6 +148,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Nine technical settings.** Hon now decides these itself: how many searches, checks and pages run at once, retries, and a few like them.
 
 ### Fixed
+- “Use it empty”, for a library whose folder is gone, could leave the library empty and still “Not connected”.
 - Waits and time limits no longer run over by seconds while many sources are answering.
 - Very tall pages stay sharp. Phones shrank a page too tall for their graphics chip, and blurred it.
 
