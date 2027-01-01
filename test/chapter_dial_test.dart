@@ -226,6 +226,70 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('left alone for a second, the dial folds', (t) async {
+    await reader(t, 400, layout: 'touch');
+    await t.tap(middle());
+    await t.pump(const Duration(milliseconds: 900));
+    expect(open(), findsOneWidget);
+    // A finger on it, still or not, keeps it.
+    final g = await t.startGesture(t.getCenter(middle()));
+    await t.pump(const Duration(seconds: 3));
+    await turn(t, g, const Offset(40, 0));
+    await t.pump(const Duration(seconds: 3));
+    expect(open(), findsOneWidget);
+    final was = at(t);
+    await g.up();
+    await t.pump(const Duration(milliseconds: 900));
+    expect(open(), findsOneWidget);
+    await t.pump(const Duration(milliseconds: 200));
+    await t.pumpAndSettle();
+    expect(open(), findsNothing);
+    expect(at(t), was);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a mouse over the dial, or a screen reader, keeps it open', (t) async {
+    await reader(t, 400);
+    final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: t.getCenter(middle()));
+    await t.tap(middle());
+    await t.pumpAndSettle();
+    await t.pump(const Duration(seconds: 3));
+    expect(open(), findsOneWidget);
+    await mouse.moveTo(const Offset(200, 20));
+    await t.pump(const Duration(milliseconds: 1100));
+    await t.pumpAndSettle();
+    expect(open(), findsNothing);
+
+    t.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(t.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await t.pumpAndSettle();
+    await t.tap(middle());
+    await t.pump(const Duration(seconds: 3));
+    expect(open(), findsOneWidget);
+    await mouse.removePointer();
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('with animations, the dial turns to a place before it folds', (t) async {
+    await reader(t, 400, layout: 'touch');
+    app.settings.set('theme.motion', 'on');
+    await t.pumpAndSettle();
+    await t.tap(middle());
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.widgetWithText(TextButton, 'First'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 150));
+    expect(int.parse(at(t)), inInclusiveRange(2, 399));
+    expect(open(), findsOneWidget);
+    await t.pumpAndSettle();
+    expect(at(t), '1');
+    expect(row(1).hitTestable(), findsOneWidget);
+    expect(open(), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('a tap on the dial turns it there, and one on the list only folds it', (t) async {
     await reader(t, 400);
     await goTo(t, 'First');

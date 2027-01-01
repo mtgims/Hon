@@ -52,12 +52,20 @@ class _Dial extends InheritedWidget {
   bool updateShouldNotify(_Dial old) => false;
 }
 
-class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStateMixin {
+class _ChapterDialState extends State<ChapterDial> with TickerProviderStateMixin {
   static const _radius = 230.0, _edge = 12.0, _mark = 20.0;
 
   /// Its face, when what it shows changed.
   final _face = ValueNotifier(0);
-  late final _back = AnimationController(vsync: this)..addListener(_zoomBack);
+  late final AnimationController _back;
+
+  /// Turns by itself to a place picked on it.
+  late final AnimationController _spin;
+  double _spinFrom = 0, _spinTo = 0;
+
+  /// Folds it once nobody touches it, or has the mouse over it.
+  Timer? _alone;
+  bool _touched = false, _hovered = false;
   final _focus = FocusNode(debugLabel: 'chapter dial');
 
   _DialRowsState? _rows;
@@ -101,8 +109,17 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
   void dispose() {
     _face.dispose();
     _back.dispose();
+    _spin.dispose();
+    _alone?.cancel();
     _focus.dispose();
     super.dispose();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _back = AnimationController(vsync: this)..addListener(_zoomBack);
+    _spin = AnimationController(vsync: this)..addListener(_spun);
   }
 
   void _attach(_DialRowsState rows) {
@@ -142,7 +159,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     if (_moved) {
       _moved = false;
       _held = pixels;
-    } else if (!_turning && pixels != _held) {
+    } else if (!_turning && !_spin.isAnimating && pixels != _held) {
       _held = null;
       _at = rows.top.toDouble();
     }
@@ -156,12 +173,46 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     return false;
   }
 
+  void _leave() {
+    _alone?.cancel();
+    if (!mounted) return;
+    // A second is too short to find the way around it by ear.
+    if (!_open || _touched || _hovered || _spin.isAnimating || MediaQuery.accessibleNavigationOf(context)) return;
+    _alone = Timer(Delays.dial, () => _show(false));
+  }
+
   void _show(bool open) {
     if (open == _open) return;
     setState(() => _open = open);
     _hold(open);
     DialOpened(open).dispatch(context);
+    _leave();
     if (open) _focus.requestFocus();
+  }
+
+  void _touch(bool down) {
+    _touched = down;
+    _leave();
+  }
+
+  void _hover(bool over) {
+    _hovered = over;
+    _leave();
+  }
+
+  Future<void> _turnTo(double to) async {
+    _spinFrom = _at;
+    _spinTo = to;
+    _alone?.cancel();
+    _spin.duration = Motion.of(Motion.slow);
+    // Given up when a finger stops it on the way.
+    await _spin.forward(from: 0).orCancel.catchError((Object _) {}, test: (e) => e is TickerCanceled);
+    _leave();
+  }
+
+  void _spun() {
+    final t = _spin.value;
+    _go(t == 1 ? _spinTo : _spinFrom + (_spinTo - _spinFrom) * Curves.easeInOutCubic.transform(t));
   }
 
   void _go(double to) {
@@ -169,7 +220,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     if (scale == null) return;
     final was = _at.round();
     _at = to.clamp(0, scale.last.toDouble());
-    if (_at.round() != was || !_turning) {
+    if (_at.round() != was || !_turning && !_spin.isAnimating) {
       _moved = true;
       _rows!.jump(_at.round());
       _look();
@@ -179,6 +230,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
 
   void _turnStart(DragStartDetails d, double height) {
     _back.stop();
+    _spin.stop();
     _turning = true;
     _over = height - d.localPosition.dy;
     _show(true);
@@ -214,7 +266,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     final x = d.localPosition.dx - size.width / 2, y = _edge + _radius - d.localPosition.dy;
     if (x * x + y * y > _radius * _radius) return _show(false);
     final to = _at + math.atan2(x, y) * 180 / math.pi * _zoom, stopped = _rows?.widget.stopped;
-    _go(stopped != null && (to - stopped).abs() < 4 * _zoom ? stopped.toDouble() : to.roundToDouble());
+    unawaited(_turnTo((stopped != null && (to - stopped).abs() < 4 * _zoom ? stopped.toDouble() : to.roundToDouble()).clamp(0, _scale!.last.toDouble())));
   }
 
   void _wheel(PointerSignalEvent e) {
@@ -222,6 +274,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     if (e is! PointerScrollEvent || scale == null || e.scrollDelta.dy == 0) return;
     GestureBinding.instance.pointerSignalResolver.register(e, (_) {
       final down = e.scrollDelta.dy > 0 ? 1 : -1;
+      _spin.stop();
       _go(_at.roundToDouble() + (_rows!.widget.newestFirst ? -down : down) * math.max(1, (_zoom * 2).round()));
     });
   }
@@ -245,7 +298,9 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
       _ => null,
     };
     if (to == null) return KeyEventResult.ignored;
+    _spin.stop();
     _go(to);
+    _leave();
     return KeyEventResult.handled;
   }
 
@@ -262,7 +317,11 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
             on: Motion.parts,
             builder: (context, _) => ClipRect(
               child: AnimatedSwitcher(
-                duration: Motion.of(Motion.fast),
+                duration: Motion.of(Motion.medium),
+                transitionBuilder: (child, shown) => FadeTransition(
+                  opacity: shown,
+                  child: ScaleTransition(alignment: Alignment.bottomCenter, scale: Tween(begin: .9, end: 1.0).animate(shown), child: child),
+                ),
                 child: _inSight ? _overBottom(context) : const SizedBox.expand(),
               ),
             ),
@@ -288,6 +347,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     final rows = _rows, scale = _scale;
     if (rows == null || scale == null) return const SizedBox.shrink();
     final p = Palette(context), style = Theme.of(context).textTheme.labelMedium?.copyWith(color: p.muted);
+    var shownNow = 0.0;
     final button = ChapterDial._button(context), stopped = rows.widget.stopped;
     final label = measureText(context, scale.name(scale.last), style);
     final labels = _radius - _mark - 6 - label.height / 2;
@@ -299,13 +359,25 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     final size = Size(math.min(room, chord), height);
 
     // Folded, so the chapter isn't behind it at the list's end.
-    void goTo(int chapter) {
-      _show(false);
-      _go(chapter.toDouble());
+    Future<void> goTo(int chapter) async {
+      await _turnTo(chapter.toDouble());
+      if (mounted && !_turning && _at.round() == chapter) _show(false);
     }
 
+    // In from the middle as the dial opens, and gone once it's folded.
+    Widget coming(double from, Widget child) => IgnorePointer(
+          ignoring: !_open,
+          child: ExcludeFocus(
+            excluding: !_open,
+            child: ExcludeSemantics(
+              excluding: !_open,
+              child: Opacity(opacity: (shownNow * 2 - 1).clamp(0, 1), child: Transform.translate(offset: Offset(from * 32 * (1 - shownNow), from == 0 ? 24 * (1 - shownNow) : 0), child: child)),
+            ),
+          ),
+        );
+
     Widget end(String text, int to, Alignment side) => Expanded(
-          child: Align(alignment: side, child: TextButton(
+          child: Align(alignment: side, child: coming(-side.x, TextButton(
             style: TextButton.styleFrom(
               minimumSize: Size.square(button),
               padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -313,7 +385,7 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
             ),
             onPressed: () => goTo(to),
             child: SlotLabel(text, maxLines: 1),
-          )),
+          ))),
         );
 
     Widget face(double shown) => ListenableBuilder(
@@ -393,67 +465,78 @@ class _ChapterDialState extends State<ChapterDial> with SingleTickerProviderStat
     return Focus(
       focusNode: _focus,
       onKeyEvent: _key,
-      child: Listener(
-        onPointerSignal: _open ? _wheel : null,
-        child: RawGestureDetector(
-          behavior: _open ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
-          excludeFromSemantics: true,
-          gestures: {
-            PanGestureRecognizer: GestureRecognizerFactoryWithHandlers<PanGestureRecognizer>(
-              PanGestureRecognizer.new,
-              (r) => r
-                // Before the lists and pages around it take the finger.
-                ..gestureSettings = const DeviceGestureSettings(touchSlop: 4)
-                ..onStart = ((d) => _turnStart(d, height))
-                ..onUpdate = ((d) => _turn(d, height))
-                ..onEnd = ((_) => _turnEnd())
-                ..onCancel = _turnEnd,
-            ),
-            if (_open)
-              TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                TapGestureRecognizer.new,
-                (r) => r.onTapUp = (d) => _tap(d, size),
+      child: MouseRegion(
+        opaque: false,
+        onEnter: (_) => _hover(true),
+        onExit: (_) => _hover(false),
+        child: Listener(
+          onPointerDown: (_) => _touch(true),
+          onPointerUp: (_) => _touch(false),
+          onPointerCancel: (_) => _touch(false),
+          onPointerSignal: _open ? _wheel : null,
+          child: RawGestureDetector(
+            behavior: _open ? HitTestBehavior.opaque : HitTestBehavior.deferToChild,
+            excludeFromSemantics: true,
+            gestures: {
+              PanGestureRecognizer: GestureRecognizerFactoryWithHandlers<PanGestureRecognizer>(
+                PanGestureRecognizer.new,
+                (r) => r
+                  // Before the lists and pages around it take the finger.
+                  ..gestureSettings = const DeviceGestureSettings(touchSlop: 4)
+                  ..onStart = ((d) => _turnStart(d, height))
+                  ..onUpdate = ((d) => _turn(d, height))
+                  ..onEnd = ((_) => _turnEnd())
+                  ..onCancel = _turnEnd,
               ),
-          },
-          child: SizedBox.fromSize(
-            size: size,
-            child: TweenAnimationBuilder<double>(
-              tween: Tween(end: _open ? 1 : 0),
-              duration: Motion.of(Motion.medium),
-              curve: Curves.easeOut,
-              builder: (context, shown, _) => Stack(clipBehavior: Clip.none, children: [
-                if (shown > 0) Positioned.fill(child: IgnorePointer(child: ExcludeSemantics(child: face(shown)))),
-                if (stopped != null && _open)
-                  Positioned(
-                    top: stopAt,
-                    left: size.width * .2,
-                    right: size.width * .2,
-                    height: button,
-                    child: Opacity(
-                      opacity: shown,
-                      child: Center(
-                        child: TextButton(
-                          style: TextButton.styleFrom(minimumSize: Size.square(button), padding: const EdgeInsets.symmetric(horizontal: 12)),
-                          onPressed: () => goTo(stopped),
-                          child: SlotLabel(tr('Where you stopped'), maxLines: 1),
+              if (_open)
+                TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
+                  TapGestureRecognizer.new,
+                  (r) => r.onTapUp = (d) => _tap(d, size),
+                ),
+            },
+            child: SizedBox.fromSize(
+              size: size,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(end: _open ? 1 : 0),
+                duration: Motion.of(Motion.slow),
+                curve: _open ? Curves.easeOutBack : Curves.easeInCubic,
+                builder: (context, shown, _) {
+                  shownNow = shown;
+                  return Stack(clipBehavior: Clip.none, children: [
+                    if (shown > 0) Positioned.fill(child: IgnorePointer(child: ExcludeSemantics(child: face(shown)))),
+                    if (stopped != null && shown > 0)
+                      Positioned(
+                        top: stopAt,
+                        left: size.width * .2,
+                        right: size.width * .2,
+                        height: button,
+                        child: coming(
+                          0,
+                          Center(
+                            child: TextButton(
+                              style: TextButton.styleFrom(minimumSize: Size.square(button), padding: const EdgeInsets.symmetric(horizontal: 12)),
+                              onPressed: () => goTo(stopped),
+                              child: SlotLabel(tr('Where you stopped'), maxLines: 1),
+                            ),
+                          ),
                         ),
                       ),
+                    Positioned(
+                      left: 12,
+                      right: 12,
+                      top: buttonsAt,
+                      height: button,
+                      child: Row(children: [
+                        shown > 0 ? end(tr('First'), 0, Alignment.centerLeft) : const Spacer(),
+                        const SizedBox(width: Gaps.min),
+                        now,
+                        const SizedBox(width: Gaps.min),
+                        shown > 0 ? end(tr('Last'), scale.last, Alignment.centerRight) : const Spacer(),
+                      ]),
                     ),
-                  ),
-                Positioned(
-                  left: 12,
-                  right: 12,
-                  top: buttonsAt,
-                  height: button,
-                  child: Row(children: [
-                    _open ? end(tr('First'), 0, Alignment.centerLeft) : const Spacer(),
-                    const SizedBox(width: Gaps.min),
-                    now,
-                    const SizedBox(width: Gaps.min),
-                    _open ? end(tr('Last'), scale.last, Alignment.centerRight) : const Spacer(),
-                  ]),
-                ),
-              ]),
+                  ]);
+                },
+              ),
             ),
           ),
         ),

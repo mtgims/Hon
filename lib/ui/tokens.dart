@@ -139,6 +139,9 @@ abstract final class Delays {
   /// A new chapter's name in the reader, coming in and going included.
   static const chapterName = Duration(milliseconds: 2800);
   static const coverTooltip = Duration(milliseconds: 600);
+
+  /// The chapters' dial, open and left alone.
+  static const dial = Duration(seconds: 1);
 }
 
 /// Fixed sizes: text that sits on pictures or follows a platform's own spec.
