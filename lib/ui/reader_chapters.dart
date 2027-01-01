@@ -230,7 +230,7 @@ class _ReaderChapterListState extends State<ReaderChapterList> {
                         if (sheet && !_placed) _place(opens());
                         return Opacity(
                           opacity: sheet && !_placed ? 0 : 1,
-                          child: ChapterBrowse(child: CustomScrollView(
+                          child: ChapterBrowse(room: 8, child: CustomScrollView(
                             controller: widget.scroll ?? (_own ??= ScrollController(initialScrollOffset: opens())),
                             primary: false,
                             slivers: [

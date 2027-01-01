@@ -1330,21 +1330,15 @@ Future<void> tourPages(Audit a) async {
     await t.enterText(find.byType(TextField).last, '613');
     await t.tap(find.text(tr('Go')).last);
   } else {
+    int at() => int.parse(t.widget<Semantics>(handle().last).properties.value!);
     final g = await t.startGesture(t.getCenter(handle().last), kind: PointerDeviceKind.mouse);
     await g.moveBy(const Offset(0, 5));
+    final from = at();
     await g.moveBy(const Offset(0, 120));
     await settle(t, 2);
     await a.check('Series page › browsing chapters');
+    await g.moveBy(Offset(0, 120 * (at() - 614) / (from - at())));
     await g.up();
-    await settle(t, 2);
-    await t.tapAt(t.getCenter(handle().last), kind: PointerDeviceKind.mouse);
-    await t.sendKeyEvent(LogicalKeyboardKey.home);
-    for (var i = 0; i < 6; i++) {
-      await t.sendKeyEvent(LogicalKeyboardKey.pageUp);
-    }
-    for (var i = 0; i < 11; i++) {
-      await t.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-    }
   }
   await settle(t, 2);
   expect(find.textContaining('612').hitTestable(), findsWidgets);

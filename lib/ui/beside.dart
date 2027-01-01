@@ -326,7 +326,7 @@ class PickedBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(builder: (context, box) {
         if (box.maxHeight < 600) {
-          return PlainRows(short: true, child: ChapterBrowse(child: CustomScrollView(primary: false, slivers: [SliverToBoxAdapter(child: head), ...rest])));
+          return PlainRows(short: true, child: ChapterBrowse(room: 8, child: CustomScrollView(primary: false, slivers: [SliverToBoxAdapter(child: head), ...rest])));
         }
         return Column(children: [
           head,
@@ -334,6 +334,7 @@ class PickedBody extends StatelessWidget {
             child: PlainRows(
               short: true,
               child: ChapterBrowse(
+                room: 8,
                 child: TopFade(
                   child: CustomScrollView(key: list, controller: controller?.call(box.maxHeight - PickedHead.height), primary: false, slivers: rest),
                 ),

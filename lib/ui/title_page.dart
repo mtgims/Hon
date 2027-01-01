@@ -199,7 +199,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
         final top = MediaQuery.paddingOf(context).top;
         final ios = iosStyle(context);
         final barH = top + (ios ? Glass.bar + 4 : kToolbarHeight), tabsH = _Segments.heightOf(context) + 16;
-        final pad = wide ? 32.0 : 20.0;
+        final pad = wide ? 32.0 : isDesktop(context) ? math.max(20.0, ChapterBrowse.roomOf(context)) : 20.0;
         final room = math.max(pad, (box.maxWidth - 1180) / 2);
         final heroH = look == CoverLook.poster ? math.min(box.maxWidth * 1.15, math.max(380.0, box.maxHeight * .64)).clamp(340.0, 560.0) : 0.0;
         final coverW = look == CoverLook.side ? (wide ? (box.maxWidth * .24).clamp(170.0, 250.0) : 118.0) : 0.0;
@@ -320,7 +320,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                 height: backH,
                 child: _Backdrop(scroll: scroll, look: look, height: backH, cover: widget.cover!),
               ),
-            Positioned.fill(child: ChapterBrowse(link: widget.browse, child: view)),
+            Positioned.fill(child: ChapterBrowse(link: widget.browse, room: room, child: view)),
           ]),
         );
       });
@@ -346,7 +346,8 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
     _tabsPin = 0;
     final p = Palette(context);
     final look = widget.cover == null ? CoverLook.none : CoverLook.side;
-    final edge = math.max(24.0, (box.width - 1480) / 2);
+    const margin = 24.0;
+    final edge = math.max(margin, (box.width - 1480) / 2);
     final leftW = (box.width * .3).clamp(320.0, 400.0);
     // Short enough to leave the buttons in sight.
     final coverH = math.min(230 / widget.coverAspect, box.height * .4), coverW = math.min(leftW, coverH * widget.coverAspect);
@@ -358,9 +359,9 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
     final shown = beside.isEmpty ? [for (final (i, _) in widget.tabs.indexed) i] : beside;
     final now = shown.contains(tab) ? tab : shown.firstOrNull;
     Widget list = CustomScrollView(controller: scroll, physics: const AlwaysScrollableScrollPhysics(), slivers: [
-      if (widget.notice != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(top: 8), child: widget.notice)),
+      if (widget.notice != null) SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.only(top: 8, right: margin), child: widget.notice)),
       SliverPadding(
-        padding: const EdgeInsets.only(top: 14),
+        padding: const EdgeInsets.only(top: 14, right: margin),
         sliver: SliverFadeTransition(
           opacity: _fade,
           sliver: SliverMainAxisGroup(slivers: now == null ? const [SliverToBoxAdapter()] : widget.tabs[now].slivers(context)),
@@ -388,7 +389,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
             ),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.only(left: edge - shadow, right: edge),
+                padding: EdgeInsets.only(left: edge - shadow, right: edge - margin),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   SizedBox(
                     width: shadow + leftW,
@@ -414,9 +415,12 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                       if (shown.length > 1)
                         ListenableBuilder(
                           listenable: widget.counts ?? const _Never(),
-                          builder: (_, _) => _PlainTabs(labels: [for (final i in shown) _labels[i]], current: shown.indexOf(now!), onTap: (i) => show(shown[i])),
+                          builder: (_, _) => Padding(
+                            padding: const EdgeInsets.only(right: margin),
+                            child: _PlainTabs(labels: [for (final i in shown) _labels[i]], current: shown.indexOf(now!), onTap: (i) => show(shown[i])),
+                          ),
                         ),
-                      Expanded(child: ChapterBrowse(link: widget.browse, child: list)),
+                      Expanded(child: ChapterBrowse(link: widget.browse, room: margin, child: list)),
                     ]),
                   ),
                 ]),

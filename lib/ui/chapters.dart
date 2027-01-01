@@ -242,7 +242,7 @@ class ChapterList extends StatelessWidget {
               );
           }
           final plain = PlainRows.of(context) && list.isNotEmpty ? _plainHeight(context) : null;
-          return SliverMainAxisGroup(slivers: [
+          final body = SliverMainAxisGroup(slivers: [
             SliverToBoxAdapter(child: item(context, 0)),
             BrowseRows(
               scale: sel?.active ?? false ? null : scale,
@@ -258,6 +258,8 @@ class ChapterList extends StatelessWidget {
             ),
             SliverToBoxAdapter(child: item(context, rows + 1)),
           ]);
+          // Also while selecting, or the rows would move.
+          return SliverPadding(padding: EdgeInsetsDirectional.only(end: scale == null ? 0 : ChapterBrowse.gutterOf(context)), sliver: body);
   }
 }
 

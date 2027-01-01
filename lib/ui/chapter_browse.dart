@@ -46,7 +46,20 @@ class BrowseLink {
 /// [link], or without one by a handle at its edge. With a mouse, a middle click scrolls it by how
 /// far the mouse is from there.
 class ChapterBrowse extends StatefulWidget {
-  const ChapterBrowse({super.key, this.link, required this.child});
+  const ChapterBrowse({super.key, this.link, this.room = 0, required this.child});
+
+  /// What [child] leaves empty at its edge, where the handle goes.
+  final double room;
+
+  /// How wide the handle's way is.
+  static double roomOf(BuildContext context) => _Handle.roomOf(context);
+
+  /// What a list of chapters has to leave empty at its edge besides, so the handle covers nothing.
+  static double gutterOf(BuildContext context) {
+    final browse = _Browsed.of(context)?.widget;
+    return browse == null || browse.link != null ? 0 : math.max(0, _Handle.roomOf(context) - browse.room);
+  }
+
   final BrowseLink? link;
   final Widget child;
 
@@ -55,11 +68,13 @@ class ChapterBrowse extends StatefulWidget {
 }
 
 class _Browsed extends InheritedWidget {
-  const _Browsed(this.state, {required super.child});
+  const _Browsed(this.state, {required this.room, required this.linked, required super.child});
   final _ChapterBrowseState state;
+  final double room;
+  final bool linked;
   static _ChapterBrowseState? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Browsed>()?.state;
   @override
-  bool updateShouldNotify(_Browsed old) => false;
+  bool updateShouldNotify(_Browsed old) => old.room != room || old.linked != linked;
 }
 
 class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateMixin {
@@ -93,7 +108,7 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
   bool _hinted = false;
 
   /// What was last built for.
-  (ChapterScale?, int?, bool)? _builtFor;
+  (ChapterScale?, int?, bool, double)? _builtFor;
 
   /// The chapter under the pointer, counted from the first; between two while it turns.
   double _at = 0;
@@ -171,7 +186,7 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
 
   void _looked() {
     final rows = _rows, scale = _scale, sight = rows != null && scale != null && rows.inSight;
-    final now = (scale, rows?.widget.stopped, sight);
+    final now = (scale, rows?.widget.stopped, sight, sight ? rows.bars : 0.0);
     if (now != _builtFor) {
       setState(() {
         _builtFor = now;
@@ -400,8 +415,8 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
-    final list = NotificationListener<Notification>(onNotification: _scrolled, child: _Browsed(this, child: widget.child));
-    final inset = MediaQuery.paddingOf(context).bottom, handle = _Handle(this);
+    final list = NotificationListener<Notification>(onNotification: _scrolled, child: _Browsed(this, room: widget.room, linked: widget.link != null, child: widget.child));
+    final inset = MediaQuery.paddingOf(context).bottom, handle = Padding(padding: EdgeInsets.only(top: _builtFor?.$4 ?? 0), child: _Handle(this));
     return MouseRegion(
       opaque: false,
       onEnter: (_) => _over.value = true,
@@ -424,6 +439,11 @@ class _Handle extends StatelessWidget {
   const _Handle(this.state);
   final _ChapterBrowseState state;
 
+  static double _wide(BuildContext context) => isDesktop(context) ? 18 : 32;
+  // Flutter's own scrollbar, when that one shows.
+  static double _bar(BuildContext context) => isDesktop(context) && app.settings.s('theme.scrollbars') != 'off' ? 12 : 0;
+  static double roomOf(BuildContext context) => _wide(context) + _bar(context);
+
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, box) => Watch(
@@ -436,7 +456,7 @@ class _Handle extends StatelessWidget {
     final rows = state._rows, scale = state._scale;
     if (rows == null || scale == null) return const SizedBox.shrink();
     final p = Palette(context), desk = isDesktop(context), now = state._at.round(), stopped = rows.widget.stopped;
-    final high = desk ? 48.0 : 56.0, wide = desk ? 18.0 : 32.0, way = math.max(1.0, height - high - 2 * Gaps.min);
+    final high = desk ? 48.0 : 56.0, wide = _wide(context), way = math.max(1.0, height - high - 2 * Gaps.min);
     double top(double share) => Gaps.min + way * share;
     double share(double y) => (y - Gaps.min - high / 2) / way;
     final at = top(state._share(state._at)), pointed = state._turning ? null : state._pointed;
@@ -463,8 +483,8 @@ class _Handle extends StatelessWidget {
       onIncrease: () => state._go(now + 1),
       onDecrease: () => state._go(now - 1),
       child: RawGestureDetector(
-        // With a mouse, the way under it takes the focus and says where the mouse is.
-        behavior: desk ? HitTestBehavior.translucent : HitTestBehavior.opaque,
+        // The way under it takes the focus and says where the mouse is; the list, the wheel.
+        behavior: HitTestBehavior.translucent,
         excludeFromSemantics: true,
         gestures: {VerticalDragGestureRecognizer: drag},
         child: IgnorePointer(child: Align(
@@ -484,9 +504,8 @@ class _Handle extends StatelessWidget {
       opacity: shown ? 1 : 0,
       alwaysIncludeSemantics: true,
       duration: Motion.of(Motion.medium),
-      // Beside Flutter's own scrollbar when that one shows.
       child: Padding(
-        padding: EdgeInsetsDirectional.only(end: desk && app.settings.s('theme.scrollbars') != 'off' ? 12 : 0),
+        padding: EdgeInsetsDirectional.only(end: _bar(context)),
         child: Stack(children: [
           if (desk)
             PositionedDirectional(
@@ -498,10 +517,12 @@ class _Handle extends StatelessWidget {
                 focusNode: state._focus,
                 onKeyEvent: state._key,
                 child: MouseRegion(
+                  opaque: false,
+                  hitTestBehavior: HitTestBehavior.translucent,
                   onHover: (e) => state._point(e.localPosition.dy),
                   onExit: (_) => state._point(null),
                   child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
+                    behavior: HitTestBehavior.translucent,
                     excludeFromSemantics: true,
                     onTapUp: (d) {
                       state._focus.requestFocus();
@@ -777,19 +798,22 @@ class _BrowseRowsState extends State<BrowseRows> {
     super.dispose();
   }
 
-  /// What stays over the list's top as it scrolls.
-  double get _pinned {
+  /// The page's own bars over the list's top.
+  double get bars {
     RenderObject top = _sliver;
     while (top.parent is! RenderViewport) {
       top = top.parent!;
     }
     final view = top.parent! as RenderViewport;
-    var pinned = PlainRows.of(context) ? TopFade.height : 0.0;
+    var pinned = 0.0;
     for (var s = view.childBefore(top as RenderSliver); s != null; s = view.childBefore(s)) {
       pinned += s.geometry!.maxScrollObstructionExtent;
     }
     return pinned;
   }
+
+  /// What stays over the list's top as it scrolls.
+  double get _pinned => bars + (PlainRows.of(context) ? TopFade.height : 0);
 
   int _turned(int chapter) => widget.newestFirst ? widget.scale!.last - chapter : chapter;
 

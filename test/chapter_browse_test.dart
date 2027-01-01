@@ -9,6 +9,7 @@ import 'package:hon/core/work.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/chapter_browse.dart';
 import 'package:hon/ui/detail_screen.dart';
+import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/reader_chapters.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,9 +71,10 @@ Future<void> turn(WidgetTester t, TestGesture g, Offset by, {int steps = 20}) as
 }
 
 void main() {
-  Future<void> title(WidgetTester t, {String layout = 'touch', Size size = const Size(390, 844), String style = 'material', bool hint = false}) async {
+  Future<void> title(WidgetTester t, {String layout = 'touch', Size size = const Size(390, 844), String style = 'material', String scrollbars = 'off', bool hint = false}) async {
     await start(t, layout: layout, size: size, style: style);
     if (!hint) app.settings.browseHints = 3;
+    app.settings.set('theme.scrollbars', scrollbars);
     final s = long(1050);
     app.sources['ch'] = _Source(s);
     await t.pumpWidget(const ReaderApp());
@@ -232,6 +234,44 @@ void main() {
     await g.up();
     await t.pumpAndSettle();
     expect(at(t), now);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final (layout, size) in const [('touch', Size(844, 390)), ('desktop', Size(1896, 1030)), ('desktop', Size(1400, 860)), ('desktop', Size(941, 1030)), ('desktop', Size(640, 700))]) {
+    for (final bars in layout == 'desktop' ? ['off', 'always'] : ['off']) {
+      testWidgets('the handle covers no button or row ($layout ${size.width.toInt()}x${size.height.toInt()}, scrollbars $bars)', (t) async {
+        await title(t, layout: layout, size: size, style: 'auto', scrollbars: bars);
+        for (var i = 0; handle().evaluate().isEmpty && i < 60; i++) {
+          final list = find.byType(BrowseRows, skipOffstage: false).evaluate().isEmpty ? mainList(t)! : pageOf(t);
+          list.jumpTo(list.pixels + 20);
+          await t.pumpAndSettle();
+        }
+        // All of its way, from the first chapters to the last.
+        final at = t.getRect(handle()), way = Rect.fromLTRB(at.left, at.top, at.right, size.height);
+        final buttons = find.descendant(of: find.byType(ChapterBrowse), matching: find.byWidgetPredicate((w) => w is ButtonStyleButton || w is IconButton || w is SectionRow));
+        expect(buttons, findsWidgets);
+        for (final b in buttons.evaluate()) {
+          expect(t.getRect(find.byWidget(b.widget).first).overlaps(way), isFalse, reason: '${b.widget}');
+        }
+        await t.pumpWidget(const SizedBox());
+      });
+    }
+  }
+
+  testWidgets('in the reader it covers no row, and the wheel and a middle click work over it', (t) async {
+    await reader(t, 400);
+    final c = t.getCenter(handle());
+    for (final b in find.descendant(of: find.byType(ChapterBrowse), matching: find.byType(SectionRow)).evaluate()) {
+      expect(t.getRect(find.byWidget(b.widget).first).right, lessThanOrEqualTo(t.getRect(handle()).left));
+    }
+    final was = pageOf(t).pixels, mouse = TestPointer(1, PointerDeviceKind.mouse);
+    await t.sendEventToBinding(mouse.hover(c));
+    await t.sendEventToBinding(mouse.scroll(const Offset(0, 120)));
+    await t.pumpAndSettle();
+    expect(pageOf(t).pixels, greaterThan(was));
+    await t.tapAt(c, kind: PointerDeviceKind.mouse, buttons: kMiddleMouseButton);
+    await t.pump();
+    expect(find.byIcon(Icons.unfold_more), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
