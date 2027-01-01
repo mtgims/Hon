@@ -12,6 +12,7 @@ import '../core/change.dart';
 import '../core/cover_colors.dart' show CoverPixels;
 import '../core/images.dart';
 import '../core/local_pages.dart';
+import '../core/plain_picture.dart';
 import '../core/work.dart' show Pool, Retry, SharedStop, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';
@@ -498,10 +499,12 @@ class _NoCoverState extends State<NoCover> {
 
 /// [image]'s pixels, for its colour: from a decoded copy of it at any
 /// size, else decoded for this. Null when it can't be had. Read from the decoded picture itself:
-/// one drawn smaller first came back with an earlier picture's pixels on some phones' Vulkan.
+/// one drawn first came back with an earlier picture's pixels on some phones' Vulkan. Covers
+/// shown there are drawn ones ([plainCovers]), so it's decoded again.
 Future<CoverPixels?> coverPixels(ImageProvider image) async {
-  final small = image is BoxImage ? image : BoxImage(image, width: 128, height: 128, fit: BoxFit.contain);
-  final stream = (small.decodedElsewhere() ?? small).resolve(ImageConfiguration.empty);
+  BoxImage small({bool read = false}) => BoxImage(image is BoxImage ? image.image : image, width: 128, height: 128, fit: BoxFit.contain, read: read);
+  final from = plainCovers ? small(read: true) : image is BoxImage ? image : small();
+  final stream = ((plainCovers ? null : from.decodedElsewhere()) ?? from).resolve(ImageConfiguration.empty);
   final done = Completer<ui.Image?>();
   final listener = ImageStreamListener((info, _) {
     if (!done.isCompleted) done.complete(info.image.clone());
@@ -548,6 +551,10 @@ class _CoverCompleter extends OneFrameImageStreamCompleter {
 /// strips and draws "Original size" by them. The oldest go past a few thousand.
 final fileSizes = <ImageProvider, Size>{};
 
+/// Whether covers go through [withoutSmaller].
+@visibleForTesting
+var plainCovers = Platform.isAndroid;
+
 /// Decodes at the size [fit] draws it in a [width]×[height] box (physical pixels), never larger
 /// than the file. Sizing by width alone left wide covers a few pixels tall, then blown up.
 class BoxImage extends ImageProvider<BoxImageKey> {
@@ -563,10 +570,13 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 
   /// Decoded with no more pixels than [_lightest], if that's fewer.
   final bool light;
-  const BoxImage(this.image, {required this.width, required this.height, required this.fit, this.page = false, this.pieces = false, this.light = false});
 
-  /// Phones' graphics memory comes in blocks several pictures share: one of up to 256×384 takes
-  /// half as much as the next larger.
+  /// For its pixels to be read, so never one [withoutSmaller] drew.
+  final bool read;
+  const BoxImage(this.image, {required this.width, required this.height, required this.fit, this.page = false, this.pieces = false, this.light = false, this.read = false});
+
+  /// Less than half the pixels a phone draws a cover with: fine while it moves, but the thin lines of
+  /// black-and-white ones break up.
   static const _lightest = 256 * 384;
 
   BoxImage asLight() => BoxImage(image, width: width, height: height, fit: fit, page: page, pieces: pieces, light: true);
@@ -596,9 +606,9 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 
   @override
   bool operator ==(Object other) =>
-      other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces && other.light == light;
+      other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces && other.light == light && other.read == read;
   @override
-  int get hashCode => Object.hash(image, width, height, fit, page, pieces, light);
+  int get hashCode => Object.hash(image, width, height, fit, page, pieces, light, read);
 
   @override
   Future<BoxImageKey> obtainKey(ImageConfiguration c) {
@@ -606,9 +616,9 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     if (inner is SynchronousFuture<Object>) {
       late Object k;
       inner.then((v) => k = v);
-      return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page, pieces: pieces, light: light));
+      return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page, pieces: pieces, light: light, read: read));
     }
-    return inner.then((k) => BoxImageKey(k, width, height, fit, page: page, pieces: pieces, light: light));
+    return inner.then((k) => BoxImageKey(k, width, height, fit, page: page, pieces: pieces, light: light, read: read));
   }
 
   @override
@@ -664,8 +674,13 @@ class BoxImage extends ImageProvider<BoxImageKey> {
       return _size(w, h, light: light);
     }
 
-    Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) async =>
-        (pieces ? await decodeInPieces(buffer, size) : null) ?? await decode(buffer, getTargetSize: page ? size : await inShape(buffer, size));
+    Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) async {
+      final inPieces = pieces ? await decodeInPieces(buffer, size) : null;
+      if (inPieces != null) return inPieces;
+      final codec = await decode(buffer, getTargetSize: page ? size : await inShape(buffer, size));
+      return plainCovers && !page && !read ? withoutSmaller(codec) : codec;
+    }
+
     if (image case final AppImage a) return a.loadAs(key, sized);
     // Flutter reads the file where its bytes aren't seen.
     if (image case FileImage(:final file)) {
@@ -712,13 +727,13 @@ class BoxImageKey implements ImageShelf {
   final BoxFit fit;
   @override
   final bool page;
-  final bool pieces, light;
-  const BoxImageKey(this.inner, this.width, this.height, this.fit, {this.page = false, this.pieces = false, this.light = false});
+  final bool pieces, light, read;
+  const BoxImageKey(this.inner, this.width, this.height, this.fit, {this.page = false, this.pieces = false, this.light = false, this.read = false});
   @override
   bool operator ==(Object other) =>
-      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces && other.light == light;
+      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces && other.light == light && other.read == read;
   @override
-  int get hashCode => Object.hash(inner, width, height, fit, page, pieces, light);
+  int get hashCode => Object.hash(inner, width, height, fit, page, pieces, light, read);
 }
 
 /// [undo] or [action] adds a button.
