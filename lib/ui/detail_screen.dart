@@ -251,8 +251,8 @@ class _DetailScreenState extends State<DetailScreen> {
     final local = it == null ? null : _local;
     final ImageProvider? art = local != null ? pageImage(local) : it == null && g.thumb.isNotEmpty ? AppImage.url(g.thumb, source: g.source) : null;
     if (_colorKey.isEmpty) {
-      final keys = [coverKey(g, it), g.thumb];
-      _colorKey = keys.firstWhere((k) => k.isNotEmpty && app.coverColors.known(k).$1, orElse: () => keys.first);
+      final keys = [coverKey(g, it), if (g.thumb.isNotEmpty) g.thumb], colors = app.coverColors;
+      _colorKey = keys.firstWhere((k) => colors.known(k).$1, orElse: () => keys.firstWhere(colors.onItsWay, orElse: () => keys.first));
     }
     // The card's smaller cover, already loaded, shows until the full one arrives.
     final small = widget.gallery.thumb;

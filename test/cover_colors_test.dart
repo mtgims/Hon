@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -91,5 +92,52 @@ void main() {
     colors.soon('a', red('a'));
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(asked, ['a', 'c'], reason: 'known already');
+  });
+
+  Future<CoverPixels?> Function() all(List<String> asked, String as, (int, int, int) color) => () async {
+        asked.add(as);
+        return (rgba: ByteData.sublistView(pixels([(10, color)])), width: 5, height: 2);
+      };
+
+  test('a page opened before the list rested has its colour at once, from the list', () async {
+    final colors = CoverColors(rest: const Duration(hours: 1)), asked = <String>[];
+    colors.soon('a', all(asked, 'a', (200, 30, 40)));
+    final gone = colors.soon('b', all(asked, 'b', (200, 30, 40)));
+    expect(await colors.now('b'), 0xFFC81E28);
+    expect(asked, ['b']);
+    expect(colors.now('c'), isNull);
+    gone();
+    colors.soon('a', all(asked, 'a', (200, 30, 40)))();
+  });
+
+  test("colours are there after a restart; a saved title's is looked at again, as its file may have changed", () async {
+    final dir = Directory.systemTemp.createTempSync('colors');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/cache/colors.json'), asked = <String>[];
+    final first = CoverColors(file: file);
+    await first.of('https://a', all(asked, 'site', (200, 30, 40)));
+    await first.of('local:b', all(asked, 'file', (200, 30, 40)));
+    await first.of('https://grey', all(asked, 'grey', (128, 128, 128)));
+    await first.flush();
+
+    final next = CoverColors(file: file, rest: const Duration(milliseconds: 10));
+    await next.loaded;
+    expect([for (final k in ['https://a', 'local:b', 'https://grey', 'https://new']) next.known(k)], [(true, 0xFFC81E28), (true, 0xFFC81E28), (true, null), (false, null)]);
+    asked.clear();
+    next.soon('https://a', all(asked, 'site', (30, 40, 200)));
+    next.soon('local:b', all(asked, 'file', (30, 40, 200)));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(asked, ['file']);
+    expect(next.known('local:b'), (true, 0xFF1E28C8));
+    await next.flush();
+  });
+
+  test('a damaged file is no file', () async {
+    final dir = Directory.systemTemp.createTempSync('colors');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/colors.json')..writeAsStringSync('{"a": 1');
+    final colors = CoverColors(file: file);
+    await colors.loaded;
+    expect(colors.known('a'), (false, null));
   });
 }

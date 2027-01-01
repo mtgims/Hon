@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -91,8 +93,19 @@ Future<int?> _seedOf(CoverPixels c) => Isolate.run(() => coverSeed(spread(c.rgba
 /// colours from the first frame. Lists ask for it [soon], while they show the cover: a page that
 /// asks only once it's open is drawn in the theme's accent first.
 class CoverColors {
-  CoverColors({this.keep = 4000, this.rest = const Duration(milliseconds: 500)});
+  CoverColors({this.file, this.keep = 4000, this.rest = const Duration(milliseconds: 500)}) {
+    if (file != null) loaded = _load();
+  }
   final int keep;
+
+  /// Where they're kept between runs, in the cache: all of it can be worked out again.
+  final File? file;
+  Future<void> loaded = Future.value();
+  Timer? _saving;
+  Future<void> _written = Future.value();
+
+  /// Covers from the library's files, known from another run: the file may have changed since.
+  final _old = <String>{};
 
   /// How long no other cover came on screen before [soon]'s are worked out: never between two
   /// swipes, as reading a picture back takes the thread that draws.
@@ -103,19 +116,60 @@ class CoverColors {
   Timer? _resting;
   var _working = false;
 
+  Future<void> _load() async {
+    try {
+      final all = jsonDecode(await file!.readAsString());
+      if (all is! Map) return;
+      for (final MapEntry(:key, :value) in all.entries) {
+        if (key is! String || value is! int? || _seeds.containsKey(key)) continue;
+        _seeds[key] = value;
+        if (key.startsWith('local:')) _old.add(key);
+      }
+    } on FileSystemException {
+      // None kept yet, or the cache was emptied.
+    } on FormatException {
+      // Worked out again.
+    }
+  }
+
+  void _save() {
+    if (file == null) return;
+    _saving ??= Timer(const Duration(seconds: 2), () => unawaited(flush()));
+  }
+
+  /// Writes what isn't on disk yet.
+  Future<void> flush() {
+    if (_saving == null) return _written;
+    _saving!.cancel();
+    _saving = null;
+    return _written = _written.then((_) async {
+      final part = File('${file!.path}.part');
+      try {
+        await loaded;
+        await file!.parent.create(recursive: true);
+        await part.writeAsString(jsonEncode(_seeds));
+        await part.rename(file!.path);
+      } on FileSystemException {
+        // A cache: what isn't kept is worked out again.
+      }
+    });
+  }
+
   /// Whether [key]'s colour is known, and which (null: none, the theme's).
   (bool, int?) known(String key) => _seeds.containsKey(key) ? (true, _seeds[key]) : (false, null);
 
   /// [key]'s colour, from the pixels [pixels] gives (null when the picture couldn't be had).
   Future<int?> of(String key, Future<CoverPixels?> Function() pixels) {
-    if (_seeds.containsKey(key)) return Future.value(_seeds[key]);
+    if (_seeds.containsKey(key) && !_old.contains(key)) return Future.value(_seeds[key]);
     return _asked[key] ??= () async {
       try {
         final px = await pixels();
         // A picture that couldn't be had is asked for again next time.
         if (px == null) return null;
         final seed = await _seedOf(px);
+        _old.remove(key);
         _seeds[key] = seed;
+        _save();
         if (_seeds.length > keep) _seeds.remove(_seeds.keys.first);
         return seed;
       } finally {
@@ -124,10 +178,21 @@ class CoverColors {
     }();
   }
 
+  /// Whether a list shows [key]'s cover, or its colour is being worked out.
+  bool onItsWay(String key) => _asked.containsKey(key) || _soon.any((j) => j.$1 == key);
+
+  /// [of] at once, for a page just opened from a list that asked for it [soon]: the list has the
+  /// picture already. Null when none did.
+  Future<int?>? now(String key) {
+    if (_asked[key] case final going?) return going;
+    final at = _soon.indexWhere((j) => j.$1 == key);
+    return at < 0 ? null : of(key, _soon.removeAt(at).$2);
+  }
+
   /// [of] ahead of its page, one cover at a time. Gives how to take it back, once the cover is
   /// off the screen.
   void Function() soon(String key, Future<CoverPixels?> Function() pixels) {
-    if (_seeds.containsKey(key)) return () {};
+    if (_seeds.containsKey(key) && !_old.contains(key)) return () {};
     final job = (key, pixels);
     _soon.add(job);
     _wait();

@@ -210,7 +210,7 @@ class App {
   final covers = Pool(3, newestFirst: true);
 
   /// Each cover's colour, for title pages that take theirs from it.
-  final coverColors = CoverColors();
+  late final coverColors = CoverColors(file: persist && cacheDir.isNotEmpty ? File(p.join(cacheDir, 'cover-colors.json')) : null);
 
   late final Catalogue catalogue = testCatalogue?.call(net) ?? MangaBaka(netFetch(net), cache: catalogueCache);
 
@@ -410,6 +410,8 @@ class App {
         dir: persist ? Directory(p.join(data, 'before-restore')) : null, version: () => a.updates.current);
     a.catalogueCovers = CatalogueCovers(() => a.catalogue, images, shelf, settings, a.largeCovers, jf('covers.json'));
     await a.catalogueCovers.load();
+    // Read while the rest starts.
+    a.coverColors;
     a.sync = DeviceSync(shelf: shelf, history: history, settings: settings, secrets: sec, net: net, backups: a.backups, file: jf('sync.json'), extensions: SyncedExtensionsOf(extensions, settings));
     history.onCleared = () => unawaited(a.backups.forgetHistory().then((_) {}, onError: (Object _) {}));
     if (bringIn) {
@@ -626,6 +628,7 @@ class App {
         // In f.error.
       }
     }
+    await coverColors.flush();
     await library.indexed;
   }
 

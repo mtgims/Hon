@@ -1048,8 +1048,15 @@ class _CoverThemeState extends State<CoverTheme> {
       return;
     }
     final image = c.$2;
-    if (image == null) return;
-    app.coverColors.of(c.$1, () => coverPixels(image)).then((s) {
+    Future<int?> own() async => image == null ? null : app.coverColors.of(c.$1, () => coverPixels(image));
+    Future<int?> find() async {
+      final fromList = app.coverColors.now(c.$1);
+      if (fromList == null) return own();
+      final seed = await fromList;
+      return app.coverColors.known(c.$1).$1 ? seed : own();
+    }
+
+    find().then((s) {
       if (mounted && widget.colors?.$1 == c.$1 && s != _seed) setState(() => _seed = s);
     });
   }

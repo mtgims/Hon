@@ -154,6 +154,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - On Linux, a site's browser check out of sight is done about ten seconds sooner.
 - A site whose browser check wants a person is no longer tried out of sight on every search. Hon says so at once, and tries again after half an hour or once you've passed it.
 - After an extension is fixed, chapters you opened before show the right pages too, and downloading them no longer saves the wrong ones.
+- A title's page has its cover's colors as it opens: also right after Hon starts, or when it's opened while its list still scrolled.
 - In continuous reading, pages you already read are there at once when you scroll back, and long ones no longer load again when you scroll fast.
 - A very quick flick turns the page.
 - Until you've searched something, Search starts with all sources, not the first one in the list.

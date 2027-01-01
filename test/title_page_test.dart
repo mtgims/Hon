@@ -99,6 +99,26 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  for (final key in ['local:/books/moon', 'small']) {
+    testWidgets("a saved title opened before its list rested takes the accent from the list's cover ($key)", (t) async {
+      await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+      app.sources['ch'] = _Site();
+      // Never at rest, and the saved cover can't be read.
+      final gone = app.coverColors.soon(key, () async => rgba(200, 30, 40));
+      await t.pumpWidget(MaterialApp(home: DetailScreen(title('small'), item: LibraryItem(title('small'), '/books/moon', DateTime(2026)))));
+      await t.runAsync(() async {
+        for (var i = 0; !app.coverColors.known(key).$1 && i < 200; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      });
+      await t.pump();
+      expect(isRed(Theme.of(t.element(find.text('About').first)).colorScheme.primary), isTrue);
+      gone();
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets("a saved title's page has the accent from its first frame, before its files are looked at", (t) async {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     await t.runAsync(() => app.coverColors.of('local:/books/moon', () async => rgba(200, 30, 40)));
