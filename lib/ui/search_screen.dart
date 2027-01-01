@@ -37,13 +37,14 @@ String searchHint(String source) => switch (source) {
       _ => tr('Search {site}', {'site': app.sources[source]?.name ?? ''}),
     };
 
-/// The default if set, else the last one searched, else the first. May be [allSources]; empty
-/// when nothing is installed.
+/// The default if set, else the last one searched, else all of them. [allSources] only with more
+/// than one; empty when nothing is installed.
 String get searchTarget {
   bool ok(String? x) => x != null && (app.sources.containsKey(x) || x == allSources && app.sources.length > 1);
   final d = app.settings.s('search.source');
   if (ok(d)) return d;
   if (ok(lastSource)) return lastSource!;
+  if (ok(allSources)) return allSources;
   return app.sources.keys.firstOrNull ?? '';
 }
 

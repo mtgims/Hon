@@ -1399,7 +1399,7 @@ void main() {
     nav.go('search');
     await t.pumpWidget(const ReaderApp());
     await t.pump();
-    expect(newSearch('x').source, 'first');
+    expect(newSearch('x').source, allSources, reason: 'nothing searched yet');
     // One menu for the sources, however many there are.
     await t.tap(find.byTooltip('Site'));
     await t.pumpAndSettle();
@@ -1438,7 +1438,9 @@ void main() {
     await t.pump(const Duration(seconds: 2));
     expect(asked.length, 5, reason: "no search while auto is off");
     lastSource = null;
-    expect(newSearch('x').source, 'first');
+    expect(newSearch('x').source, allSources);
+    app.sources.remove('first');
+    expect(newSearch('x').source, 'test', reason: 'the only one');
     await t.pumpWidget(const SizedBox());
   });
 

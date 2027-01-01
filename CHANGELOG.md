@@ -149,6 +149,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 
 ### Fixed
 - A very quick flick turns the page.
+- Until you've searched something, Search starts with all sources, not the first one in the list.
 - A very tall page used as a cover is no longer squashed.
 - The bar at the bottom no longer shakes as it comes back at the end of a page.
 - “Use it empty”, for a library whose folder is gone, could leave the library empty and still “Not connected”.
