@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math' show max;
+import 'dart:math' show max, sqrt;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -12,7 +12,7 @@ import '../core/change.dart';
 import '../core/cover_colors.dart' show CoverPixels;
 import '../core/images.dart';
 import '../core/local_pages.dart';
-import '../core/work.dart' show Retry, SharedStop, Stop, Stopped;
+import '../core/work.dart' show Pool, Retry, SharedStop, Stop, Stopped;
 import '../core/l10n.dart';
 import '../sources/source.dart';
 import 'kit/kit.dart';
@@ -297,10 +297,119 @@ class CoverImage extends StatefulWidget {
   State<CoverImage> createState() => _CoverImageState();
 }
 
+/// Whether covers that come in while their page scrolls are decoded light ([BoxImage.light]), and
+/// again in full once it rests, those in sight. Android's graphics memory is the phone's own, and
+/// off screen nobody sees the difference.
+@visibleForTesting
+var lightCovers = Platform.isAndroid;
+
+/// Light covers whose page came to rest, sharpened a few at a time once it has for a moment.
+final _toSharpen = <_CoverImageState>{};
+final _sharpening = Pool(2);
+Timer? _sharpenSoon;
+
 class _CoverImageState extends State<CoverImage> {
   ImageProvider? _drawn, _told;
   String? _colored;
   void Function()? _giveUp;
+
+  /// What's shown: the cover, or its light version.
+  late ImageProvider _image;
+  var _chosen = false, _shown = false;
+  var _pages = const <ScrollPosition>[];
+  void Function()? _leave;
+
+  bool get _moving => _pages.any((p) => p.isScrollingNotifier.value);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (lightCovers) {
+      _unwatch();
+      _pages = [for (var s = Scrollable.maybeOf(context); s != null; s = Scrollable.maybeOf(s.context)) s.position];
+      for (final p in _pages) {
+        p.isScrollingNotifier.addListener(_scrolled);
+      }
+    }
+    if (!_chosen) _choose();
+  }
+
+  @override
+  void didUpdateWidget(CoverImage old) {
+    super.didUpdateWidget(old);
+    if (old.image != widget.image) _choose();
+  }
+
+  void _unwatch() {
+    for (final p in _pages) {
+      p.isScrollingNotifier.removeListener(_scrolled);
+    }
+  }
+
+  void _choose() {
+    _chosen = true;
+    _leave?.call();
+    final cover = widget.image;
+    _image = lightCovers && cover is BoxImage && _moving ? cover.asLight() : cover;
+  }
+
+  void _scrolled() {
+    if (_moving) {
+      _leave?.call();
+      _wait(false);
+    } else if (_image != widget.image) {
+      _wait(true);
+    }
+  }
+
+  void _wait(bool on) {
+    if (on ? !_toSharpen.add(this) : !_toSharpen.remove(this)) return;
+    _sharpenSoon?.cancel();
+    if (_toSharpen.isEmpty) return;
+    _sharpenSoon = Timer(const Duration(milliseconds: 200), () {
+      final all = [..._toSharpen];
+      _toSharpen.clear();
+      for (final c in all) {
+        unawaited(_sharpening.run(c._sharpen));
+      }
+    });
+  }
+
+  bool get _inSight {
+    final box = context.findRenderObject();
+    if (!_shown || box is! RenderBox || !box.hasSize) return false;
+    return (box.localToGlobal(Offset.zero) & box.size).overlaps(Offset.zero & MediaQuery.sizeOf(context));
+  }
+
+  /// Decodes the cover in full and shows it in the light one's place. It's kept only while it's on
+  /// screen: the light one is what the image cache holds.
+  Future<void> _sharpen() async {
+    final full = widget.image, light = _image;
+    if (!mounted || _moving || light == full || light is! BoxImage || !light.isSmaller || !_inSight) return;
+    final done = Completer<void>(), stream = full.resolve(createLocalImageConfiguration(context));
+    late final ImageStreamListener listener;
+    void leave() {
+      if (done.isCompleted) return;
+      _leave = null;
+      done.complete();
+      stream.removeListener(listener);
+    }
+
+    listener = ImageStreamListener((info, _) {
+      info.dispose();
+      if (done.isCompleted) return;
+      setState(() => _image = full);
+      _leave = null;
+      done.complete();
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        stream.removeListener(listener);
+        PaintingBinding.instance.imageCache.evict(await full.obtainKey(ImageConfiguration.empty), includeLive: false);
+      });
+    }, onError: (_, _) => leave());
+    _leave = leave;
+    stream.addListener(listener);
+    await done.future;
+  }
 
   void _settled() {
     if (_told == widget.image) return;
@@ -313,24 +422,29 @@ class _CoverImageState extends State<CoverImage> {
     if (key == null || key.isEmpty || key == _colored || !app.settings.b('detail.coverColors')) return;
     _giveUp?.call();
     _colored = key;
-    final image = widget.image;
+    final image = _image;
     _giveUp = app.coverColors.soon(key, () => coverPixels(image));
   }
 
   @override
   void dispose() {
     _giveUp?.call();
+    _leave?.call();
+    _unwatch();
+    _wait(false);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final shown = TickerMode.valuesOf(context).enabled;
+    final shown = TickerMode.valuesOf(context).enabled, back = shown && !_shown;
+    _shown = shown;
+    if (back && !_moving && _image != widget.image) _wait(true);
     if (!shown && _drawn != widget.image) {
       const empty = SizedBox.expand();
       return widget.frameBuilder?.call(context, empty, null, false) ?? empty;
     }
-    final image = widget.image;
+    final cover = widget.image, image = _image;
     return Image(
       image: image,
       fit: widget.fit,
@@ -339,7 +453,7 @@ class _CoverImageState extends State<CoverImage> {
       errorBuilder: widget.errorBuilder,
       frameBuilder: (context, child, frame, sync) {
         if (frame != null || sync) {
-          _drawn = image;
+          _drawn = cover;
           _color();
           _settled();
         } else if (image is BoxImage) {
@@ -446,7 +560,32 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 
   /// One too tall for the graphics chip comes as a [PiecedImage], for [PagePicture] to draw.
   final bool pieces;
-  const BoxImage(this.image, {required this.width, required this.height, required this.fit, this.page = false, this.pieces = false});
+
+  /// Decoded with no more pixels than [_lightest], if that's fewer.
+  final bool light;
+  const BoxImage(this.image, {required this.width, required this.height, required this.fit, this.page = false, this.pieces = false, this.light = false});
+
+  /// Phones' graphics memory comes in blocks several pictures share: one of up to 256×384 takes
+  /// half as much as the next larger.
+  static const _lightest = 256 * 384;
+
+  BoxImage asLight() => BoxImage(image, width: width, height: height, fit: fit, page: page, pieces: pieces, light: true);
+
+  /// Whether the light one has fewer pixels, as far as its file's size is known.
+  bool get isSmaller {
+    final file = fileSizes[image];
+    if (!light || file == null) return light;
+    final w = file.width.toInt(), h = file.height.toInt();
+    return _size(w, h, light: true).width != _size(w, h, light: false).width;
+  }
+
+  ui.TargetImageSize _size(int w, int h, {required bool light}) {
+    final sx = width / w, sy = height / h;
+    final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy), most = light ? sqrt(_lightest / (w * h)) : 1;
+    if (light && most < 1 && most < s) return ui.TargetImageSize(width: (w * most).floor().clamp(1, w), height: (h * most).floor().clamp(1, h));
+    if (s >= 1) return const ui.TargetImageSize();
+    return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
+  }
 
   /// Rounded up so resizing a window or grid doesn't decode again for every pixel.
   factory BoxImage.of(BuildContext c, ImageProvider image, Size box, BoxFit fit) {
@@ -457,9 +596,9 @@ class BoxImage extends ImageProvider<BoxImageKey> {
 
   @override
   bool operator ==(Object other) =>
-      other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces;
+      other is BoxImage && other.image == image && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces && other.light == light;
   @override
-  int get hashCode => Object.hash(image, width, height, fit, page, pieces);
+  int get hashCode => Object.hash(image, width, height, fit, page, pieces, light);
 
   @override
   Future<BoxImageKey> obtainKey(ImageConfiguration c) {
@@ -467,9 +606,9 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     if (inner is SynchronousFuture<Object>) {
       late Object k;
       inner.then((v) => k = v);
-      return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page, pieces: pieces));
+      return SynchronousFuture(BoxImageKey(k, width, height, fit, page: page, pieces: pieces, light: light));
     }
-    return inner.then((k) => BoxImageKey(k, width, height, fit, page: page, pieces: pieces));
+    return inner.then((k) => BoxImageKey(k, width, height, fit, page: page, pieces: pieces, light: light));
   }
 
   @override
@@ -522,10 +661,7 @@ class BoxImage extends ImageProvider<BoxImageKey> {
     ui.TargetImageSize size(int w, int h) {
       fileSizes[image] = Size(w.toDouble(), h.toDouble());
       if (fileSizes.length > 4000) fileSizes.remove(fileSizes.keys.first);
-      final sx = width / w, sy = height / h;
-      final s = fit == BoxFit.cover ? (sx > sy ? sx : sy) : (sx < sy ? sx : sy);
-      if (s >= 1) return ui.TargetImageSize();
-      return ui.TargetImageSize(width: (w * s).ceil().clamp(1, w), height: (h * s).ceil().clamp(1, h));
+      return _size(w, h, light: light);
     }
 
     Future<ui.Codec> sized(ui.ImmutableBuffer buffer, {ui.TargetImageSizeCallback? getTargetSize}) async =>
@@ -576,13 +712,13 @@ class BoxImageKey implements ImageShelf {
   final BoxFit fit;
   @override
   final bool page;
-  final bool pieces;
-  const BoxImageKey(this.inner, this.width, this.height, this.fit, {this.page = false, this.pieces = false});
+  final bool pieces, light;
+  const BoxImageKey(this.inner, this.width, this.height, this.fit, {this.page = false, this.pieces = false, this.light = false});
   @override
   bool operator ==(Object other) =>
-      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces;
+      other is BoxImageKey && other.inner == inner && other.width == width && other.height == height && other.fit == fit && other.page == page && other.pieces == pieces && other.light == light;
   @override
-  int get hashCode => Object.hash(inner, width, height, fit, page, pieces);
+  int get hashCode => Object.hash(inner, width, height, fit, page, pieces, light);
 }
 
 /// [undo] or [action] adds a button.

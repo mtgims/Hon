@@ -17,6 +17,7 @@ How to write an entry (the app and the tests read this file, so keep the shape):
     ### Internal    only matters to developers (hidden in the app unless the user turns it on;
                     Hon's own addition to Keep a Changelog's six)
 
+- On Android, covers that come in while a page scrolls are decoded at 256×384 at most (`BoxImage.light`), which takes half the graphics memory, and those in sight are decoded in full once it rests (`CoverImage`).
 - One "- " line per change, for someone who reads comics and has never seen the code. Say what
   they can do now, or what no longer gets in their way, in everyday words. No file names, numbers
   of milliseconds, or words like cache, isolate, parse or thread: those go under Internal.
