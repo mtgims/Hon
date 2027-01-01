@@ -1,6 +1,8 @@
 package io.reader.hon
 
 import android.content.Context
+import android.os.Build
+import android.provider.Settings
 import io.flutter.FlutterInjector
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -40,6 +42,8 @@ object HonEngine {
                     "schedule" -> ChapterCheck.schedule(app, call.arguments as Int)
                     "watchNetwork" -> Network.watch(app) { channel.invokeMethod("metered", it) }
                     "extensionHome" -> startExtensions()
+                    "deviceName" -> return@setMethodCallHandler result.success(
+                        Settings.Global.getString(app.contentResolver, "device_name") ?: Build.MODEL)
                     "ready" -> {
                         ready = true
                         waiting.toList().forEach { it() }

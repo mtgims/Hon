@@ -193,6 +193,18 @@ void main() {
     expect(File('lib/main.dart').readAsStringSync(), contains('extensionHome: openExtensionHome,'));
   });
 
+  test('what Hon asks Android as it starts is answered without a window too, as in a scheduled check', () {
+    final dart = File('lib/platform/channels.dart').readAsStringSync();
+    final engine = File('android/app/src/main/kotlin/io/reader/hon/HonEngine.kt').readAsStringSync();
+    final asked = {
+      for (final m in RegExp(r"_channel\.invokeMethod(?:<[^(]*>)?\('(\w+)'").allMatches(dart)) m[1]!,
+    };
+    expect(asked, containsAll(['schedule', 'ready', 'deviceName']));
+    expect([for (final name in asked) if (!engine.contains('"$name" ->')) name], isEmpty);
+    // Android's question about notices opens over the window.
+    expect([for (final m in RegExp(r"MethodChannel\('hon/window'\)\.invokeMethod(?:<[^(]*>)?\('(\w+)'").allMatches(dart)) m[1]], ['allowNotices']);
+  });
+
   test('an isolate that uses timers and lives on always has one waiting', () {
     // These use none.
     const none = {'lib/core/db.dart', 'lib/core/versions.dart', 'lib/core/folder_walk.dart', 'lib/core/local_works.dart'};

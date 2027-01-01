@@ -53,8 +53,6 @@ class MainActivity : FlutterActivity() {
         MethodChannel(messenger, "hon/window")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "deviceName" -> result.success(
-                        android.provider.Settings.Global.getString(contentResolver, "device_name") ?: Build.MODEL)
                     "keepAwake" -> {
                         val flag = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
                         if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
