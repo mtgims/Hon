@@ -38,6 +38,19 @@ double widestWord(BuildContext context, String text, TextStyle? style, {TextScal
     // the ones after a hyphen or a slash.
     measureText(context, text.replaceAllMapped(_joined, (m) => '${m[0]} '), style, textScaler: textScaler).word;
 
+/// The narrowest [text] can be laid out on [lines] lines without breaking a word.
+double _narrowest(BuildContext context, String text, TextStyle? style, int lines) {
+  bool fits(double width) => !measureText(context, text, style, maxLines: lines, maxWidth: width).cut;
+  var least = widestWord(context, text, style);
+  if (fits(least)) return least;
+  var most = measureText(context, text, style).width.ceilToDouble();
+  while (most - least > 1) {
+    final width = (least + most) / 2;
+    fits(width) ? most = width : least = width;
+  }
+  return most;
+}
+
 final _joined = RegExp(r'(?<=\p{L})[-–—/](?=\p{L})', unicode: true);
 
 /// The least a title's text is scaled by for a word to fit: to 0.7 of its size without the screen's
@@ -89,7 +102,8 @@ class _Shrunk extends TextScaler {
 }
 
 /// A label in one of a row's equal slots (a strip of buttons, a menu's tiles): drawn smaller when a
-/// word of it wouldn't fit the slot, so no word breaks.
+/// word of it wouldn't fit the slot, so no word breaks, or all of it on its lines. One of a single
+/// line is cut at its end instead.
 class SlotLabel extends StatelessWidget {
   const SlotLabel(this.text, {super.key, this.style, this.maxLines = 2, this.textAlign = TextAlign.center});
   final String text;
@@ -99,7 +113,7 @@ class SlotLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => _Shrink(
-      need: widestWord(context, text, style),
+      need: maxLines == 1 ? widestWord(context, text, style) : _narrowest(context, text, style, maxLines),
       child: Text(text, style: style, maxLines: maxLines, textAlign: textAlign, overflow: TextOverflow.ellipsis));
 }
 
