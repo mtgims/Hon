@@ -159,9 +159,13 @@ void main() {
     await t.drag(find.byType(DetailScreen), const Offset(0, -900));
     await t.pumpAndSettle();
     expect(hint().hitTestable(), findsOneWidget);
+    // The marks along the button make room for it.
+    double marks() => t.widget<AnimatedOpacity>(find.descendant(of: button(), matching: find.byType(AnimatedOpacity))).opacity;
+    expect(marks(), 0);
     await t.pump(const Duration(milliseconds: 4100));
     await t.pumpAndSettle();
     expect(hint(), findsNothing);
+    expect(marks(), 1);
     expect(app.settings.browseHints, 1);
     await t.drag(find.byType(DetailScreen), const Offset(0, -300));
     await t.pumpAndSettle();

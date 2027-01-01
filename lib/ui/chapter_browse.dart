@@ -676,9 +676,14 @@ class TurnsChapters extends StatelessWidget {
                   bottom: 0,
                   height: 6,
                   child: IgnorePointer(
-                    child: AnimatedOpacity(
-                      opacity: ready ? 1 : 0,
-                      duration: Motion.of(Motion.medium),
+                    child: ValueListenableBuilder(
+                      valueListenable: link._says,
+                      builder: (context, _, marks) => AnimatedOpacity(
+                        // The hint's second line reaches down to them with large text.
+                        opacity: ready && !(link._browse?._hint?.isActive ?? false) ? 1 : 0,
+                        duration: Motion.of(Motion.medium),
+                        child: marks,
+                      ),
                       child: RepaintBoundary(child: CustomPaint(painter: _ButtonMarks(link._moved, Theme.of(context).colorScheme.onPrimary))),
                     ),
                   ),
@@ -700,7 +705,7 @@ class TurnedLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
         valueListenable: link._says,
-        builder: (context, says, own) => says == null ? own! : Text(says, maxLines: 2, overflow: TextOverflow.ellipsis),
+        builder: (context, says, own) => says == null ? own! : SlotLabel(says, textAlign: TextAlign.start),
         child: child,
       );
 }
