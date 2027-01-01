@@ -137,6 +137,17 @@ class BrowserChecks {
   /// cores, and with more at once they take several times as long and some never end.
   final _turns = Pool(2, newestFirst: true);
 
+  /// How long a site whose check asked for a person isn't tried out of sight again: it would only
+  /// ask again, at the cost of a web page and the wait for it.
+  final Duration personFor;
+  final DateTime Function() _now;
+  final _askedForPerson = <String, DateTime>{};
+
+  bool _wantsPerson(String host) {
+    final at = _askedForPerson[host];
+    return at != null && _now().difference(at) < personFor;
+  }
+
   /// The longest `host.browser.run` answer, in characters: as much as an extension may fetch.
   final int maxAnswer;
   BrowserChecks(this.pages,
@@ -145,7 +156,10 @@ class BrowserChecks {
       this.checkEvery = const Duration(milliseconds: 500),
       this.runEvery = const Duration(milliseconds: 250),
       this.answerWithin = const Duration(seconds: 15),
-      this.maxAnswer = 16 << 20});
+      this.personFor = const Duration(minutes: 30),
+      DateTime Function()? now,
+      this.maxAnswer = 16 << 20})
+      : _now = now ?? DateTime.now;
 
   HiddenPage _hidden({bool check = false, String cookie = '', String owner = '', bool plain = false}) =>
       _Answering(pages.hidden(check: check, cookie: cookie, owner: owner, plain: plain), answerWithin);
@@ -212,7 +226,8 @@ class BrowserChecks {
   Stream<PageSeen> _seen(HiddenPage page, String js, Uri? url, Duration every) => page.watch(js, url, every) ?? _asking(page, js, url, every);
 
   /// Out of sight first, then on screen if it wants a person and [openWhenNeeded]. Otherwise it
-  /// fails and the user can open it from the error, which asks with [show]. The time on screen
+  /// fails and the user can open it from the error, which asks with [show]. A site that asked for
+  /// a person isn't tried out of sight for [personFor], or until they passed it. The time on screen
   /// goes through [onScreen]. [person]: only a person passes it, so there's nothing to try first.
   Future<BrowserCheckPass?> pass(String name, Uri url, List<String> cookies,
       {required bool show, required bool openWhenNeeded, bool person = false, bool plain = false, OnScreen? onScreen}) async {
@@ -222,14 +237,19 @@ class BrowserChecks {
           '${tr("Or open the site in your browser and paste its cookies on the extension's page")}');
     }
     if (!show) {
-      var challenged = false, asked = person;
+      var challenged = false, asked = person || _wantsPerson(url.host);
       for (final (i, time) in tries.indexed) {
-        if (challenged || person) break;
+        if (challenged || asked) break;
         if (i > 0) await Future<void>.delayed(retryPause);
         try {
-          final pass = await _turns.run(
-              () => hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true, wantsPerson: () => asked = true, plain: plain),
-              apart: {url.host});
+          final pass = await _turns.run(() async {
+            // Another call for this site may have found out while this one waited its turn.
+            if (asked = _wantsPerson(url.host)) return null;
+            return hidden(url, cookies: cookies, timeout: time, sawChallenge: () => challenged = true, wantsPerson: () {
+              asked = true;
+              _askedForPerson[url.host] = _now();
+            }, plain: plain);
+          }, apart: {url.host});
           if (pass != null) return pass;
         } catch (_) {
           // Same as not passing.
@@ -241,7 +261,12 @@ class BrowserChecks {
             : tr("{host}'s browser check didn't finish. Try again, or open it to pass it yourself", {'host': url.host}));
       }
     }
-    Future<BrowserCheckPass?> shown() => pages.showCheck(name: name, url: url, cookies: cookies, plain: plain);
+    Future<BrowserCheckPass?> shown() async {
+      final pass = await pages.showCheck(name: name, url: url, cookies: cookies, plain: plain);
+      if (pass != null) _askedForPerson.remove(url.host);
+      return pass;
+    }
+
     return onScreen == null ? shown() : onScreen(shown);
   }
 

@@ -43,8 +43,8 @@ void main() {
 
     test('a check that asks for a person ends at once, with no second try', () async {
       final pages = FakeWebPages(next: ({required check, required cookie}) => FakeHiddenPage(state: 'person'));
-      final slow = BrowserChecks(pages, tries: const [Duration(seconds: 20), Duration(seconds: 20)], checkEvery: const Duration(milliseconds: 5));
       for (final cookies in [const <String>[], const ['pass']]) {
+        final slow = BrowserChecks(pages, tries: const [Duration(seconds: 20), Duration(seconds: 20)], checkEvery: const Duration(milliseconds: 5));
         pages.pages.clear();
         final took = Stopwatch()..start();
         await expectLater(slow.pass('Site', url, cookies, show: false, openWhenNeeded: false),
@@ -52,6 +52,52 @@ void main() {
         expect(took.elapsed, lessThan(const Duration(seconds: 5)));
         expect(pages.pages.single.closed, isTrue);
       }
+    });
+
+    group('a site that asked for a person', () {
+      late FakeWebPages pages;
+      late BrowserChecks all;
+      late DateTime now;
+      setUp(() {
+        now = DateTime(2027);
+        pages = FakeWebPages(
+            next: ({required check, required cookie}) => FakeHiddenPage(state: 'person'),
+            checked: (_, _) async => (cookies: <Map<String, Object?>>[], userAgent: 'Shown'));
+        all = BrowserChecks(pages, checkEvery: const Duration(milliseconds: 5), now: () => now);
+      });
+      Future<BrowserCheckPass?> ask(String host, {bool show = false, bool open = false}) =>
+          all.pass('Site', Uri.parse('https://$host/'), const [], show: show, openWhenNeeded: open);
+      final wantsPerson = throwsA(isA<StateError>().having((e) => e.message, 'message', contains('wants a person')));
+
+      test("isn't tried out of sight for 30 minutes; others are", () async {
+        await expectLater(ask('a.test'), wantsPerson);
+        now = now.add(const Duration(minutes: 29));
+        await expectLater(ask('a.test'), wantsPerson);
+        expect(pages.pages, hasLength(1));
+        await expectLater(ask('b.test'), wantsPerson);
+        expect(pages.pages, hasLength(2));
+        now = now.add(const Duration(minutes: 2));
+        await expectLater(ask('a.test'), wantsPerson);
+        expect(pages.pages, hasLength(3));
+      });
+
+      test('opens at once where checks open when needed', () async {
+        await expectLater(ask('a.test'), wantsPerson);
+        expect((await ask('a.test', open: true))?.userAgent, 'Shown');
+        expect(pages.pages, hasLength(1));
+      });
+
+      test('is tried again once they passed it', () async {
+        await expectLater(ask('a.test'), wantsPerson);
+        expect((await ask('a.test', show: true))?.userAgent, 'Shown');
+        await expectLater(ask('a.test'), wantsPerson);
+        expect(pages.pages, hasLength(2));
+      });
+
+      test('is asked once by calls made side by side', () async {
+        await Future.wait([for (var i = 0; i < 3; i++) expectLater(ask('a.test'), wantsPerson)]);
+        expect(pages.pages, hasLength(1));
+      });
     });
 
     test("without a cookie asked for, a page that loads with no challenge is a pass; a blank one isn't", () async {

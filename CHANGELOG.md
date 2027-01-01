@@ -152,6 +152,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - On Linux, Hon gives memory back once a search or a chapter is done.
 - On Linux, browser checks out of sight take about half as much memory.
 - On Linux, a site's browser check out of sight is done about ten seconds sooner.
+- A site whose browser check wants a person is no longer tried out of sight on every search. Hon says so at once, and tries again after half an hour or once you've passed it.
 - After an extension is fixed, chapters you opened before show the right pages too, and downloading them no longer saves the wrong ones.
 - In continuous reading, pages you already read are there at once when you scroll back, and long ones no longer load again when you scroll fast.
 - A very quick flick turns the page.
@@ -263,7 +264,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - In Spanish, the headings over a title's genres, authors and themes are translated.
 
 ### Internal
-- On Linux, hidden pages for browser checks load images, as `WebPages.hidden` says they do: without them Cloudflare's check waited some 10 s.
+- On Linux, hidden pages for browser checks load images, as `WebPages.hidden` says they do: without them Cloudflare's check waited some 10 s. `BrowserChecks.personFor` is how long a site that asked for a person isn't tried out of sight.
 - On Linux, glibc's mmap threshold is fixed at 256 KB and `malloc_trim` runs once Hon is quiet after work (`linux/runner/memory.cc`).
 - On Linux, web pages' JavaScript engine is told the computer has 1 GB (`JSC_forceRAMSize`), so it cleans up sooner.
 - On Android, covers are kept without the smaller versions Flutter makes of every picture (`lib/core/plain_picture.dart`), which nearly doubled the graphics memory each one took. Those that come in while a page scrolls are decoded at 256×384 at most (`BoxImage.light`), and those in sight in full once it rests (`CoverImage`).
