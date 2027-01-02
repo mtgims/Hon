@@ -133,7 +133,7 @@ void main() {
     await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
     await t.pumpWidget(page(redCover()));
     final built = t.element(find.text('Read'));
-    expect(HSVColor.fromColor(accent(t)).saturation, lessThan(.05));
+    expect(HSVColor.fromColor(accent(t)).saturation, lessThan(.15));
     await colours(t);
     expect(isRed(accent(t)), isTrue);
     expect(t.element(find.text('Read')), same(built), reason: 'the page is not built anew for it');

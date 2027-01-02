@@ -1074,10 +1074,18 @@ class _CoverThemeState extends State<CoverTheme> {
     final key = (base, seed);
     final kept = _themes[key];
     if (kept != null) return kept;
-    final s = ColorScheme.fromSeed(
-        seedColor: Color(seed ?? 0xFF808080), brightness: base.brightness, dynamicSchemeVariant: seed == null ? DynamicSchemeVariant.monochrome : DynamicSchemeVariant.vibrant);
+    final b = base.colorScheme;
+    final s = seed == null
+        ? b.copyWith(
+            primary: b.onSurfaceVariant,
+            onPrimary: b.surface,
+            primaryContainer: b.surfaceContainerHighest,
+            onPrimaryContainer: b.onSurface,
+            secondaryContainer: b.surfaceContainerHighest,
+            onSecondaryContainer: b.onSurface)
+        : ColorScheme.fromSeed(seedColor: Color(seed), brightness: base.brightness, dynamicSchemeVariant: DynamicSchemeVariant.vibrant);
     final t = base.copyWith(
-      colorScheme: base.colorScheme.copyWith(
+      colorScheme: b.copyWith(
         primary: s.primary,
         onPrimary: s.onPrimary,
         primaryContainer: s.primaryContainer,
