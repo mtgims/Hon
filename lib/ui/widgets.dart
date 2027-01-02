@@ -338,7 +338,9 @@ class _CoverImageState extends State<CoverImage> {
   @override
   void didUpdateWidget(CoverImage old) {
     super.didUpdateWidget(old);
-    if (old.image != widget.image) _choose();
+    if (old.image == widget.image) return;
+    _choose();
+    if ((widget.colorKey, _colored) case (final key?, final shown?) when widget.gaplessPlayback) app.coverColors.inPlaceOf(key, shown);
   }
 
   void _unwatch() {

@@ -294,6 +294,7 @@ void main() {
       await t.pump();
     }
     expect(from(sharp), isTrue);
+    expect(t.widgetList<CoverImage>(find.byType(CoverImage)).map((c) => c.colorKey), everyElement(g.thumb), reason: 'its page finds its colour');
 
     // Saved, with the site's small one as its cover.
     late Directory dir;

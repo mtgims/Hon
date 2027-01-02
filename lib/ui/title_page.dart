@@ -1024,10 +1024,13 @@ class CoverTheme extends StatefulWidget {
 class _CoverThemeState extends State<CoverTheme> {
   int? _seed;
 
+  /// Opened before its colour was known: drawn without one until it is, never in another first.
+  var _waiting = false;
+
   @override
   void initState() {
     super.initState();
-    _find();
+    _find(opening: true);
   }
 
   @override
@@ -1036,15 +1039,17 @@ class _CoverThemeState extends State<CoverTheme> {
     if (oldWidget.colors?.$1 != widget.colors?.$1 || oldWidget.colors?.$2 == null && widget.colors?.$2 != null) _find();
   }
 
-  void _find() {
+  void _find({bool opening = false}) {
     final c = widget.colors;
     if (c == null || c.$1.isEmpty) return;
     final (known, seed) = app.coverColors.known(c.$1);
     if (known) {
       _seed = seed;
+      _waiting = false;
       return;
     }
     final image = c.$2;
+    if (opening) _waiting = image != null || app.coverColors.onItsWay(c.$1);
     Future<int?> own() async => image == null ? null : app.coverColors.of(c.$1, () => coverPixels(image));
     Future<int?> find() async {
       final fromList = app.coverColors.now(c.$1);
@@ -1054,17 +1059,23 @@ class _CoverThemeState extends State<CoverTheme> {
     }
 
     Telemetry.span('title.color', find, {'fromList': app.coverColors.onItsWay(c.$1)}).then((s) {
-      if (mounted && widget.colors?.$1 == c.$1 && s != _seed) setState(() => _seed = s);
+      if (!mounted || widget.colors?.$1 != c.$1 || s == _seed && !_waiting) return;
+      setState(() {
+        _seed = s;
+        _waiting = false;
+      });
     });
   }
 
-  static final _themes = <(ThemeData, int), ThemeData>{};
+  static final _themes = <(ThemeData, int?), ThemeData>{};
 
-  static ThemeData _themed(ThemeData base, int seed) {
+  /// [base] around [seed], or without any accent.
+  static ThemeData _themed(ThemeData base, int? seed) {
     final key = (base, seed);
     final kept = _themes[key];
     if (kept != null) return kept;
-    final s = ColorScheme.fromSeed(seedColor: Color(seed), brightness: base.brightness, dynamicSchemeVariant: DynamicSchemeVariant.vibrant);
+    final s = ColorScheme.fromSeed(
+        seedColor: Color(seed ?? 0xFF808080), brightness: base.brightness, dynamicSchemeVariant: seed == null ? DynamicSchemeVariant.monochrome : DynamicSchemeVariant.vibrant);
     final t = base.copyWith(
       colorScheme: base.colorScheme.copyWith(
         primary: s.primary,
@@ -1084,9 +1095,9 @@ class _CoverThemeState extends State<CoverTheme> {
   Widget build(BuildContext context) => Watch(
         on: [app.settings.part('detail.coverColors')],
         builder: (context, _) {
-          final seed = _seed;
-          if (seed == null || !app.settings.b('detail.coverColors')) return widget.child;
-          return Theme(data: _themed(Theme.of(context), seed), child: widget.child);
+          final base = Theme.of(context), plain = _seed == null && !_waiting || !app.settings.b('detail.coverColors');
+          // Around the page either way: put there later, it would build the page anew.
+          return Theme(data: plain ? base : _themed(base, _seed), child: widget.child);
         },
       );
 }

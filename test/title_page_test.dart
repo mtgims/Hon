@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show SynchronousFuture;
 import 'package:flutter/gestures.dart' show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
@@ -30,12 +32,23 @@ class _Site extends ChapterSource {
   Future<Gallery> detail(Gallery g, {Stop? stop}) async => title(cover);
 }
 
+/// A cover that never comes in.
+class _Loading extends ImageProvider<_Loading> {
+  @override
+  Future<_Loading> obtainKey(ImageConfiguration configuration) => SynchronousFuture(this);
+  @override
+  ImageStreamCompleter loadImage(_Loading key, ImageDecoderCallback decode) => OneFrameImageStreamCompleter(Completer<ImageInfo>().future);
+}
+
 Gallery title(String thumb) => Gallery(source: 'ch', id: 'moon', title: 'Moon', kind: 'series', thumb: thumb, chapters: [Chapter(id: 'c1', title: 'One', number: 1, pages: 4)]);
 
 CoverPixels rgba(int r, int g, int b) =>
     (rgba: ByteData.sublistView(Uint8List.fromList([for (var i = 0; i < 100; i++) ...[r, g, b, 255]])), width: 10, height: 10);
 
-bool isRed(Color c) => HSLColor.fromColor(c).hue < 30 || HSLColor.fromColor(c).hue > 330;
+bool isRed(Color c) {
+  final HSVColor(:hue, :saturation) = HSVColor.fromColor(c);
+  return saturation > .15 && (hue < 30 || hue > 330);
+}
 
 /// A cover all one deep red.
 Uint8List redCover() => img.encodePng(img.Image(width: 40, height: 56)..clear(img.ColorRgb8(200, 30, 40)));
@@ -66,6 +79,8 @@ Future<void> colours(WidgetTester t) async {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
     await t.pump();
   }
+  // What's on a Material fades to its new colours.
+  await t.pump(const Duration(milliseconds: 300));
 }
 
 void main() {
@@ -83,7 +98,8 @@ void main() {
 
     app.settings.set('detail.coverColors', false);
     await t.pump();
-    expect(accent(t), theme);
+    await t.pump(const Duration(milliseconds: 300));
+    expect(accent(t), ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark).primary);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -96,6 +112,40 @@ void main() {
     await colours(t);
     await t.pumpWidget(page(cover));
     expect(isRed(accent(t)), isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('a page opened while its row still draws the cover before has the accent of that one', (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    Widget row(ImageProvider cover, String key) => MaterialApp(home: CoverImage(cover, colorKey: key, gaplessPlayback: true));
+    await t.pumpWidget(row(MemoryImage(redCover()), 'red'));
+    await colours(t);
+    await t.pump(app.coverColors.rest);
+    await colours(t);
+    final coming = _Loading();
+    await t.pumpWidget(row(coming, 'another source'));
+    await t.pumpWidget(MaterialApp(home: CoverTheme(colors: ('another source', coming), child: Builder(builder: (c) => Text('page', style: TextStyle(color: Theme.of(c).colorScheme.primary))))));
+    expect(isRed(t.widget<Text>(find.text('page')).style!.color!), isTrue);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a page opened before any cover is in has no accent until it has its cover's", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await t.pumpWidget(page(redCover()));
+    final built = t.element(find.text('Read'));
+    expect(HSVColor.fromColor(accent(t)).saturation, lessThan(.05));
+    await colours(t);
+    expect(isRed(accent(t)), isTrue);
+    expect(t.element(find.text('Read')), same(built), reason: 'the page is not built anew for it');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets("a page whose cover can't be had gets the theme's accent", (t) async {
+    await start(t, layout: 'touch', size: const Size(390, 844), style: 'material');
+    await t.pumpWidget(page(Uint8List.fromList([1, 2, 3])));
+    await colours(t);
+    t.takeException();
+    expect(accent(t), ColorScheme.fromSeed(seedColor: const Color(0xFF2050E0), brightness: Brightness.dark).primary);
     await t.pumpWidget(const SizedBox());
   });
 

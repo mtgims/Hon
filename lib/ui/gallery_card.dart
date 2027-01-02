@@ -466,7 +466,7 @@ class _LargeCoverState extends State<LargeCover> {
     return ListenableBuilder(
       listenable: _largeCover,
       builder: (_, _) => switch (app.catalogueCovers.of(g)) {
-        final url? => _over(sources, AppImage.url(url), meanwhile: meanwhile),
+        final url? => _over(sources, AppImage.url(url), colorKey: coverKey(g, widget.item), meanwhile: meanwhile),
         null => sources,
       },
     );

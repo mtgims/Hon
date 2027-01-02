@@ -165,10 +165,25 @@ class CoverColors {
     });
   }
 
-  /// Whether [key]'s colour is known, and which (null: none, the theme's).
+  /// The cover still drawn in the place of each one that is loading.
+  final _inPlace = <String, String>{};
+
+  /// A list draws [shown] where [key] belongs until that one is in: a page opened meanwhile takes
+  /// the colour of the cover that was tapped.
+  void inPlaceOf(String key, String shown) {
+    if (key == shown || _seeds.containsKey(_id(key))) return;
+    _inPlace[key] = shown;
+    if (_inPlace.length > keep) _inPlace.remove(_inPlace.keys.first);
+  }
+
+  /// Whether [key]'s colour is known, or that of the cover drawn in its place, and which (null:
+  /// none, the theme's).
   (bool, int?) known(String key) {
-    final id = _id(key);
-    return _seeds.containsKey(id) ? (true, _seeds[id]) : (false, null);
+    for (final k in [key, ?_inPlace[key]]) {
+      final id = _id(k);
+      if (_seeds.containsKey(id)) return (true, _seeds[id]);
+    }
+    return (false, null);
   }
 
   /// Known, and not to be looked at again.
@@ -186,6 +201,7 @@ class CoverColors {
         final seed = await Telemetry.span('cover.seed', () => _seedOf(px));
         _old.remove(id);
         _seeds[id] = seed;
+        _inPlace.remove(key);
         _save();
         if (_seeds.length > keep) _seeds.remove(_seeds.keys.first);
         return seed;
@@ -196,14 +212,17 @@ class CoverColors {
   }
 
   /// Whether a list shows [key]'s cover, or its colour is being worked out.
-  bool onItsWay(String key) => _asked.containsKey(key) || _soon.any((j) => j.key == key);
+  bool onItsWay(String key) => [key, ?_inPlace[key]].any((k) => _asked.containsKey(k) || _soon.any((j) => j.key == k));
 
   /// [of] at once, for a page just opened from a list that asked for it [soon]: the list has the
   /// picture already. Null when none did.
   Future<int?>? now(String key) {
-    if (_asked[key] case final going?) return going;
-    final at = _soon.indexWhere((j) => j.key == key);
-    return at < 0 ? null : of(key, _soon.removeAt(at).pixels);
+    for (final k in [key, ?_inPlace[key]]) {
+      if (_asked[k] case final going?) return going;
+      final at = _soon.indexWhere((j) => j.key == k);
+      if (at >= 0) return of(k, _soon.removeAt(at).pixels);
+    }
+    return null;
   }
 
   /// [of] ahead of its page, one cover at a time, and none while the list it's in is [moving].
