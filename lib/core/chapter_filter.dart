@@ -234,11 +234,25 @@ bool _eachNumberOnce<T>(List<T> l, Chapter Function(T) chapter) {
 bool _shown(Chapter c, ChapterFilter f) =>
     (f.languages.isEmpty || c.language.isEmpty || f.languages.contains(c.language)) && (f.hiddenGroups.isEmpty || !f.hiddenGroups.contains(groupKey(c)));
 
+/// [numbers] once each, lowest first. Sites list chapters in order, one way or the other, which
+/// needs no set and no sorting.
+List<double> numbersInOrder(Iterable<double> numbers) {
+  final l = numbers.toList();
+  bool goes(int way) {
+    for (var i = 1; i < l.length; i++) {
+      if (l[i].compareTo(l[i - 1]) != way) return false;
+    }
+    return true;
+  }
+
+  return goes(1) ? l : goes(-1) ? l.reversed.toList() : (l.toSet().toList()..sort());
+}
+
 /// The first of the numbers at the end of [numbers] that a site got wrong: "6235" after 1 to 640.
 /// One is wrong when it jumps further than there are chapters before it and hardly any follow (a
 /// new season that starts at 101 soon has more). Null when none is.
 double? strayFrom(Iterable<double> numbers) {
-  final l = numbers.toSet().toList()..sort();
+  final l = numbersInOrder(numbers);
   double? stray;
   for (var i = l.length - 1; i > 0 && (l.length - i) * 50 <= i; i--) {
     if (l[i] - l[i - 1] > i) stray = l[i];
@@ -251,7 +265,7 @@ double? strayFrom(Iterable<double> numbers) {
 /// ([strayFrom]).
 List<(int, int)> chapterGaps(Iterable<double?> numbers) {
   final all = [for (final n in numbers) if (n != null && n >= 0 && n.isFinite) n], stray = strayFrom(all) ?? double.infinity;
-  final whole = {for (final n in all) if (n < stray) n.floor()}.toList()..sort();
+  final whole = [for (final n in numbersInOrder(all)) if (n < stray) n.floor()];
   return [
     for (var i = 1; i < whole.length; i++)
       if (whole[i] - whole[i - 1] > 1) (whole[i - 1] + 1, whole[i] - 1)

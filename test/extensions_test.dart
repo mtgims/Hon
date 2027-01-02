@@ -15,6 +15,7 @@ import 'package:hon/core/query.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/core/settings.dart';
 import 'package:hon/core/store.dart';
+import 'package:hon/extensions/answer_reader.dart';
 import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/extensions.dart';
 import 'package:hon/extensions/update_notices.dart';
@@ -200,6 +201,50 @@ void main() {
       expect(() => itemToGallery({'title': 'no id'}, 'a.b'), throwsFormatException);
     });
 
+    test('dates are read as JavaScript writes them, and in every other form a site has', () {
+      expect(dateIn('2021-06-15T10:20:30.456Z'), DateTime.utc(2021, 6, 15, 10, 20, 30, 456));
+      expect(dateIn('2021-06-15T10:20:30Z'), DateTime.utc(2021, 6, 15, 10, 20, 30));
+      expect(dateIn('2021-06-15T10:20:30+02'), isNotNull);
+      expect(dateIn('2021-06-15T10:20:30+02:00'), DateTime.utc(2021, 6, 15, 8, 20, 30));
+      expect(dateIn('2021-06-15'), DateTime(2021, 6, 15));
+      expect(dateIn('2021-06-15 10:20:30.5Z'), DateTime.utc(2021, 6, 15, 10, 20, 30, 500));
+      expect(dateIn('2021-06-15 10:20:30.456'), DateTime(2021, 6, 15, 10, 20, 30, 456));
+      for (final bad in ['', 'yesterday', '2021-06-1xT10:20:30Z', 'xxxxxxxxxxxxxxxxxxxZ']) {
+        expect(dateIn(bad), isNull, reason: bad);
+      }
+    });
+
+    test('a long answer read on the other isolate is the same item', () async {
+      final raw = {
+        'id': 's', 'title': 'Señor', 'kind': 'series', 'favorite': true, 'moreChapters': {'page': 2},
+        'chapters': [
+          for (var i = 3; i > 0; i--) {'id': 'c$i', 'title': 'Chapter $i', 'number': i, 'posted': '2024-01-0${i}T00:00:00Z', 'language': 'EN', 'groups': ['G']},
+          {'title': 'no id'},
+        ],
+      };
+      final reader = AnswerReader();
+      addTearDown(reader.close);
+      final read = await reader.read(jsonEncode(raw)) as Map;
+      expect(read['moreChapters'], {'page': 2});
+      final g = itemToGallery(read, 'a.b');
+      expect([for (final c in g.chapters) (c.id, c.title, c.number, c.posted, c.language, c.groups.single)], [
+        for (var i = 3; i > 0; i--) ('c$i', 'Chapter $i', i.toDouble(), DateTime.utc(2024, 1, i), 'en', 'G'),
+      ]);
+      expect(await reader.read('[1,2]'), [1, 2]);
+    });
+
+    test('an answer that stops the reader fails its own call alone, and answers asked as it closes still come', () async {
+      final reader = AnswerReader();
+      final good = reader.read('{"a":1}'), bad = reader.read('{"a":'), after = reader.read('{"b":2}');
+      await expectLater(bad, throwsFormatException);
+      expect(await good, {'a': 1});
+      expect(await after, {'b': 2});
+      final next = reader.read('{"c":3}');
+      reader.close();
+      expect(await next, {'c': 3});
+      expect(await reader.read('{"d":4}'), {'d': 4});
+    });
+
     test("a chapter's language and groups are kept, and saved with the series", () {
       final g = itemToGallery({
         'id': 's', 'title': 'S', 'kind': 'series',
@@ -328,6 +373,40 @@ var extension = {
           chapters: [for (var i = 1; i <= 5; i++) Chapter(id: 'c$i', title: '', number: i.toDouble())]);
       final l = await s.latest(known);
       expect([for (final c in l.chapters) c.id], ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'], reason: 'only the newest part asked, the rest kept');
+    });
+
+    test('a long chapter list in long parts is whole and in order, read on the other isolate', () async {
+      const code = '''
+function part(from, to) {
+  var l = [];
+  for (var i = from; i <= to; i++) l.push({ id: 'c' + i, title: 'Chapter ' + i, number: i, posted: '2024-01-02T00:00:00.000Z' });
+  return l;
+}
+var extension = {
+  manifest: { id: 'long.site', name: 'Long', version: '1.0.0', api: 1 },
+  async search() { return { items: [] }; },
+  async item(id) { return { id: id, title: 'Long', kind: 'series', favorite: true, moreChapters: 1, chapters: part(1001, 3000) }; },
+  async chapters(req) { return { chapters: part(1, 1000), next: null }; },
+  async page() { return 'https://img.example.com/1.jpg'; },
+};
+''';
+      final reader = AnswerReader();
+      addTearDown(reader.close);
+      var read = 0;
+      final s = ExtensionSource(Extension(
+          code: code,
+          manifest: checkHonManifest(await Extension.readManifest(code)),
+          cache: ExtensionCache(),
+          readLong: (json) {
+            read++;
+            return reader.read(json);
+          }));
+      addTearDown(s.ext.dispose);
+      final d = await s.detail(Gallery(source: s.id, id: 'x', title: 'Long', kind: 'series'));
+      expect(read, 2);
+      expect([for (final c in d.chapters) c.number], [for (var i = 1; i <= 3000; i++) i]);
+      expect(d.chapters.last.posted, DateTime.utc(2024, 1, 2));
+      expect(s.isFavorite(d), isTrue);
     });
 
     test('lists updated titles when it can', () async {

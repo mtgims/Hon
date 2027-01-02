@@ -13,6 +13,7 @@ import '../core/secrets.dart';
 import '../core/settings.dart';
 import '../core/store.dart';
 import '../sources/source.dart';
+import 'answer_reader.dart';
 import 'extension_source.dart';
 import 'protocol.dart';
 import '../core/l10n.dart';
@@ -354,6 +355,8 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
   /// own requests alike: one engine, one connection pool, closed while nothing is asked of it.
   SharedTransport? _shared;
   Transport Function()? _sharedClient;
+
+  final _answers = AnswerReader();
 
   /// [platformTransport] through the shared isolate once it runs; the same function each time,
   /// so a caller can tell when it changed.
@@ -711,6 +714,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       cookies: _cookies(id),
       net: net,
       home: _engineHome,
+      readLong: _answers.read,
       onCookies: persist ? (jar) => _keepCookies(id, jar) : null,
       agents: _agents(id),
       onAgents: persist ? (a) => unawaited(secrets.set('ext.$id.agents', a.isEmpty ? '' : jsonEncode(a))) : null,
@@ -1673,6 +1677,7 @@ class Extensions extends ChangeNotifier implements SiteGate, BackedUpExtensions 
       unawaited(s.ext.dispose());
     }
     unawaited(_shared?.close());
+    _answers.close();
     super.dispose();
   }
 }

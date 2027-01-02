@@ -30,6 +30,7 @@ var extension = {
   cyclic: function () { var o = {}; o.self = o; return o; },
   throws: async function () { await null; throw new RangeError('bad page'); },
   count: function () { return calls; },
+  many: function (n) { var a = []; for (var i = 0; i < n; i++) a.push({ id: 'ñ' + i }); return { '"}': a }; },
   talk: function () { __qjs.log('one', 2, {}); return true; },
   coded: async function () { var e = new Error('sign in first'); e.code = 'login'; throw e; },
   hostCode: async function () { try { await __qjs.op('locked', []); } catch (e) { return [e.code, e.message]; } },
@@ -319,6 +320,23 @@ void workers(Future<JsHome> Function() open) {
         true,
       ]);
     }
+  });
+
+  test('a long answer goes as text to who reads those, a short one or an error never', () async {
+    final read = <String>[];
+    final r = await JsWorker.spawn(ext, home: home, host: host, readLong: (json) async {
+      read.add(json);
+      if (json.contains('"ñ2999"')) throw const FormatException('unreadable');
+      return ['read', (jsonDecode(json) as Map)['"}'].length];
+    });
+    addTearDown(r.dispose);
+    expect(await r.call('extension.many', [2]), {'"}': [{'id': 'ñ0'}, {'id': 'ñ1'}]});
+    await expectLater(r.call('extension.throws'), fails(JsStatus.error, 'bad page'));
+    expect(read, isEmpty);
+    expect(await r.call('extension.many', [2000]), ['read', 2000]);
+    await expectLater(r.call('extension.many', [3000]), throwsFormatException);
+    expect(await r.call('extension.sum', [1, 2]), 3);
+    expect((await w.call('extension.many', [2000]) as Map)['"}'], hasLength(2000), reason: 'without a reader it comes as it is');
   });
 
   test('code given in UTF-8 runs whole, also after a restart', () async {

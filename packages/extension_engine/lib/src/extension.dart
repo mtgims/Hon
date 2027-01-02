@@ -379,6 +379,9 @@ class Extension {
   /// app's isolate.
   final Future<ExtensionHome?> Function()? home;
 
+  /// Reads the long answers of its calls ([JsWorker.spawn]).
+  final JsAnswerReader? readLong;
+
   Future<JsWorker>? _starting;
   Timer? _idle;
   int _inFlight = 0;
@@ -399,6 +402,7 @@ class Extension {
     ExtensionStorage? storage,
     this.net = const NetConfig(),
     this.home,
+    this.readLong,
     this.limits = const JsLimits(),
     this.callTimeout = const Duration(seconds: 60),
     this.callCeiling = const Duration(minutes: 10),
@@ -698,7 +702,7 @@ class Extension {
         files: c.files,
         slots: _slots(),
         blocked: {for (final e in siteLimits.blocked.entries) e.key: e.value.millisecondsSinceEpoch});
-    return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, home: home, onLocal: (m) {
+    return _spawn(c.code, manifest, shown, setup, limits, _host, onLog, home: home, readLong: readLong, onLocal: (m) {
       if (gen != _gen || m is! List) return;
       switch (m.firstOrNull) {
         case 'step':
@@ -861,7 +865,7 @@ class Extension {
   }
 
   static Future<JsWorker> _spawn(Uint8List code, Map<String, Object?> manifest, Map<String, Object?> settings, NetSetup net,
-      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, ExtensionHome? home}) async {
+      JsLimits limits, JsHostHandler? host, void Function(String)? onLog, {void Function(Object?)? onLocal, ExtensionHome? home, JsAnswerReader? readLong}) async {
     final config = net.toMessage();
     Future<JsWorker> at(JsHome home) => JsWorker.spawnUtf8(code,
         name: '${manifest['id'] ?? 'extension'}.js',
@@ -871,6 +875,7 @@ class Extension {
         home: home,
         localConfig: config,
         onLocalMessage: onLocal,
+        readLong: readLong,
         onLog: onLog);
     if (home != null && !home.lost) {
       try {

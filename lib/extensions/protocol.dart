@@ -227,30 +227,56 @@ Gallery itemToGallery(Object? raw, String source) {
     ],
     accountBlacklisted: raw['blacklisted'] == true,
     kind: raw['kind'] == 'series' ? 'series' : 'gallery',
-    chapters: [
-      for (final c in _list(raw['chapters']))
-        if (c is Map && c['id'] is String && (c['id'] as String).isNotEmpty)
-          Chapter(
-            id: c['id'] as String,
-            title: _s(c['title']),
-            number: (c['number'] as num?)?.toDouble(),
-            posted: _date(c['posted']),
-            pages: (c['pages'] as num?)?.toInt() ?? 0,
-            language: _s(c['language']).trim().toLowerCase(),
-            groups: [
-              for (final g in _list(c['groups']))
-                if (g is String && g.trim().isNotEmpty) g.trim(),
-            ],
-          ),
-    ],
+    chapters: chaptersIn(raw['chapters']),
   );
 }
 
+/// An item's `chapters`, or what they were already made into ([AnswerReader]).
+List<Chapter> chaptersIn(Object? raw) => raw is List<Chapter>
+    ? raw
+    : [
+        for (final c in _list(raw))
+          if (c is Map && c['id'] is String && (c['id'] as String).isNotEmpty)
+            Chapter(
+              id: c['id'] as String,
+              title: _s(c['title']),
+              number: (c['number'] as num?)?.toDouble(),
+              posted: _date(c['posted']),
+              pages: (c['pages'] as num?)?.toInt() ?? 0,
+              language: _s(c['language']).trim().toLowerCase(),
+              groups: [
+                for (final g in _list(c['groups']))
+                  if (g is String && g.trim().isNotEmpty) g.trim(),
+              ],
+            ),
+      ];
+
 DateTime? _date(Object? v) => switch (v) {
       num ms => DateTime.fromMillisecondsSinceEpoch(ms.toInt()),
-      String s => DateTime.tryParse(s),
+      String s => dateIn(s),
       _ => null,
     };
+
+/// [DateTime.tryParse], quicker for what JavaScript's toISOString gives ("2021-06-15T10:00:00.000Z"):
+/// it's most of the time a long chapter list takes to read.
+DateTime? dateIn(String s) {
+  final n = s.length;
+  if (n != 20 && n != 24 || s.codeUnitAt(n - 1) != 0x5A) return DateTime.tryParse(s);
+  const shape = '0000-00-00T00:00:00.000';
+  for (var i = 0; i < n - 1; i++) {
+    final c = s.codeUnitAt(i), want = shape.codeUnitAt(i);
+    if (want == 0x30 ? c < 0x30 || c > 0x39 : c != want) return DateTime.tryParse(s);
+  }
+  int at(int from, int to) {
+    var v = 0;
+    for (var i = from; i < to; i++) {
+      v = v * 10 + s.codeUnitAt(i) - 0x30;
+    }
+    return v;
+  }
+
+  return DateTime.utc(at(0, 4), at(5, 7), at(8, 10), at(11, 13), at(14, 16), at(17, 19), n == 24 ? at(20, 23) : 0);
+}
 
 String _s(Object? v) => v is String ? v : '';
 

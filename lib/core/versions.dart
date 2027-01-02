@@ -620,7 +620,10 @@ String baseLanguage(String code) => code.toLowerCase().split(_subtag).first;
 final _subtag = RegExp('[-_]');
 
 /// The languages [g]'s chapters name, as base codes.
-Set<String> chapterLanguages(Gallery g) => {for (final c in g.chapters) if (c.language.isNotEmpty) baseLanguage(c.language)};
+Set<String> chapterLanguages(Gallery g) => {for (final l in _codesOf(g)) baseLanguage(l)};
+
+/// The languages of [g]'s chapters, as its source writes them.
+Set<String> _codesOf(Gallery g) => {for (final c in g.chapters) if (c.language.isNotEmpty) c.language};
 
 /// [languages] (base codes, like Browse's My languages) count when [filter] names none.
 VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Set<String> languages = const {}}) {
@@ -629,12 +632,15 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Se
   // As the series' own codes ("es-419" for "es"), before one upload per number is picked: picked
   // first, a number's Russian upload could win and then not count.
   final f = filter.languages.isEmpty && languages.isNotEmpty
-      ? filter.copyWith(languages: {...languages, for (final c in g.chapters) if (c.language.isNotEmpty && languages.contains(baseLanguage(c.language))) c.language})
+      ? filter.copyWith(languages: {...languages, for (final l in _codesOf(g)) if (languages.contains(baseLanguage(l))) l})
       : filter;
   final shown = _numbered(readable(g, f));
   // Whole numbers: some sites number a chapter's parts 12.1, 12.2…
-  final numbers = {for (final c in shown) if (c.number != null) c.number!};
-  final whole = {for (final n in numbers) n.floor()};
+  final numbers = numbersInOrder([for (final c in shown) ?c.number]);
+  var whole = 0;
+  for (var i = 0; i < numbers.length; i++) {
+    if (i == 0 || numbers[i].floor() != numbers[i - 1].floor()) whole++;
+  }
   final unnumbered = shown.where((c) => c.number == null).length;
   DateTime? updated;
   final langs = <String, int>{};
@@ -644,8 +650,8 @@ VersionStats versionStats(Gallery g, ChapterFilter filter, {PageProbe? probe, Se
   }
   final gaps = chapterGaps(numbers);
   return VersionStats(
-    chapters: whole.length + unnumbered,
-    last: numbers.isEmpty ? null : numbers.reduce((a, b) => a > b ? a : b),
+    chapters: whole + unnumbered,
+    last: numbers.lastOrNull,
     missing: gaps.fold(0, (n, r) => n + r.$2 - r.$1 + 1),
     updated: updated ?? g.posted,
     language: langs.isEmpty ? '' : (langs.entries.toList()..sort((a, b) => b.value.compareTo(a.value))).first.key,

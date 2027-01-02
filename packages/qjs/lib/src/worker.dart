@@ -231,6 +231,9 @@ const _prelude = r'''
 })();
 ''';
 
+/// The value of an answer, from its JSON.
+typedef JsAnswerReader = Future<Object?> Function(String json);
+
 /// A script in its own isolate. Calls are async and may overlap. One that runs past the slice
 /// budget, runs out of memory or is stopped restarts the engine and fails every call in flight.
 class JsWorker {
@@ -241,13 +244,14 @@ class JsWorker {
   final JsHostHandler? _host;
   final void Function(String line)? _log;
   final void Function(Object? message)? _onLocal;
+  final JsAnswerReader? _readLong;
   final _pending = <int, Completer<Object?>>{};
   int _next = 0;
   int _stops = 0;
   bool _disposed = false;
   JsException? _broken;
 
-  JsWorker._(this._to, this._from, this._gone, this._stop, this._host, this._log, this._onLocal) {
+  JsWorker._(this._to, this._from, this._gone, this._stop, this._host, this._log, this._onLocal, this._readLong) {
     _gone.then((_) {
       if (_disposed) return;
       _disposed = true;
@@ -259,9 +263,12 @@ class JsWorker {
 
   bool get closed => _disposed;
 
+  static const longAnswer = 8 << 10;
+
   /// Loads [code] into a fresh engine after the [setup] scripts (name, code), which run first on
   /// every restart. [localConfig] goes to the [home]'s [JsLocalHost]: plain values, as in
-  /// [JsHome.start].
+  /// [JsHome.start]. [readLong] gives the value of an answer of [longAnswer] characters or more
+  /// from its JSON, so that the caller's isolate needn't take in all of its objects at once.
   static Future<JsWorker> spawn(String code,
           {String name = 'script.js',
           List<(String, String)> setup = const [],
@@ -270,9 +277,10 @@ class JsWorker {
           JsHome home = const JsHere(),
           Object? localConfig,
           void Function(Object? message)? onLocalMessage,
+          JsAnswerReader? readLong,
           void Function(String line)? onLog}) =>
       spawnUtf8(utf8.encode(code),
-          name: name, setup: setup, limits: limits, host: host, home: home, localConfig: localConfig, onLocalMessage: onLocalMessage, onLog: onLog);
+          name: name, setup: setup, limits: limits, host: host, home: home, localConfig: localConfig, onLocalMessage: onLocalMessage, readLong: readLong, onLog: onLog);
 
   /// As [spawn], for code already in UTF-8: half the memory of a string that isn't all Latin-1,
   /// here and in the worker, which keeps it for restarts.
@@ -284,6 +292,7 @@ class JsWorker {
       JsHome home = const JsHere(),
       Object? localConfig,
       void Function(Object? message)? onLocalMessage,
+      JsAnswerReader? readLong,
       void Function(String line)? onLog}) async {
     final stop = calloc<Int32>();
     final from = ReceivePort(), exit = ReceivePort();
@@ -323,6 +332,7 @@ class JsWorker {
         limits.slice.inMilliseconds,
         stop.address,
         localConfig,
+        readLong != null,
       ], exit.sendPort);
     } on JsHomeLost {
       boot.future.then((to) => to.send(const ['dispose'])).ignore();
@@ -339,7 +349,7 @@ class JsWorker {
       rethrow;
     }
     if (gone.isCompleted) throw _diedAlone();
-    return w = JsWorker._(to, from, gone.future, stop, host, onLog, onLocalMessage);
+    return w = JsWorker._(to, from, gone.future, stop, host, onLog, onLocalMessage, readLong);
   }
 
   /// [path] like `extension.search`; promises are awaited.
@@ -408,6 +418,9 @@ class JsWorker {
         _script(m[1] as int, m[2] as String);
       case 'done':
         _done((m[1] as Map).cast());
+      case 'long':
+        final read = _readLong!;
+        _pending.remove(m[1])?.complete(Future.sync(() => read(m[2] as String)));
       case 'result':
         final c = _pending.remove(m[1]);
         if (c == null) return;
@@ -466,10 +479,13 @@ class JsWorker {
   }
 }
 
+// As the prelude writes a call's answer; its value goes up to the last brace.
+final _answered = RegExp(r'\{"t":"done","id":(\d+),"ok":true,"value":');
+
 void _main((List<Object?>, JsLocalHostFactory?, bool) start) {
   keepTimerWaiting();
   final (boot, makeLocal, background) = start;
-  final [out as SendPort, scripts as List, memory as int, stack as int, slice as int, stopAddress as int, localConfig] = boot;
+  final [out as SendPort, scripts as List, memory as int, stack as int, slice as int, stopAddress as int, localConfig, longAsText as bool] = boot;
   final stop = Pointer<Int32>.fromAddress(stopAddress);
   final limits = JsLimits(memory: memory, stack: stack, slice: Duration(milliseconds: slice));
   final local = makeLocal?.call(localConfig);
@@ -501,6 +517,10 @@ void _main((List<Object?>, JsLocalHostFactory?, bool) start) {
           runLocal(gen, j['id'] as int, op, _opArgs(j['args'], m));
           continue;
         }
+      }
+      if ((longAsText && m.length >= JsWorker.longAnswer ? _answered.matchAsPrefix(m) : null) case final a?) {
+        out.send(['long', int.parse(a[1]!), m.substring(a.end, m.length - 1)]);
+        continue;
       }
       // A call's answer can be long: read here, it holds up nothing on the other side.
       if (m.startsWith('{"t":"done"')) {

@@ -207,7 +207,7 @@ void main() {
 
   test('an isolate that uses timers and lives on always has one waiting', () {
     // These use none.
-    const none = {'lib/core/db.dart', 'lib/core/versions.dart', 'lib/core/folder_walk.dart', 'lib/core/local_works.dart'};
+    const none = {'lib/core/db.dart', 'lib/core/versions.dart', 'lib/core/folder_walk.dart', 'lib/core/local_works.dart', 'lib/extensions/answer_reader.dart'};
     final found = [
       for (final dir in ['lib', 'packages/qjs/lib', 'packages/extension_engine/lib'])
         for (final f in Directory(dir).listSync(recursive: true).whereType<File>().where((f) => f.path.endsWith('.dart') && !none.contains(f.path)))

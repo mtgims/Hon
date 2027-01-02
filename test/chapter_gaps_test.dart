@@ -26,6 +26,15 @@ void main() {
     expect(gapsLabel([for (var i = 0; i < 8; i++) (i * 3, i * 3)]), '0, 3, 6, 9, 12, 15 and 2 more');
   });
 
+  test('numbers are put in order once each, however a site lists them', () {
+    expect(numbersInOrder([1, 2, 2.5, 10]), [1, 2, 2.5, 10]);
+    expect(numbersInOrder([10, 2.5, 2, 1]), [1, 2, 2.5, 10]);
+    expect(numbersInOrder([3, 1, 3, 2]), [1, 2, 3]);
+    expect(numbersInOrder([3, 3, 2]), [2, 3]);
+    expect(numbersInOrder([]), isEmpty);
+    expect(numbersInOrder([5]), [5]);
+  });
+
   test('one number the site got wrong leaves nothing missing', () {
     final to640 = [for (var n = 1; n <= 640; n++) n.toDouble()];
     expect(chapterGaps([...to640, 6235]), isEmpty);
