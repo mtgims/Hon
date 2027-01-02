@@ -29,7 +29,7 @@ class ChapterLook {
   final Palette p;
   final TextTheme _text;
   final DrawnText _drawn;
-  final ({double thick, double indent, Color color}) _line;
+  final ({double thick, double? indent, Color color}) _line;
   final bool plain, short;
 
   /// Around the name, and what's at the row's end.
@@ -360,7 +360,8 @@ class _RenderPassing extends RenderBox {
           ..drawRect(at(wide - width, 0, width, size.height), fill);
       }
       final (:thick, :indent, :color) = look._line;
-      canvas.drawRect(at(indent, (1 - thick) / 2, wide - indent, thick), fill..color = color);
+      final from = indent ?? 0;
+      canvas.drawRect(at(from, (1 - thick) / 2, wide - from, thick), fill..color = color);
     }
     if (_face.tint case final tint?) {
       final box = at(0, top, wide, size.height - top);

@@ -264,9 +264,9 @@ Widget rowSeparator(BuildContext context, Widget row) {
 
 /// The line between two rows, in the middle of 1 px of its own: from [start] in the iOS style,
 /// right across in the other.
-({double thick, double indent, Color color}) rowLine(BuildContext context, {double start = 16}) {
+({double thick, double? indent, Color color}) rowLine(BuildContext context, {double start = 16}) {
   final p = Palette(context);
-  return iosStyle(context) ? (thick: .5, indent: start, color: p.border) : (thick: 1, indent: 0, color: p.border.withValues(alpha: .6));
+  return iosStyle(context) ? (thick: .5, indent: start, color: p.border) : (thick: 1, indent: null, color: p.border.withValues(alpha: .6));
 }
 
 /// Rows under it are drawn on the page itself, not on a card.
