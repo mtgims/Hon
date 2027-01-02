@@ -63,6 +63,13 @@ void main() {
     expect(jsonDecode(got!), 'theme=dark; pass=1; __Host-pass=1');
   });
 
+  testWidgets("the extension's cookies count for the whole site, not only the page's folder", (t) async {
+    Future<String?> cookies(String path, {String given = ''}) => _checks.run(
+        (url: _site.resolve(path), html: '<p>', expression: 'document.cookie || "none"', timeout: const Duration(seconds: 10)), cookie: given, owner: 'whole.site');
+    expect(await cookies('/chapter/9/', given: 'cf_clearance=1'), '"cf_clearance=1"');
+    expect(await cookies('/build/script.js'), '"cf_clearance=1"');
+  });
+
   testWidgets('a plain page is the same browser without the marks of an app', (t) async {
     Future<String> agent({required bool plain}) async {
       final page = hiddenPage(plain: plain);
