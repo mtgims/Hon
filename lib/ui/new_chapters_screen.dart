@@ -8,6 +8,7 @@ import '../core/settings.dart' show Settings;
 import '../core/shelf.dart' show ShelfUpdate;
 import '../core/l10n.dart';
 import 'beside.dart';
+import 'chapter_row.dart' show UnreadDot;
 import 'chapters.dart';
 import 'day_table.dart';
 import 'kit/kit.dart';

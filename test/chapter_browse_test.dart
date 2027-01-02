@@ -5,10 +5,12 @@ import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/downloads.dart';
 import 'package:hon/core/models.dart';
 import 'package:hon/core/work.dart';
 import 'package:hon/main.dart';
 import 'package:hon/ui/chapter_browse.dart';
+import 'package:hon/ui/chapter_row.dart';
 import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/navigation.dart';
@@ -39,7 +41,7 @@ Finder row(int n) => n % 7 == 0 ? row(n - 1) : find.textContaining(RegExp('^Chap
 /// Rows built while [run] goes.
 Future<int> built(Future<void> Function() run) async {
   var n = 0;
-  debugOnRebuildDirtyWidget = (e, _) => '${e.widget.runtimeType}' == '_ChapterRow' ? n++ : null;
+  debugOnRebuildDirtyWidget = (e, _) => '${e.widget.runtimeType}' == 'ChapterRow' ? n++ : null;
   try {
     await run();
   } finally {
@@ -80,6 +82,18 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  Future<Gallery> reader(WidgetTester t, int n, {String layout = 'desktop', Size size = const Size(400, 800), int? begun, String order = 'newest'}) async {
+    await start(t, layout: layout, size: size);
+    app.settings.set('detail.chapterOrder', order);
+    final s = long(n);
+    app.sources['ch'] = _Source(s);
+    app.shelf.add(s);
+    if (begun != null) app.history.record(s.chapterOf(s.chapters[begun - 1]), 1);
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: ReaderChapterList(s.chapterOf(s.chapters.last), onRead: (_, _, _) async {}))));
+    await t.pumpAndSettle();
+    return s;
+  }
+
   double shown(WidgetTester t) => t.widget<AnimatedOpacity>(find.ancestor(of: handle(), matching: find.byType(AnimatedOpacity)).first).opacity;
 
   for (final style in ['material', 'ios']) {
@@ -112,9 +126,10 @@ void main() {
       final far = int.parse(at(t));
       expect(far, inInclusiveRange(500, 850));
       expect(find.text('Chapter $far'), findsWidgets);
-      expect(find.descendant(of: find.byType(BrowseRows), matching: row(far)).hitTestable(), findsOneWidget);
-      // Held still, it stays.
+      // Held still, it stays, and the rows are whole.
       await t.pump(const Duration(seconds: 3));
+      await t.pumpAndSettle();
+      expect(find.descendant(of: find.byType(BrowseRows), matching: row(far)).hitTestable(), findsOneWidget);
       expect(shown(t), 1);
 
       // At the end of the list nothing moves under the finger, nor does it go under Continue.
@@ -182,10 +197,24 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  for (final (layout, style) in const [('touch', 'material'), ('touch', 'ios'), ('desktop', 'auto')]) {
+  for (final (layout, style) in const [('touch', 'material'), ('touch', 'ios'), ('desktop', 'auto'), ('reader', 'auto')]) {
     testWidgets('rows that go by fast only look like rows, and work once they slow down ($layout, $style)', (t) async {
       final touch = layout == 'touch';
-      await title(t, layout: layout, style: style, size: touch ? const Size(390, 844) : const Size(1400, 860));
+      if (layout == 'reader') {
+        await reader(t, 1050);
+      } else {
+        await title(t, layout: layout, style: style, size: touch ? const Size(390, 844) : const Size(1400, 860));
+      }
+      // Of every kind there is: read, read in part, and one whose download failed.
+      final s = long(1050);
+      app.history.markRead([for (var i = 0; i < 1050; i += 5) s.chapterOf(s.chapters[i])]);
+      for (var i = 2; i < 1050; i += 5) {
+        app.history.record(s.chapterOf(s.chapters[i]), 1);
+      }
+      for (var i = 3; i < 1050; i += 5) {
+        app.downloads.tasks.add(DlTask(s.chapterOf(s.chapters[i]), DlStatus.failed));
+      }
+      await t.pumpAndSettle();
       if (touch) await t.drag(find.byType(DetailScreen), const Offset(0, -900));
       await t.pumpAndSettle();
       // What's drawn of the list, without what comes and goes over it.
@@ -207,8 +236,6 @@ void main() {
       await g.moveBy(const Offset(0, 150));
       await t.pump();
       expect(works, findsNothing);
-      final rects = [for (final e in find.descendant(of: find.byType(BrowseRows), matching: find.byType(Text)).evaluate()) t.getRect(find.byWidget(e.widget))];
-      expect(rects, isNotEmpty);
       // The handle's own changes are over.
       await t.pump(const Duration(milliseconds: 75));
       expect(works, findsNothing);
@@ -219,7 +246,6 @@ void main() {
       await t.pump(const Duration(milliseconds: 200));
       await t.pumpAndSettle();
       expect(works, findsWidgets);
-      expect([for (final e in find.descendant(of: find.byType(BrowseRows), matching: find.byType(Text)).evaluate()) t.getRect(find.byWidget(e.widget))], rects);
       final whole = await picture();
       var differ = 0;
       for (var i = 0; i < whole.length; i++) {
@@ -259,37 +285,24 @@ void main() {
     });
   }
 
-  Future<Gallery> reader(WidgetTester t, int n, {String layout = 'desktop', Size size = const Size(400, 800), int? begun, String order = 'newest'}) async {
-    await start(t, layout: layout, size: size);
-    app.settings.set('detail.chapterOrder', order);
-    final s = long(n);
-    app.sources['ch'] = _Source(s);
-    app.shelf.add(s);
-    if (begun != null) app.history.record(s.chapterOf(s.chapters[begun - 1]), 1);
-    await t.pumpWidget(MaterialApp(home: Scaffold(body: ReaderChapterList(s.chapterOf(s.chapters.last), onRead: (_, _, _) async {}))));
-    await t.pumpAndSettle();
-    return s;
-  }
-
   for (final (how, plain) in const [('rows of any height', false), ('rows all as tall', true)]) {
-    testWidgets('a pull hands the widgets of the rows that go to those that come ($how)', (t) async {
+    testWidgets('a pull draws each row as one object, without its widgets ($how)', (t) async {
       plain ? await reader(t, 3612) : await title(t);
       if (!plain) await t.drag(find.byType(DetailScreen), const Offset(0, -900));
       await t.pumpAndSettle();
-      Set<State> rows() => {for (final e in find.byType(BrowsedRow, skipOffstage: false).evaluate()) (e as StatefulElement).state};
       final g = await t.startGesture(t.getCenter(handle()), kind: plain ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
       await g.moveBy(const Offset(0, 5));
-      await g.moveBy(const Offset(0, 40));
-      await t.pump();
       for (var i = 0; i < 5; i++) {
-        final before = rows(), was = int.parse(at(t));
+        final was = int.parse(at(t));
         await g.moveBy(const Offset(0, 40));
-        await t.pump();
-        expect(was - int.parse(at(t)), greaterThan(30));
-        expect(rows().difference(before).length, lessThanOrEqualTo(2));
+        expect(await built(t.pump), 0);
+        expect(was - int.parse(at(t)), greaterThan(10));
+        expect(find.byType(PassingChapter), findsAtLeastNWidgets(8));
+        expect(find.byType(ChapterRow), findsNothing);
       }
       await g.up();
       await t.pumpAndSettle();
+      expect(find.byType(PassingChapter), findsNothing);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });

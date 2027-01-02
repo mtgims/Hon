@@ -250,8 +250,6 @@ double sectionRadius(BuildContext context) => iosStyle(context) ? Radii.group : 
 /// The line above [row] in a section. iOS: a hairline from where the row's text starts, past
 /// its icon, as Apple's grouped lists.
 Widget rowSeparator(BuildContext context, Widget row) {
-  final p = Palette(context);
-  if (!iosStyle(context)) return Divider(height: 1, thickness: 1, color: p.border.withValues(alpha: .6));
   final start = switch (row) {
     FieldRow() => row.textStart,
     // The tile's own spacing: 16 padding, its leading's least width, then the gap.
@@ -260,7 +258,15 @@ Widget rowSeparator(BuildContext context, Widget row) {
         (row.horizontalTitleGap ?? ListTileTheme.of(context).horizontalTitleGap ?? 16),
     _ => 16.0,
   };
-  return Divider(height: 1, thickness: .5, indent: start, color: p.border);
+  final line = rowLine(context, start: start);
+  return Divider(height: 1, thickness: line.thick, indent: line.indent, color: line.color);
+}
+
+/// The line between two rows, in the middle of 1 px of its own: from [start] in the iOS style,
+/// right across in the other.
+({double thick, double indent, Color color}) rowLine(BuildContext context, {double start = 16}) {
+  final p = Palette(context);
+  return iosStyle(context) ? (thick: .5, indent: start, color: p.border) : (thick: 1, indent: 0, color: p.border.withValues(alpha: .6));
 }
 
 /// Rows under it are drawn on the page itself, not on a card.
@@ -279,22 +285,13 @@ class PlainRows extends InheritedWidget {
 class SectionRow extends StatelessWidget {
   final bool first, last;
   final Widget child;
-  
-  /// Goes by too fast to be used: it only looks the same.
-  final bool light;
-  const SectionRow({super.key, required this.first, required this.last, this.light = false, required this.child});
+  const SectionRow({super.key, required this.first, required this.last, required this.child});
 
   @override
   Widget build(BuildContext context) {
-    if (PlainRows.of(context)) return light ? child : Material(type: MaterialType.transparency, child: child);
+    if (PlainRows.of(context)) return Material(type: MaterialType.transparency, child: child);
     if (settingsLook(context)) return SettingsTile(first: first, last: last, child: child);
     final p = Palette(context), round = sectionRadius(context);
-    if (light && !first && !last) {
-      return DecoratedBox(
-        decoration: BoxDecoration(color: p.card, border: Border(left: p.side, right: p.side)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [rowSeparator(context, child), child]),
-      );
-    }
     final r = Radius.circular(round);
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
     return ClipRect(

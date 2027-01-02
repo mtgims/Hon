@@ -98,12 +98,12 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
   double? _held;
   bool _moved = false, _asked = false;
 
-  /// Rows are going by faster than they can be used: those built now are light.
+  /// Rows are going by faster than they can be used: those built now only look like rows.
   bool get _hurried => _slowed?.isActive ?? false;
   Timer? _slowed;
 
-  /// Light ones on screen, to be made whole.
-  final _light = <_BrowsedRowState>{};
+  /// Those of them on screen, to be made whole.
+  final _passing = <_BrowsedRowState>{};
 
   void _hurry() {
     _slowed?.cancel();
@@ -112,9 +112,9 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
 
   /// One a frame: together they would take several.
   void _fill([_]) {
-    if (!mounted || _hurried || _light.isEmpty) return;
-    final row = _light.first;
-    _light.remove(row);
+    if (!mounted || _hurried || _passing.isEmpty) return;
+    final row = _passing.first;
+    _passing.remove(row);
     row._fill();
     SchedulerBinding.instance.scheduleFrameCallback(_fill);
   }
@@ -634,8 +634,6 @@ class BrowseRows extends StatefulWidget {
 }
 
 class _BrowseRowsState extends State<BrowseRows> {
-  /// Apart, as one list can take the other's place while that one's rows are still there.
-  final _even = _Parts(), _uneven = _Parts();
   _ChapterBrowseState? _browse;
 
   ScrollPosition get _scroll => Scrollable.of(context, axis: Axis.vertical).position;
@@ -726,29 +724,23 @@ class _BrowseRowsState extends State<BrowseRows> {
 
   @override
   Widget build(BuildContext context) {
-    final parts = widget.rowHeight == null ? _uneven : _even;
-    final rows = SliverChildBuilderDelegate(
-      (context, i) => RepaintBoundary(key: parts.of(i), child: IndexedSemantics(index: i, child: widget.builder(context, i))),
-      childCount: widget.count,
-      addAutomaticKeepAlives: false,
-      addRepaintBoundaries: false,
-      addSemanticIndexes: false,
-    );
+    final rows = SliverChildBuilderDelegate(widget.builder, childCount: widget.count, addAutomaticKeepAlives: false);
     return _Rows(
       sliver: switch (widget.rowHeight) {
         // All as tall, so opening far down the list builds only what's there.
-        final height? => _EvenRows(parts: parts, itemExtent: height, delegate: rows),
-        null => _JumpRows(parts: parts, delegate: rows),
+        final height? => SliverFixedExtentList(itemExtent: height, delegate: rows),
+        null => _JumpRows(delegate: rows),
       },
     );
   }
 }
 
-/// A row of a list in [BrowseRows]. [builder] is told to build it light while rows go by too fast to
-/// be used: looking the same, but doing nothing. It's whole again once they slow down.
+/// A row of a list in [BrowseRows]. While rows go by too fast to be used it's [passing], something
+/// that looks the same and costs next to nothing, when it has that; [whole] again once they slow down.
 class BrowsedRow extends StatefulWidget {
-  const BrowsedRow({super.key, required this.builder});
-  final Widget Function(BuildContext context, bool light) builder;
+  const BrowsedRow({super.key, this.passing, required this.whole});
+  final Widget Function()? passing;
+  final WidgetBuilder whole;
 
   @override
   State<BrowsedRow> createState() => _BrowsedRowState();
@@ -756,37 +748,26 @@ class BrowsedRow extends StatefulWidget {
 
 class _BrowsedRowState extends State<BrowsedRow> {
   _ChapterBrowseState? _browse;
-  var _light = false;
+  var _passing = false;
 
   @override
   void initState() {
     super.initState();
     _browse = context.getInheritedWidgetOfExactType<_Browsed>()?.state;
-    if (_browse case final browse? when browse._hurried) {
-      _light = true;
-      browse._light.add(this);
-    }
+    _passing = widget.passing != null && (_browse?._hurried ?? false);
+    if (_passing) _browse!._passing.add(this);
   }
 
-  void _fill() => setState(() => _light = false);
-
-  @override
-  void didUpdateWidget(BrowsedRow old) {
-    super.didUpdateWidget(old);
-    if (!_light && (_browse?._hurried ?? false)) {
-      _light = true;
-      _browse!._light.add(this);
-    }
-  }
+  void _fill() => setState(() => _passing = false);
 
   @override
   void dispose() {
-    _browse?._light.remove(this);
+    _browse?._passing.remove(this);
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, _light);
+  Widget build(BuildContext context) => switch (widget.passing) { final passing? when _passing => passing(), _ => widget.whole(context) };
 }
 
 class _Rows extends SingleChildRenderObjectWidget {
@@ -797,67 +778,16 @@ class _Rows extends SingleChildRenderObjectWidget {
 
 class _RenderRows extends RenderProxySliver {}
 
-/// The widgets of rows gone from the list, for those that come: by its key a row takes over all
-/// that one was made of, and only what it says changes. A pull swaps every row in each frame, and
-/// making them anew takes several.
-class _Parts {
-  final _used = <int, GlobalKey>{};
-  final _free = <GlobalKey>[];
-
-  GlobalKey of(int row) => _used[row] ??= _free.isEmpty ? GlobalKey() : _free.removeLast();
-
-  void gone(int row) {
-    if (_used.remove(row) case final key?) _free.add(key);
-  }
-}
-
-mixin _Recycles on RenderSliverMultiBoxAdaptor {
-  _Parts get parts;
-
-  @override
-  void collectGarbage(int leadingGarbage, int trailingGarbage) {
-    final gone = <int>[];
-    var first = firstChild, last = lastChild;
-    for (var i = 0; i < leadingGarbage; i++) {
-      gone.add(indexOf(first!));
-      first = childAfter(first);
-    }
-    for (var i = 0; i < trailingGarbage; i++) {
-      gone.add(indexOf(last!));
-      last = childBefore(last);
-    }
-    super.collectGarbage(leadingGarbage, trailingGarbage);
-    gone.forEach(parts.gone);
-  }
-}
-
-class _EvenRows extends SliverFixedExtentList {
-  const _EvenRows({required this.parts, required super.itemExtent, required super.delegate});
-  final _Parts parts;
-
-  @override
-  RenderSliverFixedExtentList createRenderObject(BuildContext context) => _RenderEvenRows(childManager: context as SliverMultiBoxAdaptorElement, itemExtent: itemExtent, parts: parts);
-}
-
-class _RenderEvenRows extends RenderSliverFixedExtentList with _Recycles {
-  _RenderEvenRows({required super.childManager, required super.itemExtent, required this.parts});
-  @override
-  final _Parts parts;
-}
-
 /// A list of rows of any height that can start over at one far away.
 class _JumpRows extends SliverMultiBoxAdaptorWidget {
-  const _JumpRows({required this.parts, required super.delegate});
-  final _Parts parts;
+  const _JumpRows({required super.delegate});
 
   @override
-  RenderSliverMultiBoxAdaptor createRenderObject(BuildContext context) => _RenderJumpRows(childManager: context as SliverMultiBoxAdaptorElement, parts: parts);
+  RenderSliverMultiBoxAdaptor createRenderObject(BuildContext context) => _RenderJumpRows(childManager: context as SliverMultiBoxAdaptorElement);
 }
 
-class _RenderJumpRows extends RenderSliverList with _Recycles {
-  _RenderJumpRows({required super.childManager, required this.parts});
-  @override
-  final _Parts parts;
+class _RenderJumpRows extends RenderSliverList {
+  _RenderJumpRows({required super.childManager});
 
   (int, double)? _start;
 

@@ -6,21 +6,45 @@ part of 'kit.dart';
 /// come out narrower than it's drawn. `word` is the widest piece no line can end in.
 ({double width, double height, bool cut, double word}) measureText(BuildContext context, String text, TextStyle? style,
     {int? maxLines, double maxWidth = double.infinity, TextScaler? textScaler}) {
-  final inherited = DefaultTextStyle.of(context);
-  var resolved = style == null || style.inherit ? inherited.style.merge(style) : style;
-  if (MediaQuery.boldTextOf(context)) resolved = resolved.merge(const TextStyle(fontWeight: FontWeight.bold));
-  final painter = TextPainter(
-    text: TextSpan(text: text, style: resolved),
-    textDirection: Directionality.maybeOf(context) ?? TextDirection.ltr,
-    locale: Localizations.maybeLocaleOf(context),
-    textScaler: textScaler ?? MediaQuery.textScalerOf(context),
-    textWidthBasis: inherited.textWidthBasis,
-    textHeightBehavior: inherited.textHeightBehavior ?? DefaultTextHeightBehavior.maybeOf(context),
-    maxLines: maxLines,
-  )..layout(maxWidth: maxWidth);
+  final painter = DrawnText(context, scaler: textScaler).painter(text, style, maxLines: maxLines)..layout(maxWidth: maxWidth);
   final size = (width: painter.width, height: painter.height, cut: painter.didExceedMaxLines, word: painter.minIntrinsicWidth.ceilToDouble());
   painter.dispose();
   return size;
+}
+
+/// Text as a [Text] in [context] draws it, for what measures or paints it itself: many at a time
+/// look their surroundings up once.
+class DrawnText {
+  DrawnText(BuildContext context, {TextScaler? scaler})
+      : _inherited = DefaultTextStyle.of(context),
+        _bold = MediaQuery.boldTextOf(context),
+        direction = Directionality.maybeOf(context) ?? TextDirection.ltr,
+        _locale = Localizations.maybeLocaleOf(context),
+        _scaler = scaler ?? MediaQuery.textScalerOf(context),
+        _heights = DefaultTextHeightBehavior.maybeOf(context);
+  final DefaultTextStyle _inherited;
+  final bool _bold;
+  final TextDirection direction;
+  final Locale? _locale;
+  final TextScaler _scaler;
+  final TextHeightBehavior? _heights;
+
+  /// Not laid out yet, and the caller's to dispose of. [spans] follow [text]; not [scaled] it's an
+  /// icon, which neither the text size nor bold text change.
+  TextPainter painter(String text, TextStyle? style, {List<InlineSpan>? spans, int? maxLines, bool dots = false, bool scaled = true}) {
+    var resolved = style == null || style.inherit ? _inherited.style.merge(style) : style;
+    if (_bold && scaled) resolved = resolved.merge(const TextStyle(fontWeight: FontWeight.bold));
+    return TextPainter(
+      text: TextSpan(text: text, style: resolved, children: spans),
+      textDirection: direction,
+      locale: _locale,
+      textScaler: scaled ? _scaler : TextScaler.noScaling,
+      textWidthBasis: _inherited.textWidthBasis,
+      textHeightBehavior: _inherited.textHeightBehavior ?? _heights,
+      maxLines: maxLines,
+      ellipsis: dots ? '\u2026' : null,
+    );
+  }
 }
 
 /// [base] (the screen's scaler unless given) made as much smaller as [text]'s longest word needs to
