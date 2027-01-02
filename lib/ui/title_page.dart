@@ -81,7 +81,6 @@ class TitlePage extends StatefulWidget {
     this.controller,
     this.wrapScroll,
     this.bottomRoom = 0,
-    this.browse,
     this.counts,
   });
 
@@ -116,9 +115,6 @@ class TitlePage extends StatefulWidget {
 
   /// Room left free at the page's end, for buttons floating over it.
   final double bottomRoom;
-
-  /// Of a button that turns through the chapters.
-  final BrowseLink? browse;
 
   /// When the tabs' counts change: only the tabs are built again.
   final Listenable? counts;
@@ -320,7 +316,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                 height: backH,
                 child: _Backdrop(scroll: scroll, look: look, height: backH, cover: widget.cover!),
               ),
-            Positioned.fill(child: ChapterBrowse(link: widget.browse, room: room, child: view)),
+            Positioned.fill(child: ChapterBrowse(bottom: widget.bottomRoom + BarRoom.of(context), room: room, child: view)),
           ]),
         );
       });
@@ -420,7 +416,7 @@ class TitlePageState extends State<TitlePage> with SingleTickerProviderStateMixi
                             child: _PlainTabs(labels: [for (final i in shown) _labels[i]], current: shown.indexOf(now!), onTap: (i) => show(shown[i])),
                           ),
                         ),
-                      Expanded(child: ChapterBrowse(link: widget.browse, room: margin, child: list)),
+                      Expanded(child: ChapterBrowse(bottom: widget.bottomRoom + BarRoom.of(context), room: margin, child: list)),
                     ]),
                   ),
                 ]),

@@ -24,43 +24,27 @@ ChapterScale? chapterScale(List<ChapterEntry> list, {required bool newestFirst})
   return scale.numberAt(scale.last) < 100 ? null : scale;
 }
 
-/// Between a page's [ChapterBrowse] and its [TurnsChapters], the button that turns it.
-class BrowseLink {
-  _ChapterBrowseState? _browse;
-  final _ready = ValueNotifier(false);
-
-  /// How far the marks on the button moved, in pixels.
-  final _moved = ValueNotifier(0.0);
-
-  /// On the button in place of its own label: the chapter it's at, or how it's used.
-  final _says = ValueNotifier<String?>(null);
-
-  void dispose() {
-    _ready.dispose();
-    _moved.dispose();
-    _says.dispose();
-  }
-}
-
-/// A long list of chapters in [child], gone through like a camera's zoom by the button with the same
-/// [link], or without one by a handle at its edge. With a mouse, a middle click scrolls it by how
-/// far the mouse is from there.
+/// A long list of chapters in [child], gone through by a handle at its edge. With a mouse, a middle
+/// click scrolls it by how far the mouse is from there.
 class ChapterBrowse extends StatefulWidget {
-  const ChapterBrowse({super.key, this.link, this.room = 0, required this.child});
+  const ChapterBrowse({super.key, this.room = 0, this.bottom = 0, required this.child});
 
   /// What [child] leaves empty at its edge, where the handle goes.
   final double room;
+
+  /// What floats over its end when all of it shows: the handle's way would change as a bar folds.
+  final double bottom;
 
   /// How wide the handle's way is.
   static double roomOf(BuildContext context) => _Handle.roomOf(context);
 
   /// What a list of chapters has to leave empty at its edge besides, so the handle covers nothing.
+  /// On touch it's there only after a scroll, and lets a tap through to what's under it.
   static double gutterOf(BuildContext context) {
     final browse = _Browsed.of(context)?.widget;
-    return browse == null || browse.link != null ? 0 : math.max(0, _Handle.roomOf(context) - browse.room);
+    return browse == null || !isDesktop(context) ? 0 : math.max(0, _Handle.roomOf(context) - browse.room);
   }
 
-  final BrowseLink? link;
   final Widget child;
 
   @override
@@ -68,20 +52,17 @@ class ChapterBrowse extends StatefulWidget {
 }
 
 class _Browsed extends InheritedWidget {
-  const _Browsed(this.state, {required this.room, required this.linked, required super.child});
+  const _Browsed(this.state, {required this.room, required super.child});
   final _ChapterBrowseState state;
   final double room;
-  final bool linked;
   static _ChapterBrowseState? of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_Browsed>()?.state;
   @override
-  bool updateShouldNotify(_Browsed old) => old.room != room || old.linked != linked;
+  bool updateShouldNotify(_Browsed old) => old.room != room;
 }
 
 class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateMixin {
   /// The handle, when what it shows changed.
   final _face = ValueNotifier(0);
-  late final AnimationController _back;
-
   /// Turns by itself to a place picked on it.
   late final AnimationController _spin;
   double _spinFrom = 0, _spinTo = 0;
@@ -103,9 +84,9 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
   Duration _since = Duration.zero, _ticked = Duration.zero;
   late final Ticker _ticker;
 
-  /// The button says how it's used until this runs out.
-  Timer? _hint;
-  bool _hinted = false;
+  /// On touch, the list was scrolled a moment ago: the handle shows until [_fade] runs out.
+  final _recent = ValueNotifier(false);
+  Timer? _fade;
 
   /// What was last built for.
   (ChapterScale?, int?, bool, double)? _builtFor;
@@ -113,32 +94,15 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
   /// The chapter under the pointer, counted from the first; between two while it turns.
   double _at = 0;
 
-  /// Chapters in a pixel, and what it was when let go.
-  double _zoom = 1, _from = 1;
-
-  /// How far up the finger went.
-  double _up = 0;
-
   /// Where the list is since it was moved from here: its end can stop it short of the chapter.
   double? _held;
-  double _pixels = 0;
   bool _moved = false, _asked = false;
 
   @override
   void initState() {
     super.initState();
-    widget.link?._browse = this;
-    _back = AnimationController(vsync: this)..addListener(_zoomBack);
     _spin = AnimationController(vsync: this)..addListener(_spun);
     _ticker = createTicker(_autoScroll);
-  }
-
-  @override
-  void didUpdateWidget(ChapterBrowse old) {
-    super.didUpdateWidget(old);
-    if (old.link == widget.link) return;
-    if (old.link?._browse == this) old.link!._browse = null;
-    widget.link?._browse = this;
   }
 
   @override
@@ -150,14 +114,13 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
 
   @override
   void dispose() {
-    if (widget.link?._browse == this) widget.link!._browse = null;
     _ticker.dispose();
     _over.dispose();
     _auto.dispose();
     _face.dispose();
-    _back.dispose();
     _spin.dispose();
-    _hint?.cancel();
+    _fade?.cancel();
+    _recent.dispose();
     _focus.dispose();
     super.dispose();
   }
@@ -192,39 +155,31 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
         _builtFor = now;
         _inSight = sight;
       });
-      if (widget.link case final link? when link._browse == this) link._ready.value = sight;
       _face.value++;
     }
     if (rows == null || scale == null) return;
-    final pixels = rows.pixels, was = (_at, _zoom);
+    final pixels = rows.pixels, was = _at;
     if (_moved) {
       _moved = false;
       _held = pixels;
     } else if (!_turning && !_spin.isAnimating && pixels != _held) {
       _held = null;
-      _at = rows.top.toDouble();
-      if (sight) _slide((pixels - _pixels) * (rows.widget.newestFirst ? .15 : -.15));
+      _at = rows.top;
     }
-    _pixels = pixels;
     _at = _at.clamp(0, scale.last.toDouble());
-    if (!_turning && !_back.isAnimating) _zoom = scale.whole;
-    if ((_at, _zoom) != was) _face.value++;
-    final link = widget.link;
-    if (link != null && sight && !_turning && !_hinted && !rows.scrolling && app.settings.browseHints < 3) {
-      _hinted = true;
-      app.settings.browseHints++;
-      link._says.value = tr('Drag to browse chapters');
-      _hint = Timer(Delays.browseHint, () => link._says.value = null);
-    }
+    if (_at != was) _face.value++;
   }
 
-  void _slide(double by) {
-    final moved = widget.link?._moved;
-    if (moved != null) moved.value = (moved.value + by) % TurnsChapters._period;
+  void _reveal() {
+    if (!_inSight || isDesktop(context)) return;
+    _recent.value = true;
+    _fade?.cancel();
+    _fade = Timer(Delays.handle, () => _recent.value = false);
   }
 
   bool _scrolled(Notification n) {
     if (n is ScrollUpdateNotification || n is ScrollMetricsNotification || n is ScrollEndNotification) _look();
+    if (n is ScrollUpdateNotification && n.metrics.axis == Axis.vertical) _reveal();
     return false;
   }
 
@@ -244,56 +199,30 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
   void _go(double to) {
     final scale = _scale;
     if (scale == null) return;
-    final was = _at.round();
     _at = to.clamp(0, scale.last.toDouble());
-    if (_at.round() != was || !_turning && !_spin.isAnimating) {
-      _moved = true;
-      _rows!.jump(_at.round());
-      _look();
-    }
+    _moved = true;
+    _rows!.jump(_at);
+    _look();
     _face.value++;
   }
 
   void _turnStart() {
     if (_scale == null) return;
-    _back.stop();
     _spin.stop();
     _turning = true;
-    _up = 0;
-    if (widget.link != null) {
-      _hint?.cancel();
-      app.settings.browseHints = 3;
-      // The end of the list would bring the bar back, and lift the button under the finger.
-      nav.bars.held = true;
-      _say();
-    }
+    // The bar would come and go with every pull.
+    nav.bars.held = true;
+    if (!isDesktop(context)) haptic();
+    _reveal();
+    _face.value++;
   }
-
-  void _turn(Offset by) {
-    final scale = _scale;
-    if (scale == null || !_turning) return;
-    _up -= by.dy;
-    _zoom = scale.zoomAt(_up);
-    _slide(by.dx);
-    _go(_at - by.dx * _zoom);
-    _say();
-  }
-
-  void _say() => widget.link?._says.value = tr('Chapter {n}', {'n': _scale!.name(_at.round())});
 
   void _turnEnd() {
     if (!_turning) return;
-    _turning = false;
-    _at = _at.roundToDouble();
-    _from = _zoom;
-    _back.duration = Motion.of(Motion.slow);
-    unawaited(_back.forward(from: 0));
+    _turning = nav.bars.held = false;
+    if ((_rows?.left ?? 0) < BarRoom.of(context)) nav.showBars();
+    _reveal();
     _face.value++;
-    if (widget.link case final link?) {
-      link._says.value = null;
-      nav.bars.held = false;
-      if ((_rows?.left ?? 0) < BarRoom.of(context)) nav.showBars();
-    }
   }
 
   /// To a chapter whose number is asked for.
@@ -301,13 +230,6 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
     final said = await promptText(context, tr('Go to a chapter'), hint: _scale?.name(_at.round()) ?? '', number: true, ok: tr('Go'));
     final scale = _scale, n = double.tryParse(said?.trim().replaceAll(',', '.') ?? '');
     if (mounted && scale != null && n != null) unawaited(_turnTo(scale.from(n).toDouble()));
-  }
-
-  void _zoomBack() {
-    final whole = _scale?.whole;
-    if (whole == null || _turning) return;
-    _zoom = _from * math.pow(whole / _from, Curves.easeOut.transform(_back.value));
-    _face.value++;
   }
 
   /// How far down its way the handle is, from 0 to 1, and the chapter there.
@@ -398,11 +320,12 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
     if (scale == null || e is KeyUpEvent || HardwareKeyboard.instance.isControlPressed || HardwareKeyboard.instance.isAltPressed || HardwareKeyboard.instance.isMetaPressed) {
       return KeyEventResult.ignored;
     }
+    final now = _at.roundToDouble();
     final to = switch (e.logicalKey) {
-      LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowUp => _at + 1,
-      LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.arrowDown => _at - 1,
-      LogicalKeyboardKey.pageUp => _at + 100,
-      LogicalKeyboardKey.pageDown => _at - 100,
+      LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowUp => now + 1,
+      LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.arrowDown => now - 1,
+      LogicalKeyboardKey.pageUp => now + 100,
+      LogicalKeyboardKey.pageDown => now - 100,
       LogicalKeyboardKey.home => 0.0,
       LogicalKeyboardKey.end => scale.last.toDouble(),
       _ => null,
@@ -415,18 +338,17 @@ class _ChapterBrowseState extends State<ChapterBrowse> with TickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
-    final list = NotificationListener<Notification>(onNotification: _scrolled, child: _Browsed(this, room: widget.room, linked: widget.link != null, child: widget.child));
-    final inset = MediaQuery.paddingOf(context).bottom, handle = Padding(padding: EdgeInsets.only(top: _builtFor?.$4 ?? 0), child: _Handle(this));
+    final list = NotificationListener<Notification>(onNotification: _scrolled, child: _Browsed(this, room: widget.room, child: widget.child));
+    final bottom = math.max(widget.bottom, MediaQuery.paddingOf(context).bottom);
     return MouseRegion(
       opaque: false,
       onEnter: (_) => _over.value = true,
       onExit: (_) => _over.value = false,
       child: Stack(children: [
         Positioned.fill(child: Listener(onPointerDown: _autoStart, child: list)),
-        if (widget.link == null && _inSight)
+        if (_inSight)
           Positioned.fill(
-            // A page with a bar of its own has both bars in its inset.
-            child: inset > 0 ? Padding(padding: EdgeInsets.only(bottom: inset), child: handle) : UncoveredBottom(child: handle),
+            child: Padding(padding: EdgeInsets.only(top: _builtFor?.$4 ?? 0, bottom: bottom), child: _Handle(this)),
           ),
         Positioned.fill(child: _AutoMark(this)),
       ]),
@@ -440,6 +362,8 @@ class _Handle extends StatelessWidget {
   final _ChapterBrowseState state;
 
   static double _wide(BuildContext context) => isDesktop(context) ? 18 : 32;
+  // A list's own margin: a tap further in is for what's under the handle.
+  static const _tap = 20.0;
   // Flutter's own scrollbar, when that one shows.
   static double _bar(BuildContext context) => isDesktop(context) && app.settings.s('theme.scrollbars') != 'off' ? 12 : 0;
   static double roomOf(BuildContext context) => _wide(context) + _bar(context);
@@ -447,7 +371,7 @@ class _Handle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => LayoutBuilder(
         builder: (context, box) => Watch(
-          on: [state._face, state._over, app.settings.part('ui.layout'), app.settings.part('theme.scrollbars'), ...Motion.parts],
+          on: [state._face, state._over, state._recent, app.settings.part('ui.layout'), app.settings.part('theme.scrollbars'), ...Motion.parts],
           builder: (context, _) => _build(context, box.maxHeight),
         ),
       );
@@ -461,17 +385,29 @@ class _Handle extends StatelessWidget {
     double share(double y) => (y - Gaps.min - high / 2) / way;
     final at = top(state._share(state._at)), pointed = state._turning ? null : state._pointed;
     final held = state._turning || pointed != null && (pointed - at - high / 2).abs() < high / 2;
-    final shown = !desk || state._over.value || state._turning;
+    final shown = state._turning || (desk ? state._over.value : state._recent.value);
     final says = state._turning || held ? state._at : pointed == null ? null : state._chapterAt(share(pointed));
 
     final drag = GestureRecognizerFactoryWithHandlers<VerticalDragGestureRecognizer>(
       VerticalDragGestureRecognizer.new,
       (r) => r
         ..gestureSettings = const DeviceGestureSettings(touchSlop: 4)
+        ..onDown = ((_) => state._reveal())
         ..onStart = ((_) => state._turnStart())
         ..onUpdate = ((d) => state._pull(d.delta.dy / way))
         ..onEnd = ((_) => state._turnEnd())
         ..onCancel = state._turnEnd,
+    );
+    final pill = Align(
+      alignment: AlignmentDirectional.centerEnd,
+      child: AnimatedContainer(
+        duration: Motion.of(Motion.fast),
+        curve: Curves.easeOut,
+        width: desk ? (held ? 10 : 6) : (held ? 14 : 8),
+        height: desk || held ? high : 48,
+        margin: EdgeInsetsDirectional.only(end: desk ? 3 : 4),
+        decoration: BoxDecoration(color: held || !desk ? p.s.primary : p.muted, borderRadius: BorderRadius.circular(desk ? Radii.xs : Radii.sm)),
+      ),
     );
     final grip = Semantics(
       container: true,
@@ -482,21 +418,29 @@ class _Handle extends StatelessWidget {
       decreasedValue: scale.name(math.max(0, now - 1)),
       onIncrease: () => state._go(now + 1),
       onDecrease: () => state._go(now - 1),
-      child: RawGestureDetector(
-        // The way under it takes the focus and says where the mouse is; the list, the wheel.
-        behavior: HitTestBehavior.translucent,
-        excludeFromSemantics: true,
-        gestures: {VerticalDragGestureRecognizer: drag},
-        child: IgnorePointer(child: Align(
-          alignment: AlignmentDirectional.centerEnd,
-          child: AnimatedContainer(
-            duration: Motion.of(Motion.fast),
-            width: held ? 10 : 6,
-            height: high,
-            margin: const EdgeInsetsDirectional.only(end: 3),
-            decoration: BoxDecoration(color: held ? p.s.primary : p.muted, borderRadius: BorderRadius.circular(Radii.xs)),
+      onTap: desk ? null : state._ask,
+      child: Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: SizedBox(
+          width: wide,
+          child: RawGestureDetector(
+            // The way under it takes the focus and says where the mouse is; the list, the wheel.
+            behavior: HitTestBehavior.translucent,
+            excludeFromSemantics: true,
+            gestures: {if (desk || shown) VerticalDragGestureRecognizer: drag},
+            child: Stack(children: [
+              if (!desk && shown)
+                PositionedDirectional(
+                  end: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: _tap,
+                  child: GestureDetector(behavior: HitTestBehavior.translucent, excludeFromSemantics: true, onTap: state._ask),
+                ),
+              Positioned.fill(child: IgnorePointer(child: pill)),
+            ]),
           ),
-        )),
+        ),
       ),
     );
 
@@ -504,51 +448,71 @@ class _Handle extends StatelessWidget {
       opacity: shown ? 1 : 0,
       alwaysIncludeSemantics: true,
       duration: Motion.of(Motion.medium),
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(end: _bar(context)),
-        child: Stack(children: [
-          if (desk)
+      // On touch it comes in from the edge.
+      child: AnimatedSlide(
+        offset: shown || desk ? Offset.zero : Offset(Directionality.of(context) == TextDirection.ltr ? .05 : -.05, 0),
+        duration: Motion.of(Motion.medium),
+        curve: Curves.easeOut,
+        child: Padding(
+          padding: EdgeInsetsDirectional.only(end: _bar(context)),
+          child: Stack(children: [
+            if (desk)
+              PositionedDirectional(
+                end: 0,
+                top: 0,
+                bottom: 0,
+                width: wide,
+                child: Focus(
+                  focusNode: state._focus,
+                  onKeyEvent: state._key,
+                  child: MouseRegion(
+                    opaque: false,
+                    hitTestBehavior: HitTestBehavior.translucent,
+                    onHover: (e) => state._point(e.localPosition.dy),
+                    onExit: (_) => state._point(null),
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.translucent,
+                      excludeFromSemantics: true,
+                      onTapUp: (d) {
+                        state._focus.requestFocus();
+                        final y = d.localPosition.dy;
+                        if ((y - at - high / 2).abs() > high / 2) unawaited(state._turnTo(state._chapterAt(share(y)).roundToDouble()));
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            if (stopped != null)
+              PositionedDirectional(
+                end: desk ? 1 : 5,
+                top: top(state._share(stopped)) + high / 2 - (desk ? 2 : 3),
+                width: desk ? 10 : 6,
+                height: desk ? 4 : 6,
+                child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(color: p.s.primary, borderRadius: BorderRadius.circular(Radii.xs)))),
+              ),
+            PositionedDirectional(end: 0, top: at, width: desk ? wide : 48, height: high, child: grip),
             PositionedDirectional(
-              end: 0,
-              top: 0,
-              bottom: 0,
-              width: wide,
-              child: Focus(
-                focusNode: state._focus,
-                onKeyEvent: state._key,
-                child: MouseRegion(
-                  opaque: false,
-                  hitTestBehavior: HitTestBehavior.translucent,
-                  onHover: (e) => state._point(e.localPosition.dy),
-                  onExit: (_) => state._point(null),
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    excludeFromSemantics: true,
-                    onTapUp: (d) {
-                      state._focus.requestFocus();
-                      final y = d.localPosition.dy;
-                      if ((y - at - high / 2).abs() > high / 2) unawaited(state._turnTo(state._chapterAt(share(y)).roundToDouble()));
-                    },
+              end: desk ? wide + Gaps.min : 72,
+              top: (pointed != null && !held ? pointed : at + high / 2).clamp(20.0, math.max(20.0, height - 20)),
+              child: IgnorePointer(
+                child: FractionalTranslation(
+                  translation: const Offset(0, -.5),
+                  child: AnimatedSwitcher(
+                    duration: Motion.of(Motion.fast),
+                    switchInCurve: Curves.easeOutBack,
+                    switchOutCurve: Curves.easeIn,
+                    transitionBuilder: (child, a) => ScaleTransition(
+                      scale: a,
+                      alignment: AlignmentDirectional.centerEnd.resolve(Directionality.of(context)),
+                      child: child,
+                    ),
+                    child: says == null ? const SizedBox.shrink() : _Bubble(scale.name(says.round()), key: const ValueKey('bubble')),
                   ),
                 ),
               ),
             ),
-          if (stopped != null)
-            PositionedDirectional(
-              end: 1,
-              top: top(state._share(stopped)) + high / 2 - 2,
-              width: 10,
-              height: 4,
-              child: IgnorePointer(child: DecoratedBox(decoration: BoxDecoration(color: p.s.primary, borderRadius: BorderRadius.circular(Radii.xs)))),
-            ),
-          PositionedDirectional(end: 0, top: at, width: wide, height: high, child: grip),
-          if (says != null)
-            PositionedDirectional(
-              end: wide + Gaps.min,
-              top: (pointed != null && !held ? pointed : at + high / 2).clamp(20.0, math.max(20.0, height - 20)),
-              child: IgnorePointer(child: FractionalTranslation(translation: const Offset(0, -.5), child: _Bubble(scale.name(says.round())))),
-            ),
-        ]),
+          ]),
+        ),
       ),
     );
   }
@@ -556,18 +520,20 @@ class _Handle extends StatelessWidget {
 
 /// The chapter it's at, or would go to.
 class _Bubble extends StatelessWidget {
-  const _Bubble(this.number);
+  const _Bubble(this.number, {super.key});
   final String number;
 
   @override
   Widget build(BuildContext context) {
-    final p = Palette(context);
+    final p = Palette(context), text = Theme.of(context).textTheme, desk = isDesktop(context);
     return ExcludeSemantics(
-      child: DecoratedBox(
-        decoration: BoxDecoration(color: p.s.primary, borderRadius: BorderRadius.circular(Radii.sm)),
+      child: Material(
+        color: p.s.primary,
+        elevation: desk ? 0 : 3,
+        borderRadius: BorderRadius.circular(desk ? Radii.sm : Radii.lg),
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          child: Text(tr('Chapter {n}', {'n': number}), style: Theme.of(context).textTheme.titleSmall?.copyWith(color: p.s.onPrimary), maxLines: 1),
+          padding: desk ? const EdgeInsets.symmetric(horizontal: 12, vertical: 6) : const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          child: Text(tr('Chapter {n}', {'n': number}), style: (desk ? text.titleSmall : text.titleMedium)?.copyWith(color: p.s.onPrimary), maxLines: 1),
         ),
       ),
     );
@@ -621,120 +587,6 @@ class _AutoMark extends StatelessWidget {
       );
 }
 
-/// Turns [of] once the finger went twice [slop], before the lists and pages around take it.
-GestureRecognizerFactory _pan(_ChapterBrowseState? of, double slop) => GestureRecognizerFactoryWithHandlers<PanGestureRecognizer>(
-      PanGestureRecognizer.new,
-      (r) => r
-        ..gestureSettings = DeviceGestureSettings(touchSlop: slop)
-        ..onStart = ((_) => of?._turnStart())
-        ..onUpdate = ((d) => of?._turn(d.delta))
-        ..onEnd = ((_) => of?._turnEnd())
-        ..onCancel = (() => of?._turnEnd()),
-    );
-
-/// Dragging [child], a button, turns through the chapters of the [ChapterBrowse] with the same [link],
-/// and holding it asks for one's number. While they're in sight it has a browse's marks, which move
-/// with the list.
-class TurnsChapters extends StatelessWidget {
-  const TurnsChapters({super.key, required this.link, required this.child});
-  final BrowseLink link;
-  final Widget child;
-
-  static const _period = 40.0;
-
-  @override
-  Widget build(BuildContext context) => Watch(
-        on: [link._ready, ...Motion.parts],
-        builder: (context, button) {
-          final ready = link._ready.value;
-          return Semantics(
-            customSemanticsActions: ready ? {CustomSemanticsAction(label: tr('Go to a chapter')): () => link._browse?._ask()} : null,
-            child: RawGestureDetector(
-              excludeFromSemantics: true,
-              gestures: {
-                if (ready) ...{
-                  PanGestureRecognizer: _pan(link._browse, 5),
-                  LongPressGestureRecognizer: GestureRecognizerFactoryWithHandlers<LongPressGestureRecognizer>(
-                    LongPressGestureRecognizer.new,
-                    (r) => r
-                      ..onLongPress = () {
-                        haptic();
-                        link._browse?._ask();
-                      },
-                  ),
-                  TapGestureRecognizer: GestureRecognizerFactoryWithHandlers<TapGestureRecognizer>(
-                    TapGestureRecognizer.new,
-                    (r) => r.onSecondaryTap = () => link._browse?._ask(),
-                  ),
-                },
-              },
-              child: Stack(fit: StackFit.passthrough, children: [
-                button!,
-                Positioned(
-                  left: 20,
-                  right: 20,
-                  bottom: 0,
-                  height: 6,
-                  child: IgnorePointer(
-                    child: ValueListenableBuilder(
-                      valueListenable: link._says,
-                      builder: (context, _, marks) => AnimatedOpacity(
-                        // The hint's second line reaches down to them with large text.
-                        opacity: ready && !(link._browse?._hint?.isActive ?? false) ? 1 : 0,
-                        duration: Motion.of(Motion.medium),
-                        child: marks,
-                      ),
-                      child: RepaintBoundary(child: CustomPaint(painter: _ButtonMarks(link._moved, Theme.of(context).colorScheme.onPrimary))),
-                    ),
-                  ),
-                ),
-              ]),
-            ),
-          );
-        },
-        child: child,
-      );
-}
-
-/// The label of a button in [TurnsChapters]: [child], or the chapter it's at.
-class TurnedLabel extends StatelessWidget {
-  const TurnedLabel({super.key, required this.link, required this.child});
-  final BrowseLink link;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => ValueListenableBuilder(
-        valueListenable: link._says,
-        builder: (context, says, own) => says == null ? own! : SlotLabel(says, textAlign: TextAlign.start),
-        child: child,
-      );
-}
-
-class _ButtonMarks extends CustomPainter {
-  _ButtonMarks(this.moved, this.color) : super(repaint: moved);
-  final ValueNotifier<double> moved;
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const each = TurnsChapters._period / 5;
-    final middle = size.width / 2;
-    for (var i = -(middle / each).ceil() - 5; i <= middle / each; i++) {
-      final x = middle + i * each + moved.value, out = (x - middle).abs() / middle;
-      if (out >= 1) continue;
-      canvas.drawLine(
-          Offset(x, size.height),
-          Offset(x, size.height - (i % 5 == 0 ? 6 : 3.5)),
-          Paint()
-            ..color = color.withValues(alpha: .8 * (1 - out * out))
-            ..strokeWidth = 1.5);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_ButtonMarks old) => old.color != color || old.moved != moved;
-}
-
 /// The rows a [ChapterBrowse] around them goes through.
 class BrowseRows extends StatefulWidget {
   const BrowseRows({super.key, required this.scale, required this.newestFirst, required this.stopped, required this.rowHeight, required this.rowOf, required this.chapterAt, required this.sliver});
@@ -777,8 +629,6 @@ class _BrowseRowsState extends State<BrowseRows> {
     return true;
   }
 
-  bool get scrolling => _scroll.isScrollingNotifier.value;
-
   /// The list is what's on screen, not what's over it.
   bool get inSight => _sliver.geometry != null && _sliver.constraints.precedingScrollExtent - pixels < _scroll.viewportDimension / 2;
 
@@ -820,21 +670,24 @@ class _BrowseRowsState extends State<BrowseRows> {
   /// What stays over the list's top as it scrolls.
   double get _pinned => bars + (PlainRows.of(context) ? TopFade.height : 0);
 
-  int _turned(int chapter) => widget.newestFirst ? widget.scale!.last - chapter : chapter;
+  double _turned(double chapter) => widget.newestFirst ? widget.scale!.last - chapter : chapter;
 
-  /// The chapter at the top of the list, counted from the first.
-  int get top {
-    final scroll = _scroll, sliver = _sliver;
-    if (scroll.pixels >= scroll.maxScrollExtent - 1) return _turned(widget.scale!.last);
-    final down = scroll.pixels + _pinned - sliver.constraints.precedingScrollExtent + 2;
-    final row = switch (widget.rowHeight) { final height? => down ~/ height, null => (sliver.child! as _RenderJumpRows).rowAt(down) };
-    return _turned(widget.chapterAt(math.max(0, row)).clamp(0, widget.scale!.last));
+  /// The chapter at the top of the list, counted from the first; between two as its row leaves.
+  double get top {
+    final scroll = _scroll, sliver = _sliver, last = widget.scale!.last;
+    final down = math.max(0.0, scroll.pixels + _pinned - sliver.constraints.precedingScrollExtent);
+    final at = switch (widget.rowHeight) { final height? => down / height, null => (sliver.child! as _RenderJumpRows).rowAt(down) };
+    final row = at.floor(), chapter = widget.chapterAt(row);
+    final top = math.min(last.toDouble(), chapter + (widget.chapterAt(row + 1) - chapter) * (at - row));
+    // The last screen of rows never gets to the top, so it's counted in on the way there.
+    final end = 1 - left / scroll.viewportDimension;
+    return _turned(end <= 0 ? top : top + (last - top) * math.min(1, end));
   }
 
   /// Puts [chapter] at the top, without building the rows on the way.
-  void jump(int chapter) {
-    final scroll = _scroll, sliver = _sliver, row = widget.rowOf(_turned(chapter));
-    final at = switch (widget.rowHeight) { final height? => row * height, null => (sliver.child! as _RenderJumpRows).startAt(row) };
+  void jump(double chapter) {
+    final scroll = _scroll, sliver = _sliver, turned = _turned(chapter), row = widget.rowOf(turned.floor()), part = turned - turned.floor();
+    final at = switch (widget.rowHeight) { final height? => (row + part) * height, null => (sliver.child! as _RenderJumpRows).startAt(row, part) };
     final to = sliver.constraints.precedingScrollExtent + at - _pinned;
     scroll.jumpTo(to.clamp(0, math.max(0, scroll.maxScrollExtent)));
     // How long the list is was a guess until its last rows were built.
@@ -868,13 +721,13 @@ class _RenderJumpRows extends RenderSliverList {
 
   (int, double)? _start;
 
-  /// Where the row [index] is. One not built starts the list over there, at a guess of how tall the
+  /// Where the row [index] is, and [part] of it further. One not built starts the list over there, at a guess of how tall the
   /// rows before it are; [RenderSliverList] puts that right as they're scrolled to.
-  double startAt(int index) {
+  double startAt(int index, double part) {
     final first = firstChild, last = lastChild;
     if (first == null || last == null) return 0;
     for (RenderBox? c = first; c != null; c = childAfter(c)) {
-      if (indexOf(c) == index) return childScrollOffset(c)!;
+      if (indexOf(c) == index) return childScrollOffset(c)! + paintExtentOf(c) * part;
     }
     final from = indexOf(first), begin = childScrollOffset(first)!;
     final each = (childScrollOffset(last)! + paintExtentOf(last) - begin) / (indexOf(last) - from + 1);
@@ -884,14 +737,14 @@ class _RenderJumpRows extends RenderSliverList {
     return at;
   }
 
-  /// The row [down] the list, of those built.
-  int rowAt(double down) {
+  /// The row [down] the list, of those built, and how much of it is above there.
+  double rowAt(double down) {
     var c = firstChild;
     if (c == null) return 0;
     for (var next = childAfter(c); next != null && childScrollOffset(next)! <= down; next = childAfter(next)) {
       c = next;
     }
-    return indexOf(c!);
+    return indexOf(c!) + ((down - childScrollOffset(c)!) / math.max(1, paintExtentOf(c))).clamp(0, 1);
   }
 
   @override

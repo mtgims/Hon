@@ -1308,38 +1308,29 @@ Future<void> tourPages(Audit a) async {
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.long)));
   await settle(t, 6);
   Finder handle() => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == tr('Go to a chapter'));
-  app.settings.browseHints = 0;
   await Scrollable.ensureVisible(t.element(find.byType(BrowseRows, skipOffstage: false).last));
   await settle(t, 2);
-  await a.check('Series page › how chapters are browsed');
-  await t.pump(const Duration(seconds: 5));
-  await settle(t, 2);
   await a.check('Series page › chapters');
-  final turns = find.byType(TurnsChapters).hitTestable();
-  if (turns.evaluate().isNotEmpty) {
-    final g = await t.startGesture(t.getCenter(turns));
-    await g.moveBy(const Offset(20, 0));
-    await g.moveBy(const Offset(60, 0));
+  final touch = !isDesktop(t.element(handle().last));
+  if (touch) {
+    await t.drag(find.byType(DetailScreen).last, const Offset(0, -60));
     await settle(t, 2);
-    await a.check('Series page › browsing chapters');
-    await g.up();
-    await settle(t, 2);
-    await t.longPress(turns);
+    await t.tapAt(t.getRect(handle().last).centerRight - const Offset(10, 0));
     await settle(t, 2);
     await a.check('Series page › go to a chapter');
-    await t.enterText(find.byType(TextField).last, '613');
+    await t.enterText(find.byType(TextField).last, '700');
     await t.tap(find.text(tr('Go')).last);
-  } else {
-    int at() => int.parse(t.widget<Semantics>(handle().last).properties.value!);
-    final g = await t.startGesture(t.getCenter(handle().last), kind: PointerDeviceKind.mouse);
-    await g.moveBy(const Offset(0, 5));
-    final from = at();
-    await g.moveBy(const Offset(0, 120));
     await settle(t, 2);
-    await a.check('Series page › browsing chapters');
-    await g.moveBy(Offset(0, 120 * (at() - 614) / (from - at())));
-    await g.up();
   }
+  int at() => int.parse(t.widget<Semantics>(handle().last).properties.value!);
+  final g = await t.startGesture(t.getCenter(handle().last), kind: touch ? PointerDeviceKind.touch : PointerDeviceKind.mouse);
+  await g.moveBy(const Offset(0, 5));
+  final from = at();
+  await g.moveBy(const Offset(0, 120));
+  await settle(t, 2);
+  await a.check('Series page › browsing chapters');
+  await g.moveBy(Offset(0, 120 * (at() - 614) / (from - at())));
+  await g.up();
   await settle(t, 2);
   expect(find.textContaining('612').hitTestable(), findsWidgets);
   await a.check('Series page › deep in the chapters');

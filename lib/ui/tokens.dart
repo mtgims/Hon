@@ -140,8 +140,8 @@ abstract final class Delays {
   static const chapterName = Duration(milliseconds: 2800);
   static const coverTooltip = Duration(milliseconds: 600);
 
-  /// How a button that turns the chapters is used, on it.
-  static const browseHint = Duration(seconds: 4);
+  /// A chapter list's handle on touch, once the list stops.
+  static const handle = Duration(seconds: 2);
 }
 
 /// Fixed sizes: text that sits on pictures or follows a platform's own spec.

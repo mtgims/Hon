@@ -1,5 +1,5 @@
 // Going through a long list of chapters.
-import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton, kPrimaryButton, kSecondaryButton;
+import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton;
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +12,7 @@ import 'package:hon/ui/detail_screen.dart';
 import 'package:hon/ui/kit/kit.dart';
 import 'package:hon/ui/navigation.dart';
 import 'package:hon/ui/reader_chapters.dart';
+import 'package:hon/ui/title_page.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'favorites_test.dart' show start;
@@ -50,10 +51,6 @@ Future<int> built(Future<void> Function() run) async {
 Finder handle() => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Go to a chapter');
 String at(WidgetTester t) => t.widget<Semantics>(handle()).properties.value!;
 
-/// Continue.
-Finder button() => find.byType(TurnsChapters);
-String says(WidgetTester t) => t.widget<RichText>(find.descendant(of: find.descendant(of: button(), matching: find.byType(TurnedLabel)), matching: find.byType(RichText))).text.toPlainText();
-
 /// Goes by a key, once a click on the handle gave it the focus.
 Future<void> key(WidgetTester t, LogicalKeyboardKey k) async {
   await t.tapAt(t.getCenter(handle()), kind: PointerDeviceKind.mouse);
@@ -71,9 +68,8 @@ Future<void> turn(WidgetTester t, TestGesture g, Offset by, {int steps = 20}) as
 }
 
 void main() {
-  Future<void> title(WidgetTester t, {String layout = 'touch', Size size = const Size(390, 844), String style = 'material', String scrollbars = 'off', bool hint = false}) async {
+  Future<void> title(WidgetTester t, {String layout = 'touch', Size size = const Size(390, 844), String style = 'material', String scrollbars = 'off'}) async {
     await start(t, layout: layout, size: size, style: style);
-    if (!hint) app.settings.browseHints = 3;
     app.settings.set('theme.scrollbars', scrollbars);
     final s = long(1050);
     app.sources['ch'] = _Source(s);
@@ -83,103 +79,112 @@ void main() {
     await t.pumpAndSettle();
   }
 
+  double shown(WidgetTester t) => t.widget<AnimatedOpacity>(find.ancestor(of: handle(), matching: find.byType(AnimatedOpacity)).first).opacity;
+
   for (final style in ['material', 'ios']) {
-    testWidgets("Continue turns through the title's chapters, and says which one it's at ($style)", (t) async {
+    testWidgets("on a phone the handle comes with a scroll, goes through the title's chapters and leaves ($style)", (t) async {
       await title(t, style: style);
       for (var i = 0; nav.bars.hidden < 1 && i < 10; i++) {
         await t.drag(find.byType(DetailScreen), const Offset(0, -300));
         await t.pumpAndSettle();
       }
       expect(nav.bars.hidden, 1);
-      final own = says(t), before = t.getCenter(button());
+      expect(shown(t), 1);
+      await t.pump(const Duration(milliseconds: 2100));
+      await t.pumpAndSettle();
+      expect(shown(t), 0);
 
-      final g = await t.startGesture(before);
-      await turn(t, g, const Offset(12, 0), steps: 2);
-      // To the right is towards the first, and only the rows there are built.
-      final n = await built(() => turn(t, g, const Offset(130, 0), steps: 1));
+      // Away, its place is the list's.
+      final hidden = at(t);
+      await t.tapAt(t.getCenter(handle()));
+      await t.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      await t.dragFrom(t.getCenter(handle()), const Offset(0, -60));
+      await t.pumpAndSettle();
+      expect(int.parse(hidden) - int.parse(at(t)), lessThan(5));
+      expect(shown(t), 1);
+
+      final g = await t.startGesture(t.getCenter(handle()));
+      await g.moveBy(const Offset(0, 5));
+      final n = await built(() => turn(t, g, const Offset(0, 200), steps: 1));
       expect(n, lessThan(60));
-      final far = int.parse(RegExp(r'^Chapter (\d+)$').firstMatch(says(t))!.group(1)!);
-      expect(far, inInclusiveRange(450, 700));
+      final far = int.parse(at(t));
+      expect(far, inInclusiveRange(500, 850));
+      expect(find.text('Chapter $far'), findsWidgets);
       expect(find.descendant(of: find.byType(BrowseRows), matching: row(far)).hitTestable(), findsOneWidget);
+      // Held still, it stays.
+      await t.pump(const Duration(seconds: 3));
+      expect(shown(t), 1);
 
-      // At the end of the list nothing moves under the finger.
-      for (var i = 0; i < 30; i++) {
-        await turn(t, g, const Offset(12, 0), steps: 1);
-        expect(t.getCenter(button()), before);
-      }
-      expect(says(t), 'Chapter 1');
+      // At the end of the list nothing moves under the finger, nor does it go under Continue.
+      final read = t.getRect(find.byType(TitleButtons));
+      await turn(t, g, const Offset(0, 800));
+      expect(at(t), '1');
+      expect(t.getRect(find.byType(TitleButtons)), read);
+      expect(t.getRect(handle()).bottom, lessThanOrEqualTo(read.top));
       await g.up();
       await t.pumpAndSettle();
-      expect(says(t), own);
       expect(row(1).hitTestable(), findsOneWidget);
-      expect(find.byType(DetailScreen), findsOneWidget, reason: "it wasn't tapped");
       expect(nav.bars.hidden, 0, reason: 'the end of the list brings the bar back');
-      expect(t.takeException(), isNull);
-      await t.pumpWidget(const SizedBox());
-    });
-  }
-
-  for (final (how, buttons) in const [('holding', kPrimaryButton), ('right-clicking', kSecondaryButton)]) {
-    testWidgets("$how Continue asks for a chapter's number", (t) async {
-      await title(t);
-      await t.drag(find.byType(DetailScreen), const Offset(0, -900));
+      await t.pump(const Duration(milliseconds: 2100));
       await t.pumpAndSettle();
-      Future<void> ask(String number) async {
-        buttons == kPrimaryButton ? await t.longPress(button()) : await t.tap(button(), buttons: buttons);
-        await t.pumpAndSettle();
-        await t.enterText(find.byType(TextField).last, number);
-        await t.tap(find.widgetWithText(FilledButton, 'Go'));
-        await t.pumpAndSettle();
-      }
-
-      await ask('500');
-      expect(row(500).hitTestable(), findsOneWidget);
-      // Past the last is the last, and something else nowhere.
-      await ask('9999');
-      expect(row(1050).hitTestable(), findsOneWidget);
-      await ask('x');
-      expect(row(1050).hitTestable(), findsOneWidget);
+      expect(shown(t), 0);
       expect(t.takeException(), isNull);
       await t.pumpWidget(const SizedBox());
     });
   }
 
-  testWidgets('above the chapters Continue is only a button', (t) async {
-    await title(t, size: const Size(390, 560));
-    await t.drag(button(), const Offset(150, 0));
+  testWidgets("tapping the handle asks for a chapter's number", (t) async {
+    await title(t);
+    Future<void> ask(String number) async {
+      await t.drag(find.byType(DetailScreen), const Offset(0, -300));
+      await t.pumpAndSettle();
+      await t.tapAt(t.getCenter(handle()) + const Offset(16, 0));
+      await t.pumpAndSettle();
+      await t.enterText(find.byType(TextField).last, number);
+      await t.tap(find.widgetWithText(FilledButton, 'Go'));
+      await t.pumpAndSettle();
+    }
+
+    await t.drag(find.byType(DetailScreen), const Offset(0, -900));
     await t.pumpAndSettle();
-    expect(mainList(t)!.pixels, 0);
+    await ask('500');
+    expect(row(500).hitTestable(), findsOneWidget);
+    // Past the last is the last, and something else nowhere.
+    await ask('9999');
+    expect(row(1050).hitTestable(), findsOneWidget);
+    await ask('x');
+    expect(row(1040).hitTestable(), findsOneWidget);
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets("Continue says how it's dragged, until it was or three times", (t) async {
-    await title(t, size: const Size(390, 560), hint: true);
-    Finder hint() => find.text('Drag to browse chapters');
-    expect(hint(), findsNothing);
+  testWidgets('the handle moves evenly with the list, to its very end', (t) async {
+    await title(t);
     await t.drag(find.byType(DetailScreen), const Offset(0, -900));
     await t.pumpAndSettle();
-    expect(hint().hitTestable(), findsOneWidget);
-    // The marks along the button make room for it.
-    double marks() => t.widget<AnimatedOpacity>(find.descendant(of: button(), matching: find.byType(AnimatedOpacity))).opacity;
-    expect(marks(), 0);
-    await t.pump(const Duration(milliseconds: 4100));
+    final list = pageOf(t), way = <double>[];
+    // How long it is was a guess until its end was built.
+    list.jumpTo(list.maxScrollExtent);
     await t.pumpAndSettle();
-    expect(hint(), findsNothing);
-    expect(marks(), 1);
-    expect(app.settings.browseHints, 1);
-    await t.drag(find.byType(DetailScreen), const Offset(0, -300));
+    list.jumpTo(list.maxScrollExtent);
     await t.pumpAndSettle();
-    expect(hint(), findsNothing, reason: 'once a visit');
-    await t.drag(button(), const Offset(60, 0));
-    await t.pumpAndSettle();
-    expect(app.settings.browseHints, 3);
+    for (var left = 1400.0; left >= 0; left -= 20) {
+      list.jumpTo(list.maxScrollExtent - left);
+      await t.pumpAndSettle();
+      way.add(t.getCenter(handle()).dy);
+    }
+    for (var i = 1; i < way.length; i++) {
+      expect(way[i] - way[i - 1], inInclusiveRange(0, 1.5));
+    }
+    expect(at(t), '1');
     await t.pumpWidget(const SizedBox());
   });
 
   for (final (layout, size) in const [('touch', Size(844, 390)), ('desktop', Size(1400, 860)), ('desktop', Size(640, 700))]) {
-    testWidgets("where the title's page has no button over it, a handle goes through the chapters ($layout ${size.width.toInt()}x${size.height.toInt()})", (t) async {
+    testWidgets("a handle goes through the chapters ($layout ${size.width.toInt()}x${size.height.toInt()})", (t) async {
       await title(t, layout: layout, size: size, style: 'auto');
-      for (var i = 0; handle().evaluate().isEmpty && i < 60; i++) {
+      for (var i = 0; (handle().evaluate().isEmpty || layout == 'touch' && shown(t) == 0) && i < 60; i++) {
         final list = find.byType(BrowseRows, skipOffstage: false).evaluate().isEmpty ? mainList(t)! : pageOf(t);
         list.jumpTo(list.pixels + 100);
         await t.pumpAndSettle();
@@ -241,8 +246,8 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  for (final (layout, size) in const [('touch', Size(844, 390)), ('desktop', Size(1896, 1030)), ('desktop', Size(1400, 860)), ('desktop', Size(941, 1030)), ('desktop', Size(640, 700))]) {
-    for (final bars in layout == 'desktop' ? ['off', 'always'] : ['off']) {
+  for (final (layout, size) in const [('desktop', Size(1896, 1030)), ('desktop', Size(1400, 860)), ('desktop', Size(941, 1030)), ('desktop', Size(640, 700))]) {
+    for (final bars in ['off', 'always']) {
       testWidgets('the handle covers no button or row ($layout ${size.width.toInt()}x${size.height.toInt()}, scrollbars $bars)', (t) async {
         await title(t, layout: layout, size: size, style: 'auto', scrollbars: bars);
         for (var i = 0; handle().evaluate().isEmpty && i < 60; i++) {
@@ -260,6 +265,23 @@ void main() {
         await t.pumpWidget(const SizedBox());
       });
     }
+  }
+
+  for (final size in const [Size(390, 844), Size(844, 390)]) {
+    testWidgets('on touch a button under the handle still takes a tap (${size.width.toInt()}x${size.height.toInt()})', (t) async {
+      await title(t, size: size);
+      for (var i = 0; (handle().evaluate().isEmpty || shown(t) == 0) && i < 20; i++) {
+        await t.drag(find.byType(DetailScreen), const Offset(0, -150));
+        await t.pumpAndSettle();
+      }
+      final h = t.getRect(handle());
+      final at = find.descendant(of: find.byType(BrowseRows), matching: find.byWidgetPredicate((w) => w is IconButton)).evaluate().map((e) => t.getRect(find.byWidget(e.widget))).where((r) => r.overlaps(h));
+      for (final r in at) {
+        // What a tap asks the number with ends where the buttons do.
+        expect(r.right, lessThanOrEqualTo(h.right - 20));
+      }
+      await t.pumpWidget(const SizedBox());
+    });
   }
 
   testWidgets('in the reader it covers no row, and the wheel and a middle click work over it', (t) async {
@@ -281,15 +303,14 @@ void main() {
 
   testWidgets('the handle shows while the mouse is over the chapters', (t) async {
     await reader(t, 400);
-    double shown() => t.widget<AnimatedOpacity>(find.ancestor(of: handle(), matching: find.byType(AnimatedOpacity)).first).opacity;
-    expect(shown(), 0);
+    expect(shown(t), 0);
     final mouse = await t.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: t.getCenter(find.byType(ChapterBrowse)));
     await t.pumpAndSettle();
-    expect(shown(), 1);
+    expect(shown(t), 1);
     await mouse.moveTo(Offset.zero);
     await t.pumpAndSettle();
-    expect(shown(), 0);
+    expect(shown(t), 0);
     await mouse.removePointer();
     await t.pumpWidget(const SizedBox());
   });

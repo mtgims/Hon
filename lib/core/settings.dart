@@ -566,7 +566,7 @@ class Settings extends ChangeNotifier with Store {
   static const _ofDevice = {
     ..._place, 'reader.dim', 'reader.warm', 'ui.window', 'ui.renderer', 'net.browser', 'net.drawn', 'backup.every', 'backup.dir', 'backup.last', 'backup.mark', 'sync.name', 'sync.filters', 'sync.searches', 'sync.extensions', 'update.skip', 'update.checked', 'about.seen',
   };
-  static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved', 'chapters.browseHints'};
+  static const _asked = {'ui.languageAsked', 'bl.adultAsked', 'lib.downloadsMoved'};
 
   /// Those of a backup, [m], in the place of these; or with [add], only what isn't set here, and
   /// lists and per-title settings joined. [folder]: the library folder of [m] can be used here.
@@ -821,14 +821,6 @@ class Settings extends ChangeNotifier with Store {
     } else {
       _v['lib.lastTab'] = id;
     }
-    _file?.schedule(() => _written);
-  }
-
-  /// How often a long chapter list showed how it's browsed.
-  int get browseHints => switch (_r('chapters.browseHints')) { final int n => n, _ => 0 };
-  set browseHints(int n) {
-    if (n == browseHints) return;
-    _v['chapters.browseHints'] = n;
     _file?.schedule(() => _written);
   }
 

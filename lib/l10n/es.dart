@@ -1361,7 +1361,6 @@ const es419 = <String, Object>{
   'Back button in a section': 'Botón atrás dentro de una sección',
   'Go': 'Ir',
   'Go to a chapter': 'Ir a un capítulo',
-  'Drag to browse chapters': 'Arrastra para ver capítulos',
   'Go to the first section': 'Ir a la primera sección',
   'Go to the previous section': 'Ir a la sección anterior',
   'Leave the app': 'Salir de la app',
