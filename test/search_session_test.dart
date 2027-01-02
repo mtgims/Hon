@@ -656,6 +656,38 @@ void main() {
       s.dispose();
     });
 
+    test('while another page covers the results one source at a time is asked and few pages load, and the rest once they show', () async {
+      app.settings.set('versions.quality', false);
+      final sites = [for (var i = 0; i < 30; i++) HeldPages('m$i', 'M$i', [series('m$i', 'Solo Leveling', numbers: upTo(3))])];
+      app.sources.addAll({for (final x in sites) x.id: x});
+      final s = SearchSession(sites, SearchQuery(text: 'Solo Leveling'),
+          settings: app.settings, library: app.library, copies: app.copies, atOnce: 10, batch: Duration.zero, away: false)
+        ..start();
+      await pumpEventQueue();
+      int asked() => sites.where((x) => x.searches > 0).length;
+      int pages() => sites.fold(0, (n, x) => n + x.details.length);
+      expect(asked(), 10);
+
+      s.covered(true);
+      for (final x in sites.take(10)) {
+        x.answer.complete();
+      }
+      await pumpEventQueue();
+      expect(asked(), 11, reason: 'one at a time once those that ran are in');
+      expect(pages(), 2);
+      s
+        ..scrolling(true)
+        ..scrolling(false);
+      await Future<void>.delayed(const Duration(milliseconds: 1200));
+      expect((asked(), pages()), (11, 2), reason: 'scrolling that ends under the other page changes nothing');
+
+      s.covered(false);
+      await pumpEventQueue();
+      expect(asked(), 20);
+      expect(pages(), 10);
+      s.dispose();
+    });
+
     testWidgets('the list is brought up to date less often while the results are scrolled', (t) async {
       app.settings.set('versions.quality', false);
       app.copies.compared = 20;

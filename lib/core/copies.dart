@@ -804,7 +804,8 @@ class NameSearch {
     if (!_done.isCompleted && !busy && _sources.every(results.containsKey)) _done.complete();
   }
 
-  /// `search.parallel` changed.
+  /// How many sources are asked at once.
+  void setLimit(int n) => _pool.setLimit(n);
 
   void stop() => _stop.stop();
 }

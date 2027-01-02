@@ -151,7 +151,7 @@ bool _sameList<T>(List<T> a, List<T> b) {
 class SearchSession extends ChangeNotifier with Store {
   SearchSession(this.sources, this.query,
       {required this.settings, required this.library, this.copies, this.batch = const Duration(milliseconds: 100), bool away = true, int? atOnce})
-      : _pool = Pool(atOnce ?? copies?.atOnce ?? Copies.sourcesAtOnce) {
+      : _atOnce = atOnce ?? copies?.atOnce ?? Copies.sourcesAtOnce {
     _tellBatch = Batch(batch, _tell);
     _filters = Listenable.merge([for (final k in _filterParts) settings.part(k)])..addListener(_refilter);
     library.addListener(_libraryChanged);
@@ -203,7 +203,8 @@ class SearchSession extends ChangeNotifier with Store {
   /// Everything Best versions reads besides the answers.
   static const _bestParts = ['versions.', Settings.chapterPart, 'browse.languages'];
 
-  final Pool _pool;
+  final int _atOnce;
+  late final _pool = Pool(_atOnce);
   final _stop = Stop();
   late final Listenable _filters;
   final _answers = <String, SourceAnswer>{};
@@ -232,11 +233,11 @@ class SearchSession extends ChangeNotifier with Store {
   final _pages = <String>{};
 
   /// Series and sample pages at once: more keep the processor from drawing.
-  static const _loads = 32, _loadsScrolling = 8, _urgentScrolling = 16;
+  static const _loads = 32, _loadsScrolling = 8, _urgentScrolling = 16, _loadsCovered = 2;
   final _turns = Turns(_loads, patience: const Duration(seconds: 2), spare: 8);
 
   Timer? _still;
-  var _moving = false;
+  var _moving = false, _covered = false;
 
   /// Fewer pages load while the results are scrolled, and until they've been still for a moment:
   /// one swipe seldom comes alone.
@@ -245,13 +246,34 @@ class SearchSession extends ChangeNotifier with Store {
     if (_stop.stopped) return;
     if (now) {
       _moving = true;
-      _turns.setLimit(_loadsScrolling, urgent: _urgentScrolling);
+      _setLimits();
     } else {
       _still = Timer(const Duration(seconds: 1), () {
         _moving = false;
-        _turns.setLimit(_loads);
+        _setLimits();
       });
     }
+  }
+
+  /// While another page covers the results little more is started, so that page gets the
+  /// processor; the rest goes on once they show again.
+  void covered(bool now) {
+    if (_stop.stopped || now == _covered) return;
+    _covered = now;
+    _setLimits();
+    if (now) return;
+    _resting?.cancel();
+    if (_bestDirty) _mark(const []);
+  }
+
+  void _setLimits() {
+    _pool.setLimit(_covered ? 1 : _atOnce);
+    _other?.setLimit(_covered ? 1 : copies!.atOnce);
+    _covered
+        ? _turns.setLimit(_loadsCovered)
+        : _moving
+            ? _turns.setLimit(_loadsScrolling, urgent: _urgentScrolling)
+            : _turns.setLimit(_loads);
   }
 
   static const _unlikely = 3;
@@ -756,15 +778,15 @@ class SearchSession extends ChangeNotifier with Store {
 
   /// Until when Best versions waits to be brought up to date again, so that it takes no more than
   /// a small part of the time however many copies there are, and less while the results are
-  /// scrolled. Answers are told meanwhile.
+  /// scrolled or covered. Answers are told meanwhile.
   Timer? _resting;
   static const _restMost = Duration(milliseconds: 250), _restMoving = Duration(milliseconds: 600);
 
   void _rest(Duration worked) {
     if (batch == Duration.zero || _stop.stopped) return;
-    final d = _moving ? _restMoving : worked * 10;
+    final slow = _moving || _covered, d = slow ? _restMoving : worked * 10;
     if (d <= batch) return;
-    _resting = Timer(_moving || d < _restMost ? d : _restMost, () {
+    _resting = Timer(slow || d < _restMost ? d : _restMost, () {
       if (_bestDirty) _mark(const []);
     });
   }

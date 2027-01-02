@@ -518,7 +518,7 @@ class AllSourcesResults extends StatefulWidget {
   State<AllSourcesResults> createState() => _AllSourcesResultsState();
 }
 
-class _AllSourcesResultsState extends State<AllSourcesResults> {
+class _AllSourcesResultsState extends State<AllSourcesResults> with RebuildWhenShown {
   late final List<Source> sources;
   late final SearchSession session;
   late final int leftOut;
@@ -530,6 +530,9 @@ class _AllSourcesResultsState extends State<AllSourcesResults> {
     leftOut = app.sources.length - sources.length;
     session = SearchSession(sources, widget.query, settings: app.settings, library: app.library, copies: app.copies, away: app.persist, batch: app.persist ? const Duration(milliseconds: 100) : Duration.zero)..start();
   }
+
+  @override
+  void onShown(bool shown) => session.covered(!shown);
 
   @override
   void dispose() {

@@ -40,7 +40,11 @@ mixin RebuildWhenShown<T extends StatefulWidget> on State<T> {
     }
   }
 
+  /// Called when the page shows or is covered, and at first.
+  void onShown(bool shown) {}
+
   void _caughtUp() {
+    onShown(_showing);
     if (!_showing || !_missed) return;
     _missed = false;
     setState(() {});
@@ -51,6 +55,7 @@ mixin RebuildWhenShown<T extends StatefulWidget> on State<T> {
     super.didChangeDependencies();
     _shown?.removeListener(_caughtUp);
     _shown = TickerMode.getValuesNotifier(context)..addListener(_caughtUp);
+    onShown(_showing);
   }
 
   @override

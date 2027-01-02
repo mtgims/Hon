@@ -52,6 +52,18 @@ class SlowSource extends SeriesSource {
   }
 }
 
+/// Its search answers once [gate] opens.
+class SlowSearch extends SlowSource {
+  SlowSearch(String id) : super(id, id, const []);
+  bool asked = false;
+  @override
+  Future<ResultPage> search(SearchQuery q, {String? cursor, Stop? stop}) async {
+    asked = true;
+    await gate.future;
+    return ResultPage([]);
+  }
+}
+
 class AskedSource extends SlowSource {
   AskedSource(super.id, super.name, super.full);
   bool asked = false;
@@ -1131,6 +1143,38 @@ void main() {
 
   // Under the reader, every series page that came in rebuilt the whole list: the reader's
   // first seconds lagged until the last source answered.
+  testWidgets('a page opened over the search leaves it one source to ask at a time, until it shows again', (t) async {
+    await t.runAsync(() async {
+      final d = await Directory.systemTemp.createTemp();
+      addTearDown(() => d.deleteSync(recursive: true));
+      app = await App.create(dataDir: d.path, libraryDir: '${d.path}/lib', secrets: Secrets(null), persist: false);
+    });
+    app.settings.set('theme.motion', 'off');
+    app.copies.atOnce = 3;
+    final sites = [for (var i = 0; i < 9; i++) SlowSearch('s$i')];
+    for (final x in sites) {
+      app.sources[x.id] = x;
+    }
+    final nav = GlobalKey<NavigatorState>();
+    await t.pumpWidget(MaterialApp(navigatorKey: nav, home: Scaffold(body: AllSourcesResults(SearchQuery(text: 'Kumo desu ga')))));
+    await t.pump();
+    int asked() => sites.where((x) => x.asked).length;
+    expect(asked(), 3);
+
+    unawaited(nav.currentState!.push(MaterialPageRoute<void>(builder: (_) => const ColoredBox(color: Colors.black))));
+    await t.pumpAndSettle();
+    for (final x in sites.where((x) => x.asked).toList()) {
+      x.gate.complete();
+    }
+    await t.pump();
+    expect(asked(), 4);
+
+    nav.currentState!.pop();
+    await t.pumpAndSettle();
+    expect(asked(), 6);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('series pages that come in while the search is covered rebuild it only once it shows', (t) async {
     final gate = Completer<void>();
     await t.runAsync(() async {
