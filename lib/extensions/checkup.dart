@@ -509,8 +509,9 @@ Future<Checkup> checkSource(ExtensionSource s,
     if (misnamed.isNotEmpty) st.warn(misnamed.join('; '));
   });
 
-  /// The title as it is now, with its cover and three pages of [chapter].
-  Future<SeenTitle> see(Gallery g, Gallery chapter, {List<int>? at}) async {
+  /// The title as it is now, with its cover and some pages of [chapter]: [at], the ones a known
+  /// answer has, and those [SeenTitle.pagesToSee] picks.
+  Future<SeenTitle> see(Gallery g, Gallery chapter, {List<int> at = const [], bool closely = false}) async {
     SeenPicture? cover;
     if (g.thumb.isNotEmpty) {
       try {
@@ -521,11 +522,20 @@ Future<Checkup> checkSource(ExtensionSource s,
       }
     }
     final pictures = <SeenPicture>[];
-    for (final i in {...?at?.where((i) => i < chapter.pages), if (at == null && chapter.pages > 0) ...[0, chapter.pages ~/ 2, chapter.pages - 1]}) {
-      final bytes = await image(await s.pageUrl(chapter, i));
+    final usual = SeenTitle.pagesToSee(chapter.pages);
+    for (final i in {...usual, ...at.where((i) => i < chapter.pages), if (closely) ...SeenTitle.pagesToSee(chapter.pages, closely: true)}) {
+      final Uint8List bytes;
+      try {
+        bytes = await image(await s.pageUrl(chapter, i));
+      } on SourceException catch (e) {
+        // The site asked to slow down: what it was asked for beyond the usual pages can wait.
+        if (e.code == 'limit' && !usual.contains(i)) break;
+        rethrow;
+      }
       await _decodes(bytes, '${g.title}, page ${i + 1}');
       pictures.add(await SeenPicture.of(i, bytes));
     }
+    pictures.sort((a, b) => a.page - b.page);
     return SeenTitle(
       id: g.id,
       title: g.title,
@@ -542,6 +552,8 @@ Future<Checkup> checkSource(ExtensionSource s,
     );
   }
 
+  int shortest(List<int> pages) => pages.isEmpty ? -1 : pages.indexOf(pages.reduce(min));
+
   if (look != null) {
     await step('Known titles', (st) async {
       final wrong = <String>[], changed = <String>[];
@@ -550,12 +562,14 @@ Future<Checkup> checkSource(ExtensionSource s,
         final picked = {for (final o in opened) o.title.id: o}.values.toList()
           ..sort((a, b) => b.title.chapters.length.compareTo(a.title.chapters.length));
         if (picked.isEmpty) throw _Skip('no title opened');
-        for (final o in picked.take(2)) {
-          look.titles.add(await see(o.title, o.chapter));
+        final two = picked.take(2).toList(), short = shortest([for (final o in two) o.chapter.pages]);
+        for (final (i, o) in two.indexed) {
+          look.titles.add(await see(o.title, o.chapter, closely: i == short));
         }
       }
       var gone = 0;
-      for (final k in known) {
+      final short = shortest([for (final k in known) k.pages]);
+      for (final (i, k) in known.indexed) {
         if (cancelled?.call() ?? false) break;
         final Gallery g;
         try {
@@ -568,7 +582,7 @@ Future<Checkup> checkSource(ExtensionSource s,
         }
         final ch = k.series ? k.chapterIn(g) : null;
         final chapter = ch != null ? await s.chapter(g, ch.id) : g;
-        final now = await see(g, chapter, at: chapter.pages == k.pages ? [for (final p in k.pictures) p.page] : null);
+        final now = await see(g, chapter, at: chapter.pages == k.pages ? [for (final p in k.pictures) p.page] : const [], closely: i == short);
         look.titles.add(now);
         final d = k.compare(now);
         wrong.addAll([for (final x in d.wrong) '${k.title}: $x']);
@@ -583,7 +597,7 @@ Future<Checkup> checkSource(ExtensionSource s,
       }
       // First and last pages are often a group's credits; the middle one is the title's own.
       if (look.titles case [final a, final b] when a.pictures.length > 2 && b.pictures.length > 2) {
-        final x = a.pictures[1].print, y = b.pictures[1].print;
+        final x = a.middle.print, y = b.middle.print;
         if (!x.blank && x.same(y)) wrong.add('${a.title} and ${b.title} have the same page');
       }
       if (wrong.isNotEmpty) throw Exception([...wrong, ...changed].join('; '));

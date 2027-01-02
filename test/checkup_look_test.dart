@@ -12,6 +12,7 @@ import 'package:hon/extensions/checkup_look.dart';
 import 'package:hon/extensions/checkup_run.dart';
 import 'package:hon/extensions/extension_source.dart';
 import 'package:hon/extensions/protocol.dart';
+import 'package:hon/sources/source.dart';
 import 'package:image/image.dart' as img;
 
 /// A made-up site: 12 titles, title 1 with 200 chapters and the rest with 5, every chapter of 9
@@ -52,7 +53,7 @@ var extension = {
   async pages(req) {
     var n = broken === 'short' ? 2 : 9, out = [];
     for (var i = 0; i < n; i++) {
-      var p = broken === 'shuffled' ? (i * 2 + 1) % n : i;
+      var p = broken === 'shuffled' ? (i * 2 + 1) % n : broken === 'swapped' && (i === 2 || i === 6) ? 8 - i : i;
       out.push('https://pictures.test/' + (broken === 'notice' ? 'notice' : req.id + '-' + req.chapter + '-' + p));
     }
     return out;
@@ -99,7 +100,7 @@ void main() {
   test('with nothing known, the title with most chapters and another are looked at', () async {
     final c = await check(site(), known: const []);
     expect((c.look!.titles.length, c.look!.titles.first.title, c.look!.titles.first.chapters), (2, 'Story 1', 200));
-    expect([for (final p in c.look!.titles.first.pictures) p.page], [0, 4, 8]);
+    expect([for (final t in c.look!.titles) [for (final p in t.pictures) p.page]], [[0, 1, 2, 3, 4, 5, 6, 7, 8], [0, 4, 8]]);
     expect(c.look!.listing.length, 12);
     expect(c.look!.listing.where((l) => l.cover != null).length, 3);
     expect(img.decodeJpg(c.look!.titles.first.pictures.first.jpeg!)!.width, 120);
@@ -118,7 +119,8 @@ void main() {
   for (final (broken, says) in [
     ('newest', '185 of 200 chapters are gone (1–185)'),
     ('shuffled', 'other picture'),
-    ('notice', 'the same picture on pages 1, 5, 9'),
+    ('swapped', 'pages 3, 7 are other pictures'),
+    ('notice', 'the same picture on pages 1, 2, 3, 4, 5, 6, 7, 8, 9'),
     ('stranger', 'the title is now “Something else”'),
     ('reversed', 'the chapters are in the opposite order'),
     ('short', '2 pages, 9 before'),
@@ -129,6 +131,34 @@ void main() {
     expect(st.detail, contains(says));
     });
   }
+
+  test('a known answer with three pages gets the rest of its short chapter', () async {
+    final three = [
+      for (final t in known)
+        SeenTitle.parse({...jsonDecode(jsonEncode(t.toJson())) as Map, 'pictures': [for (final p in t.pictures) if (p.page % 4 == 0) p.toJson()]})!,
+    ];
+    final c = await check(site(), known: three);
+    expect(step(c, 'Known titles').status, CheckStatus.pass, reason: step(c, 'Known titles').detail);
+    expect([for (final t in c.look!.titles) t.pictures.length], [9, 3]);
+  });
+
+  test('a site that asks to slow down gives up only the pages beyond the usual three', () async {
+    Future<Checkup> slow(int page) => check(site(), known: known, fetch: (u) async {
+          if (u.path.startsWith('/1-') && u.path.endsWith('-$page')) throw SourceException('slow down', code: 'limit');
+          return pictures(u);
+        });
+    final spare = await slow(3);
+    expect(step(spare, 'Known titles').status, CheckStatus.pass, reason: step(spare, 'Known titles').detail);
+    expect([for (final p in spare.look!.titles.first.pictures) p.page], [0, 1, 2, 4, 8]);
+  });
+
+  test('a long chapter is looked at all along, within a limit', () {
+    final at = SeenTitle.pagesToSee(200, closely: true);
+    expect((at.length, at.first, at.last), (20, 0, 199));
+    expect(SeenTitle.pagesToSee(1, closely: true), [0]);
+    expect(SeenTitle.pagesToSee(0), isEmpty);
+    expect(SeenTitle.pagesToSee(9), [0, 4, 8]);
+  });
 
   for (final (broken, says) in [('twoless', '2 of 200 chapters are gone (4–5)'), ('cover', 'another cover')]) {
     test('what a site may do by itself only warns: $broken', () async {

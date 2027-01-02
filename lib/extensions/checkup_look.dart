@@ -172,6 +172,21 @@ class SeenTitle {
         'pictures': [for (final p in pictures) p.toJson()],
       };
 
+  /// The one nearest the chapter's middle.
+  SeenPicture get middle => pictures.reduce((a, b) => (b.page - pages ~/ 2).abs() < (a.page - pages ~/ 2).abs() ? b : a);
+
+  /// Most pages looked at of the title with the shortest chapter.
+  static const mostPages = 20;
+
+  /// Which of [pages] to look at: first, middle and last, or spread over all of them when
+  /// [closely], every one of a short chapter.
+  static List<int> pagesToSee(int pages, {bool closely = false}) {
+    if (pages <= 0) return const [];
+    if (!closely) return {0, pages ~/ 2, pages - 1}.toList();
+    if (pages <= mostPages) return [for (var i = 0; i < pages; i++) i];
+    return [for (var i = 0; i < mostPages; i++) i * (pages - 1) ~/ (mostPages - 1)];
+  }
+
   /// The chapter of [now] this title's pictures are of: another upload of the same number when
   /// its own is gone.
   Chapter? chapterIn(Gallery now) =>
