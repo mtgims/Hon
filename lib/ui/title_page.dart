@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/app.dart';
 import '../core/l10n.dart';
+import '../core/telemetry.dart';
 import 'chapter_browse.dart';
 import 'kit/kit.dart';
 import 'tokens.dart';
@@ -1052,7 +1053,7 @@ class _CoverThemeState extends State<CoverTheme> {
       return app.coverColors.known(c.$1).$1 ? seed : own();
     }
 
-    find().then((s) {
+    Telemetry.span('title.color', find, {'fromList': app.coverColors.onItsWay(c.$1)}).then((s) {
       if (mounted && widget.colors?.$1 == c.$1 && s != _seed) setState(() => _seed = s);
     });
   }

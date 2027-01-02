@@ -79,19 +79,25 @@ void main() {
           asked.add(key);
           return (rgba: ByteData.sublistView(pixels([(10, (200, 30, 40))])), width: 5, height: 2);
         };
-    colors.soon('a', red('a'));
+    var moving = true;
+    colors.soon('a', red('a'), moving: () => moving);
     final gone = colors.soon('b', red('b'));
-    await Future<void>.delayed(const Duration(milliseconds: 30));
-    colors.soon('c', red('c'));
-    await Future<void>.delayed(const Duration(milliseconds: 40));
-    expect(asked, isEmpty, reason: 'c came on screen 40 ms ago');
+    await Future<void>.delayed(const Duration(milliseconds: 150));
+    expect(asked, isEmpty, reason: 'it scrolls');
     gone();
-    await Future<void>.delayed(const Duration(milliseconds: 80));
-    expect(asked, ['a', 'c']);
+    moving = false;
+    // Others that come on screen hold nothing up: a search brings them for a minute.
+    for (var i = 0; i < 8; i++) {
+      colors.soon('c', red('c'))();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    colors.soon('d', red('d'));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+    expect(asked, ['a', 'd']);
     expect(colors.known('a'), (true, 0xFFC81E28));
     colors.soon('a', red('a'));
     await Future<void>.delayed(const Duration(milliseconds: 80));
-    expect(asked, ['a', 'c'], reason: 'known already');
+    expect(asked, ['a', 'd'], reason: 'known already');
   });
 
   Future<CoverPixels?> Function() all(List<String> asked, String as, (int, int, int) color) => () async {

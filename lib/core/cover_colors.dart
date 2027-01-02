@@ -7,6 +7,8 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import 'telemetry.dart';
+
 /// The colour a cover is drawn around: the most prominent shade of its most prominent colour, or
 /// null when it has none worth taking (a grey or black-and-white cover), so the page keeps the
 /// theme's accent. All shades of a colour count together, each by how much of the cover it is and
@@ -91,11 +93,13 @@ typedef CoverPixels = ({ByteData rgba, int width, int height});
 
 Future<int?> _seedOf(CoverPixels c) => Isolate.run(() => coverSeed(spread(c.rgba, c.width, c.height)));
 
+typedef _Job = ({String key, Future<CoverPixels?> Function() pixels, bool Function()? moving});
+
 /// Each cover's colour, worked out once and kept by the cover's name, so a title's page has its
 /// colours from the first frame. Lists ask for it [soon], while they show the cover: a page that
 /// asks only once it's open is drawn in the theme's accent first.
 class CoverColors {
-  CoverColors({this.file, this.keep = 4000, this.rest = const Duration(milliseconds: 500)}) {
+  CoverColors({this.file, this.keep = 4000, this.rest = const Duration(milliseconds: 150)}) {
     if (file != null) loaded = _load();
   }
   final int keep;
@@ -113,12 +117,12 @@ class CoverColors {
   /// Covers from the library's files, known from another run: the file may have changed since.
   final _old = <String>{};
 
-  /// How long no other cover came on screen before [soon]'s are worked out: never between two
-  /// swipes, as reading a picture back takes the thread that draws.
+  /// How long after the first of them [soon]'s are worked out, and how long a list that scrolls is
+  /// left alone: reading a picture back takes the thread that draws.
   final Duration rest;
   final _seeds = <String, int?>{};
   final _asked = <String, Future<int?>>{};
-  final _soon = <(String, Future<CoverPixels?> Function())>[];
+  final _soon = <_Job>[];
   Timer? _resting;
   var _working = false;
 
@@ -176,10 +180,10 @@ class CoverColors {
     if (_sure(id)) return Future.value(_seeds[id]);
     return _asked[key] ??= () async {
       try {
-        final px = await pixels();
+        final px = await Telemetry.span('cover.pixels', pixels);
         // A picture that couldn't be had is asked for again next time.
         if (px == null) return null;
-        final seed = await _seedOf(px);
+        final seed = await Telemetry.span('cover.seed', () => _seedOf(px));
         _old.remove(id);
         _seeds[id] = seed;
         _save();
@@ -192,41 +196,47 @@ class CoverColors {
   }
 
   /// Whether a list shows [key]'s cover, or its colour is being worked out.
-  bool onItsWay(String key) => _asked.containsKey(key) || _soon.any((j) => j.$1 == key);
+  bool onItsWay(String key) => _asked.containsKey(key) || _soon.any((j) => j.key == key);
 
   /// [of] at once, for a page just opened from a list that asked for it [soon]: the list has the
   /// picture already. Null when none did.
   Future<int?>? now(String key) {
     if (_asked[key] case final going?) return going;
-    final at = _soon.indexWhere((j) => j.$1 == key);
-    return at < 0 ? null : of(key, _soon.removeAt(at).$2);
+    final at = _soon.indexWhere((j) => j.key == key);
+    return at < 0 ? null : of(key, _soon.removeAt(at).pixels);
   }
 
-  /// [of] ahead of its page, one cover at a time. Gives how to take it back, once the cover is
-  /// off the screen.
-  void Function() soon(String key, Future<CoverPixels?> Function() pixels) {
+  /// [of] ahead of its page, one cover at a time, and none while the list it's in is [moving].
+  /// Gives how to take it back, once the cover is off the screen.
+  void Function() soon(String key, Future<CoverPixels?> Function() pixels, {bool Function()? moving}) {
     if (_sure(_id(key))) return () {};
-    final job = (key, pixels);
+    final job = (key: key, pixels: pixels, moving: moving);
     _soon.add(job);
     _wait();
     return () {
       _soon.remove(job);
-      if (_soon.isEmpty) _resting?.cancel();
+      if (_soon.isNotEmpty) return;
+      _resting?.cancel();
+      _resting = null;
     };
   }
 
   void _wait() {
-    _resting?.cancel();
-    _resting = Timer(rest, _work);
+    _resting ??= Timer(rest, () {
+      _resting = null;
+      _moving ? _wait() : unawaited(_work());
+    });
   }
+
+  bool get _moving => _soon.any((j) => j.moving?.call() ?? false);
 
   Future<void> _work() async {
     if (_working) return;
     _working = true;
     try {
-      while (_soon.isNotEmpty && !(_resting?.isActive ?? false)) {
-        final (key, pixels) = _soon.removeAt(0);
-        await of(key, pixels);
+      while (_soon.isNotEmpty && !_moving) {
+        final job = _soon.removeAt(0);
+        await of(job.key, job.pixels);
       }
     } finally {
       _working = false;

@@ -325,9 +325,9 @@ class _CoverImageState extends State<CoverImage> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _unwatch();
+    _pages = [for (var s = Scrollable.maybeOf(context); s != null; s = Scrollable.maybeOf(s.context)) s.position];
     if (lightCovers) {
-      _unwatch();
-      _pages = [for (var s = Scrollable.maybeOf(context); s != null; s = Scrollable.maybeOf(s.context)) s.position];
       for (final p in _pages) {
         p.isScrollingNotifier.addListener(_scrolled);
       }
@@ -424,7 +424,7 @@ class _CoverImageState extends State<CoverImage> {
     _giveUp?.call();
     _colored = key;
     final image = _image;
-    _giveUp = app.coverColors.soon(key, () => coverPixels(image));
+    _giveUp = app.coverColors.soon(key, () => coverPixels(image), moving: () => mounted && _moving);
   }
 
   @override
