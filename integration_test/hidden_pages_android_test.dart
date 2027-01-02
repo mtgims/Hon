@@ -64,8 +64,9 @@ void main() {
   });
 
   testWidgets("the extension's cookies count for the whole site, not only the page's folder", (t) async {
+    // A site of its own: where the WebView has no profiles, every page shares one cookie store.
     Future<String?> cookies(String path, {String given = ''}) => _checks.run(
-        (url: _site.resolve(path), html: '<p>', expression: 'document.cookie || "none"', timeout: const Duration(seconds: 10)), cookie: given, owner: 'whole.site');
+        (url: Uri.parse('https://whole.test$path'), html: '<p>', expression: 'document.cookie || "none"', timeout: const Duration(seconds: 10)), cookie: given, owner: 'whole.site');
     expect(await cookies('/chapter/9/', given: 'cf_clearance=1'), '"cf_clearance=1"');
     expect(await cookies('/build/script.js'), '"cf_clearance=1"');
   });
