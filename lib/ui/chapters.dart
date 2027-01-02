@@ -223,9 +223,10 @@ class ChapterList extends StatelessWidget {
               }
               if (i == rows + 1) return const SizedBox(height: 24);
               final first = i == 1, last = i == rows;
-              return SectionRow(
+              return BrowsedRow(builder: (context, light) => SectionRow(
                 first: first,
                 last: last,
+                light: light,
                 child: list.isEmpty && total > 0
                     ? Padding(
                         padding: PlainRows.of(context) ? const EdgeInsets.only(left: 4) : const EdgeInsets.fromLTRB(16, 8, 8, 8),
@@ -236,10 +237,10 @@ class ChapterList extends StatelessWidget {
                     : list.isEmpty
                     ? Padding(padding: PlainRows.of(context) ? const EdgeInsets.symmetric(horizontal: 4, vertical: 8) : const EdgeInsets.all(16), child: Text(tr('No chapters yet'), style: TextStyle(color: p.muted)))
                     : switch (rowAt(i - 1)) {
-                        final int k => _ChapterRow(series, list[k], sel, list, now: now, onRead: onRead),
+                        final int k => _ChapterRow(series, list[k], sel, list, now: now, onRead: onRead, light: light),
                         final g => _GapRow(g as List<(int, int)>),
                       },
-              );
+              ));
           }
           final plain = PlainRows.of(context) && list.isNotEmpty ? _plainHeight(context) : null;
           final body = SliverMainAxisGroup(slivers: [
@@ -251,10 +252,8 @@ class ChapterList extends StatelessWidget {
               rowHeight: plain,
               rowOf: (k) => _rowOf(k, between),
               chapterAt: (row) => row - between.where((g) => _rowOf(g.$1, between) + 1 < row).length,
-              // All as tall, so opening far down the list builds only what's there.
-              sliver: plain != null
-                  ? SliverFixedExtentList.builder(itemExtent: plain, itemCount: rows, itemBuilder: (context, i) => item(context, i + 1))
-                  : JumpRows(count: rows, builder: (context, i) => item(context, i + 1)),
+              count: rows,
+              builder: (context, i) => item(context, i + 1),
             ),
             SliverToBoxAdapter(child: item(context, rows + 1)),
           ]);
@@ -317,7 +316,8 @@ class _ChapterRow extends StatelessWidget {
   final List<ChapterEntry> shown; // as shown, for "Mark the ones above as read"
   final String? now;
   final void Function(ChapterEntry e, Spot? at)? onRead;
-  const _ChapterRow(this.series, this.e, this.sel, this.shown, {this.now, this.onRead});
+  final bool light;
+  const _ChapterRow(this.series, this.e, this.sel, this.shown, {this.now, this.onRead, this.light = false});
 
   void _read(BuildContext context, Spot? at) => onRead != null ? onRead!(e, at) : unawaited(openChapter(context, series, e, at: at));
 
@@ -384,6 +384,7 @@ class _ChapterRow extends StatelessWidget {
                 child: Icon(picked ? Icons.check_circle : Icons.radio_button_unchecked, color: picked ? p.s.primary : p.muted));
           } else if (e.item case final it? when !it.linked) {
             trailing = RowIconButton(
+                light: light,
                 tooltip: tr('Saved'),
                 icon: Icon(Icons.download_done, color: p.s.primary),
                 onPressed: () => showActions(context, [
@@ -392,6 +393,7 @@ class _ChapterRow extends StatelessWidget {
                     ]));
           } else if (busy) {
             trailing = RowIconButton(
+                light: light,
                 tooltip: tr('Cancel download'),
                 icon: SizedBox(
                     width: 22,
@@ -402,6 +404,7 @@ class _ChapterRow extends StatelessWidget {
                 onPressed: () => app.downloads.remove(task));
           } else if (src != null) {
             trailing = RowIconButton(
+                light: light,
                 tooltip: task?.status == DlStatus.failed ? tr('Retry download: {error}', {'error': task!.error}) : tr('Download'),
                 icon: Icon(task?.status == DlStatus.failed ? Icons.replay : Icons.download_outlined),
                 onPressed: () {
@@ -428,21 +431,15 @@ class _ChapterRow extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: text.bodyLarge?.copyWith(
                   color: done ? (plain ? p.muted : p.done) : app.chapters.readable(e) ? null : p.muted, fontWeight: started ? FontWeight.w600 : null));
-          return InkWell(
-            borderRadius: radius,
-            onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, spot: h?.spot) : null,
-            onLongPress: () => _longPress(context, done: done),
-            onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
-            child: Ink(
-             decoration: BoxDecoration(
-                 borderRadius: radius,
-                 color: picked || here
-                     ? p.s.primaryContainer.withValues(alpha: .45)
-                     // The one being read, as rows on the page have no lines to find it by.
-                     : plain && started
-                         ? p.s.onSurface.withValues(alpha: .07)
-                         : null),
-             child: ConstrainedBox(constraints: BoxConstraints(minHeight: plain ? _plainHeight(context) : 0), child: Padding(
+          final look = BoxDecoration(
+              borderRadius: radius,
+              color: picked || here
+                  ? p.s.primaryContainer.withValues(alpha: .45)
+                  // The one being read, as rows on the page have no lines to find it by.
+                  : plain && started
+                      ? p.s.onSurface.withValues(alpha: .07)
+                      : null);
+          final row = ConstrainedBox(constraints: BoxConstraints(minHeight: plain ? _plainHeight(context) : 0), child: Padding(
               padding: plain ? const EdgeInsets.fromLTRB(4, 0, 4, 0) : const EdgeInsets.fromLTRB(0, 6, 4, 6),
               child: Row(children: [
                 SizedBox(
@@ -476,8 +473,14 @@ class _ChapterRow extends StatelessWidget {
                   Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [name, ?under])),
                 trailing,
               ]),
-             )),
-            ),
+          ));
+          if (light) return look.color == null ? row : DecoratedBox(decoration: look, child: row);
+          return InkWell(
+            borderRadius: radius,
+            onTap: app.chapters.readable(e) || sel != null ? () => _tap(context, done: done, spot: h?.spot) : null,
+            onLongPress: () => _longPress(context, done: done),
+            onSecondaryTapUp: (d) => _menu(context, d.globalPosition, done: done),
+            child: Ink(decoration: look, child: row),
           );
         },
       );

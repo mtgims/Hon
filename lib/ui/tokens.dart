@@ -142,6 +142,9 @@ abstract final class Delays {
 
   /// A chapter list's handle on touch, once the list stops.
   static const handle = Duration(seconds: 2);
+
+  /// Before rows that went by fast can be used.
+  static const rows = Duration(milliseconds: 80);
 }
 
 /// Fixed sizes: text that sits on pictures or follows a platform's own spec.

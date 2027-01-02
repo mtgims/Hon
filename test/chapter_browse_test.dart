@@ -1,5 +1,6 @@
 // Going through a long list of chapters.
 import 'package:flutter/gestures.dart' show PointerDeviceKind, kMiddleMouseButton;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -181,6 +182,56 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  for (final (layout, style) in const [('touch', 'material'), ('touch', 'ios'), ('desktop', 'auto')]) {
+    testWidgets('rows that go by fast only look like rows, and work once they slow down ($layout, $style)', (t) async {
+      final touch = layout == 'touch';
+      await title(t, layout: layout, style: style, size: touch ? const Size(390, 844) : const Size(1400, 860));
+      if (touch) await t.drag(find.byType(DetailScreen), const Offset(0, -900));
+      await t.pumpAndSettle();
+      // What's drawn of the list, without what comes and goes over it.
+      Future<List<int>> picture() async {
+        final box = t.renderObject(find.byType(CustomScrollView).last);
+        final edge = find.ancestor(of: find.byType(CustomScrollView).last, matching: find.byType(RepaintBoundary)).first;
+        expect(box.attached, isTrue);
+        return (await t.runAsync(() async {
+          final image = await t.renderObject<RenderRepaintBoundary>(edge).toImage();
+          final bytes = (await image.toByteData())!;
+          image.dispose();
+          return bytes.buffer.asUint8List();
+        }))!;
+      }
+
+      final works = find.descendant(of: find.byType(BrowseRows), matching: find.byType(InkWell));
+      final g = await t.startGesture(t.getCenter(handle()), kind: touch ? PointerDeviceKind.touch : PointerDeviceKind.mouse);
+      await g.moveBy(const Offset(0, 5));
+      await g.moveBy(const Offset(0, 150));
+      await t.pump();
+      expect(works, findsNothing);
+      final rects = [for (final e in find.descendant(of: find.byType(BrowseRows), matching: find.byType(Text)).evaluate()) t.getRect(find.byWidget(e.widget))];
+      expect(rects, isNotEmpty);
+      // The handle's own changes are over.
+      await t.pump(const Duration(milliseconds: 75));
+      expect(works, findsNothing);
+      final light = await picture();
+      await t.pump(const Duration(milliseconds: 20));
+      final n = await built(() => t.pump(const Duration(milliseconds: 8)));
+      expect(n, lessThanOrEqualTo(1), reason: 'one a frame');
+      await t.pump(const Duration(milliseconds: 200));
+      await t.pumpAndSettle();
+      expect(works, findsWidgets);
+      expect([for (final e in find.descendant(of: find.byType(BrowseRows), matching: find.byType(Text)).evaluate()) t.getRect(find.byWidget(e.widget))], rects);
+      final whole = await picture();
+      var differ = 0;
+      for (var i = 0; i < whole.length; i++) {
+        if ((whole[i] - light[i]).abs() > 2) differ++;
+      }
+      expect(differ, 0);
+      await g.up();
+      await t.pumpAndSettle();
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
   for (final (layout, size) in const [('touch', Size(844, 390)), ('desktop', Size(1400, 860)), ('desktop', Size(640, 700))]) {
     testWidgets("a handle goes through the chapters ($layout ${size.width.toInt()}x${size.height.toInt()})", (t) async {
       await title(t, layout: layout, size: size, style: 'auto');
@@ -218,6 +269,30 @@ void main() {
     await t.pumpWidget(MaterialApp(home: Scaffold(body: ReaderChapterList(s.chapterOf(s.chapters.last), onRead: (_, _, _) async {}))));
     await t.pumpAndSettle();
     return s;
+  }
+
+  for (final (how, plain) in const [('rows of any height', false), ('rows all as tall', true)]) {
+    testWidgets('a pull hands the widgets of the rows that go to those that come ($how)', (t) async {
+      plain ? await reader(t, 3612) : await title(t);
+      if (!plain) await t.drag(find.byType(DetailScreen), const Offset(0, -900));
+      await t.pumpAndSettle();
+      Set<State> rows() => {for (final e in find.byType(BrowsedRow, skipOffstage: false).evaluate()) (e as StatefulElement).state};
+      final g = await t.startGesture(t.getCenter(handle()), kind: plain ? PointerDeviceKind.mouse : PointerDeviceKind.touch);
+      await g.moveBy(const Offset(0, 5));
+      await g.moveBy(const Offset(0, 40));
+      await t.pump();
+      for (var i = 0; i < 5; i++) {
+        final before = rows(), was = int.parse(at(t));
+        await g.moveBy(const Offset(0, 40));
+        await t.pump();
+        expect(was - int.parse(at(t)), greaterThan(30));
+        expect(rows().difference(before).length, lessThanOrEqualTo(2));
+      }
+      await g.up();
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
   }
 
   testWidgets('pulled half its way, the handle is at half the chapters, and says which', (t) async {

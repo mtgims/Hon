@@ -279,13 +279,22 @@ class PlainRows extends InheritedWidget {
 class SectionRow extends StatelessWidget {
   final bool first, last;
   final Widget child;
-  const SectionRow({super.key, required this.first, required this.last, required this.child});
+  
+  /// Goes by too fast to be used: it only looks the same.
+  final bool light;
+  const SectionRow({super.key, required this.first, required this.last, this.light = false, required this.child});
 
   @override
   Widget build(BuildContext context) {
-    if (PlainRows.of(context)) return Material(type: MaterialType.transparency, child: child);
+    if (PlainRows.of(context)) return light ? child : Material(type: MaterialType.transparency, child: child);
     if (settingsLook(context)) return SettingsTile(first: first, last: last, child: child);
     final p = Palette(context), round = sectionRadius(context);
+    if (light && !first && !last) {
+      return DecoratedBox(
+        decoration: BoxDecoration(color: p.card, border: Border(left: p.side, right: p.side)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [rowSeparator(context, child), child]),
+      );
+    }
     final r = Radius.circular(round);
     final radius = BorderRadius.vertical(top: first ? r : Radius.zero, bottom: last ? r : Radius.zero);
     return ClipRect(

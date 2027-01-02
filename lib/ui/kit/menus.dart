@@ -599,10 +599,18 @@ class RowIconButton extends StatelessWidget {
   final Widget icon;
   final String tooltip;
   final VoidCallback onPressed;
-  const RowIconButton({super.key, required this.icon, required this.tooltip, required this.onPressed});
+
+  /// Goes by too fast to be pressed: it only looks the same.
+  final bool light;
+  const RowIconButton({super.key, required this.icon, required this.tooltip, required this.onPressed, this.light = false});
 
   @override
   Widget build(BuildContext context) {
+    final drawn = SizedBox.square(
+      dimension: 48,
+      child: Center(child: IconTheme.merge(data: IconThemeData(color: Palette(context).s.onSurfaceVariant, size: 24), child: icon)),
+    );
+    if (light) return drawn;
     final button = Semantics(
       button: true,
       label: tooltip,
@@ -610,10 +618,7 @@ class RowIconButton extends StatelessWidget {
       child: InkResponse(
         onTap: onPressed,
         radius: 22,
-        child: SizedBox.square(
-          dimension: 48,
-          child: Center(child: IconTheme.merge(data: IconThemeData(color: Palette(context).s.onSurfaceVariant, size: 24), child: icon)),
-        ),
+        child: drawn,
       ),
     );
     return isDesktop(context) ? Tooltip(message: tooltip, child: button) : button;
