@@ -465,7 +465,7 @@ class Downloads extends ChangeNotifier with Store {
       if (t.gallery.isSeries) return await _expand(src, t, stop);
       Gallery? series;
       if (t.gallery.chapter.isNotEmpty) {
-        series = await step<Gallery>(src.detail(t.gallery.series, stop: stop));
+        series = await step<Gallery>(_seriesFrom(src, t.gallery.series, stop));
         final listed = series.chapters.any((c) => c.id == t.gallery.chapter);
         // A chapter the site dropped can still finish with what we already had.
         if (listed || t.gallery.pages == 0) t.gallery = await step(src.chapter(series, t.gallery.chapter));
@@ -632,12 +632,21 @@ class Downloads extends ChangeNotifier with Store {
     return there != null && there.isSeries ? there.key : '';
   }
 
+  /// Throws when what a source says of a series can't be right: [_seriesFrom] goes by it.
+  Future<void> Function(Source src, Gallery asked, Gallery answer) onSeries = (_, _, _) async {};
+
+  Future<Gallery> _seriesFrom(Source src, Gallery series, Stop stop) async {
+    final now = await src.detail(series, stop: stop);
+    await onSeries(src, series, now);
+    return now;
+  }
+
   /// Only what the series' chapter filter shows.
   Future<List<Chapter>> Function(Gallery series) chaptersToGet = (s) async => s.chapters;
 
   /// Puts a queued series' chapters not saved or queued yet in its place.
   Future<void> _expand(Source src, DlTask t, Stop stop) async {
-    final series = await stop.step(src.detail(t.gallery, stop: stop));
+    final series = await stop.step(_seriesFrom(src, t.gallery, stop));
     if (series.chapters.isEmpty) throw SourceException(tr('{site} lists no chapters for this series', {'site': src.name}));
     for (final c in await stop.step(chaptersToGet(series))) {
       _add(series.chapterOf(c), auto: t.auto, before: t);

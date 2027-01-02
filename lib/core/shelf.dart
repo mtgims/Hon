@@ -12,6 +12,7 @@ import 'chapter_filter.dart';
 import 'change.dart';
 import 'db.dart';
 import 'disk.dart';
+import 'doubt.dart';
 import 'history.dart' show ReadingWriter;
 import 'hon_db.dart';
 import 'library.dart';
@@ -782,21 +783,63 @@ class Shelf extends ChangeNotifier with Store {
     notifyListeners();
   }
 
-  /// Takes in what a source just said about a series in the library. Without [news], chapters it
-  /// didn't have aren't told as new ones (the user just imported them).
-  Future<void> refresh(Gallery g, {bool news = true}) async {
+  /// Takes in what a source just said about a series in the library, unless there's [doubtOf] it.
+  /// Without [news], chapters it didn't have aren't told as new ones (the user just imported them).
+  /// [sure]: it's right whatever it says, as it comes from the user's files or was looked at before.
+  Future<void> refresh(Gallery g, {bool news = true, bool sure = false}) async {
     if (entries[g.seriesKey] case final e?) {
+      // A card from a search has no chapter list, which says nothing.
+      if (await _absorb(e, g, news: news, sure: sure || g.chapters.isEmpty) == null) return;
       if (_unchecked.remove(e.key) != null) {
         _uncheckedDirty = true;
         _save();
       }
-      await _absorb(e, g, news: news);
     }
   }
 
-  /// Takes [g]'s details and chapter list into [e] and records its [newChapters]. How many there were.
-  Future<int> _absorb(ShelfEntry e, Gallery g, {bool news = true}) async {
+  final _doubts = <String, Doubt>{};
+
+  /// What [seriesKey]'s source said last, when it looked wrong and wasn't taken in.
+  Doubt? doubtOf(String seriesKey) => entries.containsKey(seriesKey) ? _doubts[seriesKey] : null;
+
+  /// What to go by once its source has given [answer] for [asked]: that, or when it looks wrong,
+  /// the title as the library has it, and [doubtOf] says why.
+  Future<Gallery> hear(Gallery asked, Gallery answer) async {
+    final e = entries[asked.seriesKey];
+    if (e == null) return answer;
+    final doubt = await _wrong(e, answer);
+    return doubt == null ? answer : (Gallery.fromJson(e.gallery.toJson())..chapters = [...doubt.before]);
+  }
+
+  /// The user says what the source gave is right.
+  Future<Gallery?> believe(String seriesKey) async {
+    final g = _doubts.remove(seriesKey)?.answer, e = entries[seriesKey];
+    if (g == null || e == null) return null;
+    await refresh(g, sure: true);
+    return g;
+  }
+
+  Future<Doubt?> _wrong(ShelfEntry e, Gallery g) async {
+    if (g.chapter.isNotEmpty || !e.gallery.isSeries) return null;
+    Doubt? doubt;
+    try {
+      final before = _chapters[e.key] ?? await db.read(_beforeLoss, (e.key, g.chapters));
+      if (before != null) doubt = Doubt.of(e.gallery, before, g);
+    } on Object {
+      // Without the list from before there's nothing to compare with.
+    }
+    if (doubt == null ? _doubts.remove(e.key) != null : identical(entries[e.key], e)) {
+      if (doubt != null) _doubts[e.key] = doubt;
+      notifyListeners();
+    }
+    return doubt;
+  }
+
+  /// Takes [g]'s details and chapter list into [e] and records its [newChapters]. How many there
+  /// were, or null when it looks wrong and nothing was taken in.
+  Future<int?> _absorb(ShelfEntry e, Gallery g, {bool news = true, bool sure = false}) async {
     if (g.chapter.isNotEmpty) return 0;
+    if (!sure && await _wrong(e, g) != null) return null;
     final next = _details(g, keep: e.gallery);
     if (!_same(next, e.gallery)) {
       if (next.thumb != e.gallery.thumb) onCover?.call(e.gallery.thumb, next.thumb);
@@ -938,15 +981,15 @@ class Shelf extends ChangeNotifier with Store {
         try {
           final d = await stop.step(s.latest(e.gallery, stop: stop));
           answered = true;
-          missed = 0;
           // Removed from the library while the site answered.
           if (identical(entries[e.key], e)) {
-            found += await _absorb(e, d);
+            found += await _absorb(e, d) ?? (throw SourceException(_doubts[e.key]?.says(s.name) ?? '', code: 'doubt'));
             e.checked = at;
             // Nothing a page shows changed with the check time alone.
             _dirty.add(e.key);
             db.schedule();
           }
+          missed = 0;
         } on Stopped {
           rethrow;
         } on Exception catch (x) {
@@ -1460,6 +1503,12 @@ Map<String, List<Chapter>> _updatesCopies(Database db) {
 (Map?, List<ShelfEntry>) _headAndTitles(Database db, List<String> keys) {
   final head = readMeta(db, 'library');
   return (head == null ? null : jsonDecode(head) as Map, readTitles(db, keys));
+}
+
+/// A series' chapters, when the list given has lost most of them.
+List<Chapter>? _beforeLoss(Database db, (String, List<Chapter>) a) {
+  final before = readChapters(db, a.$1);
+  return Doubt.stillIn(before, a.$2) * 2 < before.length ? before : null;
 }
 
 List<Chapter> _chapterList(Database db, String series) => readChapters(db, series);

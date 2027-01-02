@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hon/core/app.dart';
+import 'package:hon/core/doubt.dart';
 import 'package:hon/core/secrets.dart';
 import 'package:hon/extensions/checkup.dart';
 import 'package:hon/extensions/checkup_look.dart';

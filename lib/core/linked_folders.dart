@@ -332,7 +332,7 @@ class LinkedFolders extends ChangeNotifier with Store {
       if (all.length == listed.length) return;
       if (all.every((c) => c.number != null)) all.sort((a, b) => a.number!.compareTo(b.number!));
     }
-    await _shelf.refresh(Gallery.fromJson(g.toJson())..chapters = all);
+    await _shelf.refresh(Gallery.fromJson(g.toJson())..chapters = all, sure: true);
   }
 
   Future<void> _again(_Title t) async {

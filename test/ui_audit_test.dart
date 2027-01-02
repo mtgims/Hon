@@ -903,6 +903,26 @@ Future<void> unchecked(Audit a) async {
   await settle(t);
 }
 
+/// A title whose site suddenly sends two of its chapters.
+Future<void> doubted(Audit a) async {
+  final t = a.t;
+  Gallery upTo(int n) => Gallery(source: 'cut', id: '1', title: 'Paper boats', kind: 'series', chapters: [
+        for (var i = 1; i <= n; i++) Chapter(id: '$i', title: '', number: i.toDouble()),
+      ]);
+  app.sources['cut'] = Pages('cut', 'Scans of the Northern Lighthouse', [upTo(2)]);
+  app.shelf.add(upTo(1513));
+  nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(app.shelf['cut:1']!.gallery)));
+  await settle(t, 6);
+  expect(find.text(tr('Use it anyway')), findsOneWidget);
+  expect(find.text(tr('No chapters yet'), skipOffstage: false), findsNothing);
+  await a.check('Series page › most chapters missing');
+  nav.keys['library']!.currentState!.pop();
+  await settle(t);
+  app.shelf.remove('cut:1');
+  app.sources.remove('cut');
+  await settle(t);
+}
+
 class Pages extends Site {
   Pages(this.id, this.name, this.pages);
   @override
@@ -1304,6 +1324,7 @@ Future<void> tourPages(Audit a) async {
   await a.check('Series page › no chapters');
   nav.keys['library']!.currentState!.pop();
   await settle(t);
+  await doubted(a);
   app.history.record(Site.long.chapterOf(Site.long.chapters[611]), 4);
   nav.keys['library']!.currentState!.push(MaterialPageRoute<void>(builder: (_) => DetailScreen(Site.long)));
   await settle(t, 6);

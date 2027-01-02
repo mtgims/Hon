@@ -63,6 +63,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - **Not reading now.** Hold a big cover at the top of the Library to take that title off. Your place stays, and the title comes back when you read it again.
 - **Choose what downloads next.** Hold a waiting download, or right-click it, and pick Download first or Download last. On computers it works for several selected too. The order stays after a restart.
 - **The pointer gets out of the way.** On computers, the mouse pointer hides while you read and comes back when you move it. Turn it off in Settings › Reader.
+- **Chapters that vanish are kept.** When a site suddenly sends only a few of a library title's chapters, or another title in its place, Hon keeps the ones you had and says so on the title's page. Use it anyway takes the site's list.
 - **Skip pages and chapters.** Buttons beside the page slider go to the next and previous chapter. On computers, Shift with a click or an arrow key skips ten pages, Ctrl a whole chapter, and holding the button keeps turning. Settings › Reader sets how many.
 - **Chapters in the reader.** The list button shows the series' chapters, over the page. Pick one to read it, or click the page to go back to it. On computers the pin keeps the list open beside the page.
 - **Downloads on computers.** The queue is a table with each download's progress. Ctrl+click several to pause, resume or remove them together. Saved shows the picked title beside the covers.

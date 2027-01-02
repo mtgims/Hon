@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:image/image.dart' as img;
 
+import '../core/doubt.dart';
 import '../core/images.dart';
 import '../core/models.dart';
 
@@ -224,19 +225,6 @@ String numberRanges(List<double> sorted) {
     i = j + 1;
   }
   return out.length > 6 ? '${out.take(6).join(', ')}…' : out.join(', ');
-}
-
-String _plain(String s) => s.toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), '');
-
-/// Whether [a] and [b] name one title: a list may cut a name short, or show another of its
-/// [names].
-bool sameTitle(String a, String b, [Iterable<String> names = const []]) {
-  final x = _plain(a.replaceFirst(RegExp(r'(…|\.\.\.)\s*$'), ''));
-  for (final name in [b, ...names]) {
-    final y = _plain(name);
-    if (x == y || (x.isNotEmpty && y.isNotEmpty && (x.contains(y) || y.contains(x)))) return true;
-  }
-  return false;
 }
 
 /// What a checkup saw, for a person to judge.

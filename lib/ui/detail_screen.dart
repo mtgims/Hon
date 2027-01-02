@@ -19,6 +19,7 @@ import '../core/l10n.dart';
 import '../core/work.dart';
 import '../sources/source.dart';
 import 'chapters.dart';
+import 'doubt_notice.dart';
 import 'kit/kit.dart';
 import 'linked_ui.dart';
 import 'move_screen.dart' show openLibraryMove;
@@ -318,7 +319,12 @@ class _DetailScreenState extends State<DetailScreen> {
       ],
       Builder(builder: (c) => IconButton(tooltip: tr('More'), icon: Icon(moreIcon(context)), onPressed: () => showGalleryMenu(c, g, ownPage: true, item: it))),
     ];
-    final notice = missingNow(g, it) != null && !loading && error == null
+    final doubt = g.isSeries && !loading && error == null ? app.shelf.doubtOf(g.seriesKey) : null;
+    final notice = doubt != null
+        ? DoubtNotice(g, doubt, padding: const EdgeInsets.only(bottom: 8), onRetry: _load, onBelieved: (now) {
+            if (mounted) setState(() => g = now);
+          })
+        : missingNow(g, it) != null && !loading && error == null
         ? MissingNotice(g, padding: const EdgeInsets.only(bottom: 8))
         : loading
         ? const Padding(padding: EdgeInsets.only(bottom: 8), child: ProgressBar())

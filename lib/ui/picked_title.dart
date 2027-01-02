@@ -24,6 +24,7 @@ import 'chapters.dart';
 import 'detail_screen.dart' show TagChip;
 import 'feed.dart' show checkSourceOf, openCheckButton;
 import 'gallery_card.dart';
+import 'doubt_notice.dart';
 import 'kit/kit.dart';
 import 'shelf_ui.dart';
 import 'title_page.dart' show CoverTheme, urlCover;
@@ -279,6 +280,11 @@ mixin AskingRest<T extends StatefulWidget> on State<T> {
       if (full.description.isNotEmpty) _synopsis(context, full.description),
       _tags(full),
       if (_loading && _full == null) const SliverToBoxAdapter(child: Padding(padding: EdgeInsets.all(20), child: Center(child: Spinner()))),
+      if (_full != null && !_loading)
+        if (app.shelf.doubtOf(g.seriesKey) case final d?)
+          _padded(DoubtNotice(g, d, onRetry: () => ask(g, now: true), onBelieved: (now) {
+            if (mounted && _of == g.key) setState(() => _full = now);
+          })),
       if (_error case final e?)
         _padded(Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Text('$e', maxLines: 4, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.s.error)),

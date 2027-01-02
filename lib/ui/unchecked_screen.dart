@@ -29,6 +29,7 @@ class UncheckedScreen extends StatelessWidget {
       'notFound' => tr('Not on the site any more'),
       'login' => tr('Needs a sign-in'),
       'browserCheck' => tr('Needs a browser check'),
+      'doubt' => tr('Most chapters missing from its answer'),
       'limit' => tr('The site asked to slow down'),
       'script' || 'load' || 'outOfMemory' => tr('The extension failed'),
       _ => tr('Not answering'),

@@ -8,6 +8,7 @@ import 'package:extension_engine/extension_engine.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 
 import '../core/images.dart';
+import '../core/doubt.dart';
 import '../core/models.dart';
 import '../core/query.dart';
 import '../core/work.dart';

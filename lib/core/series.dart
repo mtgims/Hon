@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../sources/source.dart';
 import 'models.dart';
 import 'shelf.dart';
@@ -34,8 +36,7 @@ class SeriesPages {
               f(first);
             }
           }, stop: l.stop);
-          l.keep ? remember(d) : shelf.refresh(d);
-          return d;
+          return await _take(g, d, keep: l.keep);
         } finally {
           if (identical(_going[key], l)) _going.remove(key);
         }
@@ -55,8 +56,22 @@ class SeriesPages {
   Future<Gallery> newest(Source src, Gallery g, {required Duration within, Stop? stop}) async {
     if (_seen[g.seriesKey] case (final seen, final at) when DateTime.now().difference(at) <= within) return seen;
     final now = await src.latest(g, stop: stop);
-    remember(now);
-    return now;
+    return _take(g, now);
+  }
+
+  /// [answer], taken into the library, or the title as the library has it when that looks wrong.
+  Future<Gallery> _take(Gallery asked, Gallery answer, {bool keep = true}) async {
+    final g = await shelf.hear(asked, answer), doubted = !identical(g, answer);
+    if (keep && g.isSeries && g.chapters.isNotEmpty) _seen[g.seriesKey] = (g, DateTime.now());
+    if (!doubted) unawaited(shelf.refresh(g, sure: true));
+    return g;
+  }
+
+  /// The user says what [seriesKey]'s source gave last is right, though it looked wrong.
+  Future<Gallery?> believe(String seriesKey) async {
+    final g = await shelf.believe(seriesKey);
+    if (g != null && g.chapters.isNotEmpty) _seen[seriesKey] = (g, DateTime.now());
+    return g;
   }
 
   /// The last page seen of the series [seriesKey] this run, with its chapters.

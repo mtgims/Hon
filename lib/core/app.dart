@@ -451,6 +451,10 @@ class App {
       })
       ..readPage = (g, i, from) => images.readPage(g, i, from, by: sources[g.source]?.codeId);
     extensions.onLetIn = downloads.tryAgain;
+    downloads.onSeries = (src, asked, answer) async {
+      if (identical(await shelf.hear(asked, answer), answer)) return;
+      throw SourceException(shelf.doubtOf(asked.seriesKey)?.says(src.name) ?? '', code: 'doubt', source: src.id);
+    };
     downloads.chaptersToGet = (s) async {
       await a.openSeries(s.seriesKey);
       return pickChapters(s.chapters, settings.chapterFilterFor(s.key), (c) => c,
