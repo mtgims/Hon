@@ -186,8 +186,9 @@ class WebService : Service() {
         val jar = jar(own)
         jar.setAcceptCookie(true)
         data.getStringArrayList("cookies")?.forEach {
-            // Refused without these.
-            jar.setCookie(url, if (it.startsWith("__Host-") || it.startsWith("__Secure-")) "$it; Path=/; Secure" else it)
+            // Without a path a cookie counts only under the page's own folder, not for the site's
+            // scripts. These names are refused without Secure.
+            jar.setCookie(url, if (it.startsWith("__Host-") || it.startsWith("__Secure-")) "$it; Path=/; Secure" else "$it; Path=/")
         }
         // A check is drawn, as on screen: Cloudflare's waits on a page that renders.
         val web = WebView(if (check) stage().context else this).apply {

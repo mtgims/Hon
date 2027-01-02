@@ -153,6 +153,7 @@ and the files it exports and imports (settings, rules, the library, and full bac
 - On Linux, browser checks out of sight take about half as much memory.
 - On Linux, a site's browser check out of sight is done about ten seconds sooner.
 - A site whose browser check wants a person is no longer tried out of sight on every search. Hon says so at once, and tries again after half an hour or once you've passed it.
+- On Android, a browser check you passed now also counts for the pages Hon opens out of sight. Some sites kept asking for it again, or gave only a chapter's first pages.
 - After an extension is fixed, chapters you opened before show the right pages too, and downloading them no longer saves the wrong ones.
 - A title's page has its cover's colors as it opens: also right after Hon starts, or when it's opened while its list still scrolled or a search goes on. Before any cover is in, it waits without a color instead of showing the app's accent first.
 - In continuous reading, pages you already read are there at once when you scroll back, and long ones no longer load again when you scroll fast.
